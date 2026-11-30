@@ -1,0 +1,41 @@
+# Команды разработки и запуска (`server/`)
+
+## Локальное окружение и запуск сервера
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r deployment/requirements.txt
+```
+
+Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). Схема БД через `start.py` не создаётся — она должна уже существовать (тестовый набор пересоздаёт её сам).
+
+```bash
+python3 start.py                                    # продакшн-режим (MVP_DB_URL_PRODUCTION)
+python3 start.py -t                                  # тестовый режим (MVP_DB_URL_TEST)
+python3 start.py -t --working-directory <dir>        # перейти в <dir> (логи в <dir>/log)
+```
+
+## Сборка Docker и запуск тестов
+
+`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` начинается с `FROM os_server:1.0`, поэтому сначала собирается `make build-os`, затем `make build-code`.
+
+Предварительная настройка локального Quality Gate:
+```bash
+make setup-dev
+```
+
+Выборочный запуск pytest внутри запущенного контейнера `server-test`:
+```bash
+docker exec -w /app -t server-test python3 -m pytest src -v                             # все unit-тесты
+docker exec -w /app -t server-test python3 -m pytest tests -v                           # все e2e-тесты
+docker exec -w /app -t server-test python3 -m pytest tests -v -k test_auth_login_post   # один тест
+docker exec -w /app -t server-test python3 -m pytest tests --collect-only -q            # список тестов
+docker exec -w /app -t server-test python3 -m pytest tests -v -k "not test_users"       # фильтр
+docker cp ./src/. server-test:/app/src/                                                 # обновить код в контейнере
+```
+
+## Устройство тестовых слоёв
+- **Unit-тесты** (`src/**/tests/`): вызывают функции напрямую без HTTP; тесты с БД используют `session` из `src/conftest.py` с откатом транзакции.
+- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata`, запускает `start.py -t` и общается с ним по HTTP через `requests`.
+- `src` и `tests` запускаются раздельно, чтобы `autouse`-фикстуры `tests/conftest.py` не срабатывали на unit-тестах. Для файлов тестов обязателен префикс `test_` и уникальные имена (в тестовых папках нет `__init__.py`).

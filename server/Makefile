@@ -86,3 +86,7 @@ setup-dev: ## Создать локальное .venv и установить de
 .PHONY: verify
 verify: ## Запустить детерминированный Quality Gate (guard, black, ruff, mypy, import-linter, vulture, лимиты).
 	./quality/verify.sh
+
+.PHONY: audit-prep
+audit-prep: ## Собрать компактную сводку quality/.cache/audit_snapshot.md для архитектурного аудита.
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/audit_prep.py; else PYTHONPATH=.:quality python3 quality/audit_prep.py; fi

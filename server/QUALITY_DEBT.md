@@ -11,8 +11,8 @@
 | `import-linter` (границы слоёв) | 0 | 0 | Строго (без baseline) |
 | Циклические импорты `src/` | 0 | 0 | Строго (без baseline) |
 | `vulture` (мёртвый код, `>= 60%`) | 0 | 0 | Сравнение с baseline (Flask-декораторы и `cors` в whitelist) |
-| `ruff` (линтер + `C901 <= 10`) | 398 | 51 | Рост в файле запрещён |
-| `mypy --strict` | 468 | 59 | Рост в файле запрещён |
+| `ruff` (линтер + `C901 <= 10`) | 400 | 51 | Рост в файле запрещён |
+| `mypy --strict` | 479 | 60 | Рост в файле запрещён |
 | Размер файлов (`> 400` строк) | 6 файлов | 6 | Рост сверх baseline запрещён |
 | Директивы подавления (`# noqa`, `# type: ignore`) | 8 | 3 | Новые директивы запрещены |
 
@@ -28,7 +28,7 @@
 - `src/api/shared.py`: **581** строк
 - `src/db/comment.py`: **555** строк
 
-### 2. Сложность и заметные предупреждения `ruff` (`398` всего)
+### 2. Сложность и заметные предупреждения `ruff` (`400` всего)
 Основная масса приходится на `S113` (`305` вызовов `requests.*` без `timeout=` в e2e-тестах) и `E501` (`51` длинная строка).
 
 Отдельные точки внимания:
@@ -38,15 +38,17 @@
   - `src/request_status.py` (1 функция)
   - `tests/helpers.py` (1 функция)
 - **Неявный `Optional` (`RUF013`, `4`):** `src/api/shared.py` (1), `tests/conftest.py` (2), `tests/helpers.py` (1).
+- **Широкий `except Exception` (`BLE001`, `2`):** `src/log.py` (1), `tests/conftest.py` (1).
 - **Безопасность / прочее:** `src/api/api.py` (`S104` — bind `0.0.0.0`), `src/db/user.py` (`S105`), `src/tests/test_request_status.py` (`S603`), `tests/conftest.py` (`S603`).
 
-### 3. Строгая типизация `mypy --strict` (`468` всего)
+### 3. Строгая типизация `mypy --strict` (`479` всего)
 Основные категории:
 - `type-arg`: 265 (непараметризованные `dict`, `list`, `tuple`, `Status` и т.п.)
 - `arg-type`: 72
 - `no-any-return`: 45
 - `union-attr`: 27
 - `attr-defined`: 24 (обращения к полям/атрибутам без явных типов, в т.ч. в тестах и `Status`)
+- `explicit-any` (`disallow_any_explicit`): 11 (`src/log.py` — 4, `tests/helpers.py` — 4, `src/db/user.py` — 1, `src/conftest.py` — 1, `tests/conftest.py` — 1)
 - Остальные (`assignment`, `return-value`, `no-untyped-call`, `operator`, `index`, `var-annotated`, `misc`, `unreachable`, `call-overload`): 35
 
 ### 4. Существующие директивы подавления (`8` штук в `3` файлах)

@@ -26,8 +26,8 @@ export PYTHONPATH="${SERVER_DIR}"
 echo "==> [1/3] Guard: проверка защиты конфигов, правил и существующих тестов"
 "${PYTHON_BIN}" quality/guard.py "$@"
 
-echo "==> [2/3] Тесты Quality Gate: quality/tests"
-PYTHONPATH="${SERVER_DIR}:${SERVER_DIR}/quality" "${PYTHON_BIN}" -m pytest quality/tests -q
+echo "==> [2/3] Тесты Quality Gate и синхронности API: quality/tests, test_api_info.py"
+PYTHONPATH="${SERVER_DIR}:${SERVER_DIR}/quality" "${PYTHON_BIN}" -m pytest quality/tests src/api/tests/test_api_info.py -q
 
 echo "==> [3/3] Quality Gate: black, ruff, mypy, import-linter, vulture, лимиты и циклы"
 "${PYTHON_BIN}" quality/quality_gate.py

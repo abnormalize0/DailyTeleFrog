@@ -9,8 +9,17 @@ import argparse
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+from guard_checks import (
+    check_diff_suppressions,
+    check_mock_theater,
+    check_outside_server_changes,
+    check_reject_log_append_only,
+    read_candidate_sources,
+    resolve_diff_ref,
+    run_git,
+)
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -18,6 +27,7 @@ PROTECTED_EXACT = {
     "pyproject.toml",
     "Makefile",
     "AGENTS.md",
+    "ARCH_INVARIANTS.md",
     ".gitignore",
     "deployment/requirements-dev.txt",
 }
@@ -41,25 +51,6 @@ SKIP_OR_XFAIL_RE = re.compile(
     r"|pytest\.(?:skip|xfail|importorskip)\("
     r"|from\s+pytest\s+import\b.*\b(?:skip|xfail|importorskip)\b)"
 )
-
-
-def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    """Выполняет git-команду в указанной директории.
-
-    Args:
-        args: аргументы для git.
-        cwd: рабочий каталог.
-
-    Returns:
-        Результат выполнения `subprocess.run`.
-    """
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def get_repo_root_and_prefix() -> tuple[Path, str]:
@@ -155,22 +146,6 @@ def _parse_name_status(
     return parsed
 
 
-def _resolve_diff_ref(repo_root: Path, base_ref: str | None) -> str | None:
-    """Возвращает git ref для сравнения или `None`, если HEAD ещё нет.
-
-    Args:
-        repo_root: корень git-репозитория.
-        base_ref: явно заданный ref или `None` (используется `HEAD`).
-
-    Returns:
-        Строка ref для `git diff` или `None` (для пустого репозитория без HEAD).
-    """
-    if base_ref:
-        return base_ref
-    head_check = run_git(["rev-parse", "--verify", "HEAD"], repo_root)
-    return "HEAD" if head_check.returncode == 0 else None
-
-
 def collect_changed_entries(
     repo_root: Path,
     prefix: str,
@@ -187,7 +162,7 @@ def collect_changed_entries(
         Список пар `(статус_изменения, путь_внутри_server)`.
     """
     target_scope = prefix.rstrip("/") or "."
-    ref = _resolve_diff_ref(repo_root, base_ref)
+    ref = resolve_diff_ref(repo_root, base_ref)
     if base_ref:
         diff_cmds = [["diff", "--name-status", base_ref, "--", target_scope]]
     elif ref:
@@ -239,7 +214,7 @@ def inspect_test_diff(
         Список описаний найденных нарушений в diff теста.
     """
     git_path = f"{prefix}{rel_path}"
-    ref = _resolve_diff_ref(repo_root, base_ref)
+    ref = resolve_diff_ref(repo_root, base_ref)
     if not ref:
         return []
     cmds = (
@@ -272,37 +247,84 @@ def inspect_test_diff(
     return list(dict.fromkeys(reasons))
 
 
-def _check_new_test_skips(repo_root: Path, prefix: str, rel_path: str) -> list[str]:
+def _check_new_test_skips(
+    repo_root: Path, prefix: str, rel_path: str, status: str, base_ref: str | None
+) -> list[str]:
     """Проверяет новый тестовый файл на наличие skip/xfail.
 
     Args:
         repo_root: корень git-репозитория.
         prefix: префикс `server/` в репозитории.
         rel_path: путь файла относительно `server/`.
+        status: статус изменения файла.
+        base_ref: базовая ссылка или `None`.
 
     Returns:
         Список нарушений, если в новом тесте найден skip/xfail.
     """
-    target = repo_root / f"{prefix}{rel_path}"
-    if not target.is_file():
-        return []
     reasons: list[str] = []
-    for idx, line in enumerate(
-        target.read_text(encoding="utf-8").splitlines(), start=1
-    ):
-        if SKIP_OR_XFAIL_RE.search(line):
-            reasons.append(
-                f"добавлен skip/xfail в новом тесте {rel_path}:{idx}: {line.strip()}"
-            )
-    return reasons
+    for source in read_candidate_sources(repo_root, prefix, rel_path, status, base_ref):
+        for idx, line in enumerate(source.splitlines(), start=1):
+            if SKIP_OR_XFAIL_RE.search(line):
+                reasons.append(
+                    f"добавлен skip/xfail в новом тесте {rel_path}:{idx}: "
+                    f"{line.strip()}"
+                )
+    return list(dict.fromkeys(reasons))
 
 
-def find_guard_violations(
+def find_guard_report(
     repo_root: Path,
     prefix: str,
     base_ref: str | None,
+) -> tuple[list[str], list[str]]:
+    """Проверяет все изменения на нарушение защиты конфигов, тестов и границ.
+
+    Args:
+        repo_root: корень git-репозитория.
+        prefix: префикс `server/`.
+        base_ref: базовая ссылка или `None`.
+
+    Returns:
+        Кортеж `(violations, external_markers)`.
+    """
+    violations: list[str] = check_outside_server_changes(repo_root, prefix, base_ref)
+    external_markers: list[str] = []
+    for status, rel_path in collect_changed_entries(repo_root, prefix, base_ref):
+        if is_protected_file(rel_path):
+            violations.append(f"Затронут защищённый файл ({status}): {rel_path}")
+        if rel_path == "REJECT_LOG.md":
+            violations.extend(
+                check_reject_log_append_only(repo_root, prefix, status, base_ref)
+            )
+        violations.extend(
+            check_diff_suppressions(repo_root, prefix, rel_path, status, base_ref)
+        )
+        if not is_existing_test_file(rel_path):
+            continue
+        if status not in ("D", "R"):
+            mock_errs, markers = check_mock_theater(
+                repo_root, prefix, rel_path, status, base_ref
+            )
+            violations.extend(mock_errs)
+            external_markers.extend(markers)
+        if status in ("A", "?"):
+            violations.extend(
+                _check_new_test_skips(repo_root, prefix, rel_path, status, base_ref)
+            )
+        elif status in ("D", "R"):
+            violations.append(
+                f"Удалён или переименован существующий тест ({status}): {rel_path}"
+            )
+        else:
+            violations.extend(inspect_test_diff(repo_root, prefix, rel_path, base_ref))
+    return list(dict.fromkeys(violations)), list(dict.fromkeys(external_markers))
+
+
+def find_guard_violations(
+    repo_root: Path, prefix: str, base_ref: str | None
 ) -> list[str]:
-    """Проверяет все изменения на нарушение защиты конфигов и тестов.
+    """Проверяет изменения на нарушение защиты конфигов и тестов.
 
     Args:
         repo_root: корень git-репозитория.
@@ -312,28 +334,12 @@ def find_guard_violations(
     Returns:
         Список строковых описаний нарушений.
     """
-    violations: list[str] = []
-    for status, rel_path in collect_changed_entries(repo_root, prefix, base_ref):
-        if is_protected_file(rel_path):
-            violations.append(f"Затронут защищённый файл ({status}): {rel_path}")
-        if not is_existing_test_file(rel_path):
-            continue
-        if status in ("A", "?"):
-            violations.extend(_check_new_test_skips(repo_root, prefix, rel_path))
-        elif status in ("D", "R"):
-            violations.append(
-                f"Удалён или переименован существующий тест ({status}): {rel_path}"
-            )
-        else:
-            violations.extend(inspect_test_diff(repo_root, prefix, rel_path, base_ref))
-    return list(dict.fromkeys(violations))
+    violations, _ = find_guard_report(repo_root, prefix, base_ref)
+    return violations
 
 
 def main() -> int:
     """Точка входа guard-скрипта.
-
-    Args:
-        Нет (аргументы читаются из `sys.argv`).
 
     Returns:
         Код завершения: 0 при отсутствии нарушений (или при флаге обхода), иначе 1.
@@ -341,27 +347,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Защита конфигов и тестов от несогласованных правок"
     )
-    parser.add_argument(
-        "--base",
-        default=None,
-        help="Базовый git ref для сравнения (по умолчанию HEAD)",
-    )
+    parser.add_argument("--base", default=None, help="Базовый git ref (default: HEAD)")
     parser.add_argument(
         "--allow-protected",
         action="store_true",
-        help="Явное разрешение от пользователя на правку защищённых файлов/тестов",
+        help="Разрешение на правку защищённых файлов/тестов",
     )
     args = parser.parse_args()
-
-    allow_env = os.getenv("ALLOW_PROTECTED_CHANGES", "") == "1"
-    allow = args.allow_protected or allow_env
+    allow = args.allow_protected or os.getenv("ALLOW_PROTECTED_CHANGES", "") == "1"
 
     try:
         repo_root, prefix = get_repo_root_and_prefix()
-        violations = find_guard_violations(repo_root, prefix, args.base)
+        violations, external_markers = find_guard_report(repo_root, prefix, args.base)
     except RuntimeError as exc:
         print(f"GUARD ERROR: {exc}", file=sys.stderr)
         return 1
+
+    if external_markers:
+        print("GUARD INFO: найденные маркеры внешних моков:")
+        for marker in external_markers:
+            print(f"  * {marker}")
 
     if not violations:
         print("GUARD PASSED: защищённые конфиги, правила и старые тесты не затронуты.")

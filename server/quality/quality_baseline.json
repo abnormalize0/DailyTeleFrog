@@ -113,6 +113,9 @@
       "type-arg": 15,
       "union-attr": 8
     },
+    "src/conftest.py": {
+      "explicit-any": 1
+    },
     "src/db/article.py": {
       "arg-type": 2,
       "type-arg": 6
@@ -153,12 +156,14 @@
     },
     "src/db/user.py": {
       "assignment": 1,
+      "explicit-any": 1,
       "misc": 2,
       "no-any-return": 1,
       "type-arg": 5,
       "union-attr": 2
     },
     "src/log.py": {
+      "explicit-any": 4,
       "no-any-return": 1,
       "type-arg": 5
     },
@@ -179,12 +184,14 @@
     },
     "tests/conftest.py": {
       "assignment": 2,
+      "explicit-any": 1,
       "no-any-return": 2,
       "type-arg": 12,
       "unreachable": 2
     },
     "tests/helpers.py": {
       "assignment": 1,
+      "explicit-any": 4,
       "type-arg": 7
     },
     "tests/routes/test_articles.py": {
@@ -331,6 +338,7 @@
       "S105": 1
     },
     "src/log.py": {
+      "BLE001": 1,
       "E501": 5
     },
     "src/request_status.py": {
@@ -344,6 +352,7 @@
       "S603": 1
     },
     "tests/conftest.py": {
+      "BLE001": 1,
       "E501": 1,
       "RUF013": 2,
       "S110": 1,

@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import audit_prep
 import cycle_check
 import pytest
 import quality_checks
@@ -128,13 +129,15 @@ def test_guard_blocks_protected_config_rename_and_skips(tmp_path: Path) -> None:
 def test_guard_cli_override_flags(tmp_path: Path) -> None:
     """Проверяет работу guard.py с ALLOW_PROTECTED_CHANGES=1 и --allow-protected."""
     _init_git_repo(tmp_path)
+    for script_name in ("guard.py", "guard_checks.py", "quality_checks.py"):
+        dst = tmp_path / "server" / "quality" / script_name
+        dst.write_text(
+            Path(quality_checks.SERVER_ROOT / "quality" / script_name).read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
     guard_copy = tmp_path / "server" / "quality" / "guard.py"
-    guard_copy.write_text(
-        Path(quality_checks.SERVER_ROOT / "quality" / "guard.py").read_text(
-            encoding="utf-8"
-        ),
-        encoding="utf-8",
-    )
     (tmp_path / "server" / "pyproject.toml").write_text("x = 1\n", encoding="utf-8")
 
     clean_env = {k: v for k, v in os.environ.items() if k != "ALLOW_PROTECTED_CHANGES"}
@@ -277,3 +280,308 @@ def test_quality_gate_cli_fails_gracefully_on_missing_and_corrupted_baseline(
     monkeypatch.setattr(quality_gate, "BASELINE_PATH", corrupted)
     assert quality_gate.main() == 1
     assert "повреждён baseline" in capsys.readouterr().err
+
+
+def test_guard_blocks_diff_suppressions_and_arch_invariants(tmp_path: Path) -> None:
+    """Guard блокирует новые директивы подавления в diff и правки ARCH_INVARIANTS.md."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "server" / "ARCH_INVARIANTS.md").write_text(
+        "# rules\n", encoding="utf-8"
+    )
+    subprocess.run(
+        ["git", "add", "server/ARCH_INVARIANTS.md"], cwd=tmp_path, check=True
+    )
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add arch invariants"], cwd=tmp_path, check=True
+    )
+
+    (tmp_path / "server" / "ARCH_INVARIANTS.md").write_text(
+        "# modified\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "src" / "app.py").write_text(
+        "x = 1  # noqa: F401\ny = 2  # type: ignore[arg-type]\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "src" / "new_sup.py").write_text(
+        "z = 3  # pylint: disable=unused-variable\n", encoding="utf-8"
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("ARCH_INVARIANTS.md" in v for v in violations)
+    assert any("noqa" in v and "src/app.py" in v for v in violations)
+    assert any("type-ignore" in v and "src/app.py" in v for v in violations)
+    assert any("pylint-disable" in v and "src/new_sup.py" in v for v in violations)
+
+
+def test_guard_blocks_mock_theater_and_allows_marked_external_mocks(
+    tmp_path: Path,
+) -> None:
+    """Блокируются моки внутренних модулей и внешние моки без маркера."""
+    _init_git_repo(tmp_path)
+    tests_dir = tmp_path / "server" / "tests" / "routes"
+
+    # 1. Внутренний мок — безусловно запрещён, даже с маркером # external-api-mock:
+    (tests_dir / "test_internal_mock.py").write_text(
+        "from unittest.mock import patch\n"
+        "def test_bad() -> None:\n"
+        "    # external-api-mock: попытка обойти запрет\n"
+        "    with patch('src.db.user.get_user'):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+
+    # 2. Внешний мок без маркера — запрещён.
+    (tests_dir / "test_unmarked_ext.py").write_text(
+        "from unittest.mock import patch\n"
+        "def test_ext_bad() -> None:\n"
+        "    with patch('requests.get'):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+
+    # 3. Внешний мок с маркером и не-мок monkeypatch.chdir — разрешены.
+    (tests_dir / "test_valid_ext.py").write_text(
+        "from unittest.mock import patch\n"
+        "def test_ext_ok(tmp_path, monkeypatch) -> None:\n"
+        "    monkeypatch.chdir(tmp_path)\n"
+        "    # external-api-mock: внешний платёжный шлюз\n"
+        "    with patch('requests.post'):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("test_internal_mock.py" in v for v in violations)
+    assert any("test_unmarked_ext.py" in v for v in violations)
+    assert not any("test_valid_ext.py" in v for v in violations)
+
+
+def test_guard_directory_boundaries_and_reject_log_append_only(
+    tmp_path: Path,
+) -> None:
+    """Разрешены server/, decisions/, issues/; client/ и правка REJECT_LOG запрещены."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "decisions").mkdir()
+    (tmp_path / "decisions" / "0001.md").write_text("# ADR\n", encoding="utf-8")
+    (tmp_path / "issues").mkdir()
+    (tmp_path / "issues" / "0002.md").write_text("# Root issue\n", encoding="utf-8")
+    (tmp_path / "server" / "issues").mkdir()
+    (tmp_path / "server" / "issues" / "0001.md").write_text(
+        "# Server issue\n", encoding="utf-8"
+    )
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "app.ts").write_text("const x = 1;\n", encoding="utf-8")
+    reject_log = tmp_path / "server" / "REJECT_LOG.md"
+    # Намеренно без финального перевода строки, чтобы проверить append с \n.
+    reject_log.write_text("| 2026-11-30 | t | err | desc | open |", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add dirs"], cwd=tmp_path, check=True)
+
+    # Дописывание в REJECT_LOG.md и правка в decisions/ и issues/ разрешены.
+    reject_log.write_text(
+        "| 2026-11-30 | t | err | desc | open |\n"
+        "| 2026-11-30 | t2 | err2 | desc2 | open |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "decisions" / "0001.md").write_text("# ADR updated\n", encoding="utf-8")
+    (tmp_path / "issues" / "0002.md").write_text(
+        "# Root issue\n## Итог\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "issues" / "0001.md").write_text(
+        "# Server issue\n## Итог\n", encoding="utf-8"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Правка в client/ и удаление строки из REJECT_LOG.md блокируются.
+    (tmp_path / "client" / "app.ts").write_text("const x = 2;\n", encoding="utf-8")
+    reject_log.write_text("", encoding="utf-8")
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("client/app.ts" in v for v in violations)
+    assert any("REJECT_LOG.md" in v for v in violations)
+
+
+def test_collect_missing_route_tests_detects_gap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет выявление api_<method>_<type> без парного test_<method>_<type>."""
+    routes_dir = tmp_path / "src" / "api" / "routes"
+    e2e_dir = tmp_path / "tests" / "routes"
+    routes_dir.mkdir(parents=True)
+    e2e_dir.mkdir(parents=True)
+    (routes_dir / "demo.py").write_text(
+        "def api_demo_get() -> None:\n    pass\n"
+        "def api_demo_post() -> None:\n    pass\n",
+        encoding="utf-8",
+    )
+    (e2e_dir / "test_demo.py").write_text(
+        "def test_demo_get() -> None:\n    pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+    missing = quality_checks.collect_missing_route_tests()
+    assert missing == [
+        "src/api/routes/demo.py: api_demo_post -> "
+        "нет test_demo_post в tests/routes/test_demo.py"
+    ]
+
+
+def test_guard_blocks_mock_bypass_variants_and_staged_reject_log(
+    tmp_path: Path,
+) -> None:
+    """Ловит patch.object/kwarg/алиас/a.b.c и staged-only правку REJECT_LOG.md."""
+    _init_git_repo(tmp_path)
+    tests_dir = tmp_path / "server" / "tests" / "routes"
+    (tests_dir / "test_bypass_variants.py").write_text(
+        "import unittest.mock\n"
+        "from unittest.mock import patch as p\n"
+        "from src.api import shared\n"
+        "def test_variants(monkeypatch) -> None:\n"
+        "    # external-api-mock: обход 1\n"
+        "    with unittest.mock.patch.object(shared, 'x'): pass\n"
+        "    # external-api-mock: обход 2\n"
+        "    with p(target='src.backend.fn'): pass\n"
+        "    # external-api-mock: обход 3\n"
+        "    monkeypatch.setattr(shared.app.config, 'DEBUG', True)\n",
+        encoding="utf-8",
+    )
+
+    reject_log = tmp_path / "server" / "REJECT_LOG.md"
+    reject_log.write_text("| 2026-11-30 | t | err | desc | open |\n", encoding="utf-8")
+    subprocess.run(["git", "add", "server/REJECT_LOG.md"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add log"], cwd=tmp_path, check=True)
+
+    # Staged-only удаление строки с откатом рабочей копии.
+    reject_log.write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", "server/REJECT_LOG.md"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "checkout", "--", "server/REJECT_LOG.md"], cwd=tmp_path, check=True
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    mock_hits = [v for v in violations if "test_bypass_variants.py" in v]
+    assert len(mock_hits) == 3
+    assert any("REJECT_LOG.md" in v and "staged" in v for v in violations)
+
+
+def test_audit_prep_snapshot_and_ruff_error_handling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет генерацию audit_snapshot (в т.ч. ESCALATE >= 2) и сбой ruff."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "quality").mkdir()
+    (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
+    (tmp_path / "decisions").mkdir()
+    (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "REJECT_LOG.md").write_text(
+        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
+        "|---|---|---|---|---|\n"
+        "| 2026-11-30 | t1 | dup-err | d1 | open |\n"
+        "| 2026-11-30 | t2 | dup-err | d2 | open |\n"
+        "| 2026-11-30 | t3 | closed-err | d3 | escalated -> ruff |\n"
+        "| 2026-11-30 | t4 | closed-err | d4 | escalated -> ruff |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+
+    snap = audit_prep.build_audit_snapshot(sys.executable)
+    assert "`dup-err`: всего=2, open=2 **[ESCALATE >= 2]**" in snap
+    assert "`closed-err`: всего=2, open=0\n" in snap
+
+    # Негативный сценарий: сбой ruff должен поднимать RuntimeError, а не молчать.
+    def _fail_ruff(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 2, "", "boom")
+
+    monkeypatch.setattr(audit_prep, "run_tool", _fail_ruff)
+    with pytest.raises(RuntimeError, match="ruff C901 failed"):
+        audit_prep._collect_c901_functions(sys.executable)
+
+
+def test_guard_blocks_relative_import_patch_multiple_and_staged_new_test(
+    tmp_path: Path,
+) -> None:
+    """Ловит относительные импорты в src/, patch.multiple и staged-only новый тест."""
+    _init_git_repo(tmp_path)
+    unit_dir = tmp_path / "server" / "src" / "db" / "tests"
+    unit_dir.mkdir(parents=True)
+    (unit_dir / "test_rel.py").write_text(
+        "from unittest.mock import patch\n"
+        "from .. import user\n"
+        "def test_rel() -> None:\n"
+        "    # external-api-mock: обход через относительный импорт\n"
+        "    with patch.multiple(user, x=1):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+
+    staged_test = tmp_path / "server" / "tests" / "routes" / "test_staged_bad.py"
+    staged_test.write_text(
+        "from unittest.mock import patch\n"
+        "def test_bad() -> None:\n"
+        "    with patch('requests.get'):  # noqa: F401\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "add", "server/tests/routes/test_staged_bad.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    staged_test.write_text(
+        "def test_bad() -> None:\n    assert True\n", encoding="utf-8"
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("test_rel.py" in v for v in violations)
+    assert any(
+        "test_staged_bad.py" in v and "Немаркированный мок" in v for v in violations
+    )
+    assert any("test_staged_bad.py" in v and "noqa" in v for v in violations)
+
+
+def test_audit_prep_duplicates_without_docstring_and_backticks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Поиск дублей игнорирует разные докстринги, а REJECT_LOG чистит бэктики."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "quality").mkdir()
+    (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
+    (tmp_path / "decisions").mkdir()
+    (tmp_path / "deployment").mkdir()
+    (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "deployment" / "requirements.txt").write_text(
+        "Flask\nunused_fake_pkg\n", encoding="utf-8"
+    )
+    (tmp_path / "decisions" / "0001-demo.md").write_text(
+        "title: Demo\nstatus: accepted\n", encoding="utf-8"
+    )
+    (tmp_path / "src" / "dups.py").write_text(
+        "import flask\n"
+        "def fn_a(x: int) -> int:\n"
+        '    """Первый докстринг."""\n'
+        "    a = x + 1\n    b = a + 2\n    c = b + 3\n    d = c + 4\n    return d\n"
+        "def fn_b(y: int) -> int:\n"
+        '    """Совсем другой докстринг."""\n'
+        "    p = y + 1\n    q = p + 2\n    r = q + 3\n    s = r + 4\n    return s\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "REJECT_LOG.md").write_text(
+        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
+        "|---|---|---|---|---|\n"
+        "| 2026-11-30 | t1 | `dup-err` | d1 | open |\n"
+        "| 2026-11-30 | t2 | dup-err | d2 | open |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+
+    snap = audit_prep.build_audit_snapshot(sys.executable)
+    assert "Дубль AST" in snap and "fn_a" in snap and "fn_b" in snap
+    assert "`dup-err`: всего=2, open=2 **[ESCALATE >= 2]**" in snap
+    assert "``dup-err``" not in snap
+    assert "`unused_fake_pkg` не найден в импортах" in snap
+    assert "`0001-demo.md` | Demo | accepted" in snap

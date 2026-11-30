@@ -19,6 +19,7 @@ from quality_checks import (
     SERVER_ROOT,
     Finding,
     collect_file_size_findings,
+    collect_missing_route_tests,
     collect_mypy_findings,
     collect_ruff_findings,
     collect_suppression_findings,
@@ -156,6 +157,9 @@ def check_strict_tools(python_bin: str) -> list[str]:
 
     for cycle in find_import_cycles():
         errors.append(f"[cycles] Обнаружен цикл импортов: {' -> '.join(cycle)}")
+
+    for missing in collect_missing_route_tests():
+        errors.append(f"[route-tests] Отсутствует e2e-тест: {missing}")
 
     return errors
 

@@ -7,6 +7,7 @@ build*
 # Результаты тестов
 /test_logs
 /test_tmp
+/quality/.cache/
 
 # Файлы и папки, начинающиеся с точки
 .*

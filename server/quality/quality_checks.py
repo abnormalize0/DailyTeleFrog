@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 import json
 import os
@@ -269,3 +270,48 @@ def collect_suppression_findings() -> list[Finding]:
                             )
                         )
     return findings
+
+
+def _collect_file_test_names(test_file: Path) -> set[str]:
+    """Собирает имена top-level `test_*` функций из одного файла."""
+    if not test_file.is_file():
+        return set()
+    tree = ast.parse(test_file.read_text(encoding="utf-8"))
+    return {
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+    }
+
+
+def collect_missing_route_tests() -> list[str]:
+    """Проверяет, что каждый `api_<метод>_<тип>` имеет парный `test_<метод>_<тип>`.
+
+    Args:
+        Нет.
+
+    Returns:
+        Список описаний маршрутов без парного e2e-теста.
+    """
+    routes_dir = SERVER_ROOT / "src" / "api" / "routes"
+    e2e_dir = SERVER_ROOT / "tests" / "routes"
+    if not routes_dir.is_dir():
+        return []
+
+    missing: list[str] = []
+    for route_file in sorted(routes_dir.glob("*.py")):
+        if route_file.name == "__init__.py":
+            continue
+        paired_test_file = e2e_dir / f"test_{route_file.name}"
+        test_funcs = _collect_file_test_names(paired_test_file)
+        tree = ast.parse(route_file.read_text(encoding="utf-8"))
+        rel_route = normalize_path(str(route_file))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("api_"):
+                expected = "test_" + node.name[len("api_") :]
+                if expected not in test_funcs:
+                    missing.append(
+                        f"{rel_route}: {node.name} -> нет {expected} "
+                        f"в tests/routes/test_{route_file.name}"
+                    )
+    return missing
