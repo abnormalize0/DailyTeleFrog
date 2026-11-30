@@ -211,3 +211,27 @@ def test_deleted_user_token_is_rejected(
 
     assert_error_status(status, ErrorType.InvalidToken, "Missing or invalid token")
     assert username is None
+
+
+def test_get_refresh_token_owner(session: Session, add_user: Callable) -> None:
+    add_user("frog")
+    add_user("toad")
+    frog_refresh = auth.create_refresh_token(session, "frog")
+    toad_refresh = auth.create_refresh_token(session, "toad")
+    toad_expired = auth.create_refresh_token(session, "toad")
+    session.get(scheme.RefreshToken, toad_expired).expires_at = (
+        round(time.time() * 1000) - 1
+    )
+    future = round(time.time() * 1000) + 60_000
+    session.add(
+        scheme.RefreshToken(token="legacy_r", username="FROG", expires_at=future)
+    )
+    session.flush()
+
+    assert auth.get_refresh_token_owner(session, frog_refresh) == "frog"
+    assert auth.get_refresh_token_owner(session, toad_refresh) == "toad"
+    # Просроченная строка всё ещё принадлежит пользователю, пока не удалена.
+    assert auth.get_refresh_token_owner(session, toad_expired) == "toad"
+    assert auth.get_refresh_token_owner(session, "legacy_r") == "frog"
+    assert auth.get_refresh_token_owner(session, "unknown") is None
+    assert auth.get_refresh_token_owner(session, "") is None

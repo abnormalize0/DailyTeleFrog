@@ -319,3 +319,78 @@ def test_login_uppercase_username_normalizes_token(
         auth.resolve_refresh_token(session, tokens["refresh_token"])[1]
         == registered_username
     )
+
+
+def test_logout_checks_refresh_token_owner(
+    session: Session, add_user: Callable, registered_username: str
+) -> None:
+    add_user("toad")
+    frog_access = auth.create_access_token(session, registered_username)
+    frog_refresh = auth.create_refresh_token(session, registered_username)
+    toad_refresh = auth.create_refresh_token(session, "toad")
+    toad_expired_refresh = auth.create_refresh_token(session, "toad")
+    session.get(scheme.RefreshToken, toad_expired_refresh).expires_at = 1
+    session.flush()
+
+    # Чужой refresh_token (как действующий, так и просроченный) отклоняется с 403,
+    # а свой access_token при этом не отзывается.
+    for foreign_refresh in (toad_refresh, toad_expired_refresh):
+        status = backend.logout(
+            session, registered_username, frog_access, foreign_refresh
+        )
+        assert_error_status(
+            status, ErrorType.Forbidden, "Cannot revoke another user's refresh token"
+        )
+        assert not auth.resolve_access_token(session, frog_access)[0].is_error
+        assert session.get(scheme.RefreshToken, foreign_refresh) is not None
+
+    # Свой refresh_token (в том числе при username в верхнем регистре) отзывается.
+    status = backend.logout(
+        session, registered_username.upper(), frog_access, frog_refresh
+    )
+    assert not status.is_error
+    assert auth.resolve_access_token(session, frog_access)[0].is_error
+    assert session.get(scheme.RefreshToken, frog_refresh) is None
+
+    # Отсутствующий refresh_token не мешает отозвать свой access_token.
+    second_access = auth.create_access_token(session, registered_username)
+    status = backend.logout(session, registered_username, second_access, "missing")
+    assert not status.is_error
+    assert auth.resolve_access_token(session, second_access)[0].is_error
+
+
+def test_change_email(
+    session: Session, add_user: Callable, registered_username: str
+) -> None:
+    add_user("toad")
+    access = auth.create_access_token(session, registered_username)
+    refresh = auth.create_refresh_token(session, registered_username)
+
+    # Неверный пароль не меняет email.
+    status = backend.change_email(
+        session, "wrong", "new@test.test", registered_username
+    )
+    assert_error_status(status, ErrorType.Forbidden, "Incorrect password")
+    assert user.get_email(session, registered_username)[1] == "frog@test.test"
+
+    # Конфликт с чужим email.
+    status = backend.change_email(
+        session, PASSWORD, "toad@test.test", registered_username
+    )
+    assert_error_status(
+        status, ErrorType.Conflict, "User with email toad@test.test already exists"
+    )
+    assert user.get_email(session, registered_username)[1] == "frog@test.test"
+
+    # Успешная смена email оставляет открытые сессии активными.
+    status = backend.change_email(
+        session, PASSWORD, "new@test.test", registered_username
+    )
+    assert not status.is_error
+    assert user.get_email(session, registered_username)[1] == "new@test.test"
+    assert not auth.resolve_access_token(session, access)[0].is_error
+    assert not auth.resolve_refresh_token(session, refresh)[0].is_error
+
+    # Несуществующий пользователь отклоняется так же, как неверный пароль.
+    status = backend.change_email(session, PASSWORD, "x@test.test", "nobody")
+    assert_error_status(status, ErrorType.Forbidden, "Incorrect password")

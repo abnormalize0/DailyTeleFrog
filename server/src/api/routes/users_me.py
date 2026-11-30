@@ -87,7 +87,6 @@ def api_users_me_patch() -> ResponseReturnValue:
 
     Принимает (JSON-тело запроса, см. api_info.users_me_patch):
         - nickname (str, опционально).
-        - email (str, опционально).
         - avatar (str, опционально).
         - description (str, опционально).
         - sub-tags (list[str], опционально) — теги, на которые подписывается вызывающий.
@@ -111,7 +110,6 @@ def api_users_me_patch() -> ResponseReturnValue:
           токен не найден или истёк.
         - 403 /errors/forbidden — если sub-users/blocked-users содержит самого
           вызывающего.
-        - 409 /errors/conflict — если email занят другим пользователем.
 
     Контракт:
         Повторная подписка, блокировка или возврат к прежнему nickname не являются

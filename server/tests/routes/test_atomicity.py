@@ -229,7 +229,6 @@ def _full_patch_body(blocked: str) -> dict:
     """
     return {
         "nickname": "new_nickname",
-        "email": "new@test.test",
         "avatar": "new_avatar",
         "description": "new_description",
         "sub-tags": ["blocked_tag"],

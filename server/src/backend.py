@@ -97,7 +97,7 @@ def update_user_info(
         session: сессия SQLAlchemy.
         username: кого обновляем.
         data: словарь с изменяемыми полями (avatar, sub-tags, blocked-tags,
-            sub-users, blocked-users, nickname, email, description).
+            sub-users, blocked-users, nickname, description).
 
     Returns:
         `Status`:
@@ -107,7 +107,6 @@ def update_user_info(
     single_value_updaters = {
         "avatar": user.update_avatar,
         "nickname": user.update_nickname,
-        "email": user.update_email,
         "description": user.update_description,
     }
     list_value_updaters = {
@@ -250,22 +249,63 @@ def refresh_session(
 
 
 def logout(
-    session: Session, access_token: str, refresh_token: str
+    session: Session, username: str, access_token: str, refresh_token: str
 ) -> request_status.Status:
-    """Завершает сессию: отзывает переданные access и refresh токены.
+    """Завершает сессию: проверяет владельца refresh token и отзывает оба токена.
 
     Args:
         session: сессия SQLAlchemy.
+        username: имя пользователя, определённое по access token.
         access_token: access token текущей сессии.
         refresh_token: refresh token текущей сессии.
 
     Returns:
-        `Status` — всегда OK; отзыв идемпотентен, уже отсутствующий токен
-        просто игнорируется.
+        `Status`:
+            - OK — токены отозваны (если refresh_token уже отсутствует в БД,
+              access_token всё равно отзывается ради идемпотентности выхода).
+            - Forbidden — если refresh_token существует и принадлежит другому
+              пользователю; ни один токен при этом не отзывается.
     """
+    # Проверяем владельца до любых удалений, чтобы при чужом токене не затронуть
+    # даже собственный access_token (см. decisions/0012-account-security.md).
+    owner = auth.get_refresh_token_owner(session, refresh_token)
+    if owner is not None and owner != username.lower():
+        return request_status.Status.error(
+            request_status.ErrorType.Forbidden,
+            "Cannot revoke another user's refresh token",
+        )
     auth.revoke_access_token(session, access_token)
     auth.revoke_refresh_token(session, refresh_token)
     return request_status.Status.ok()
+
+
+def change_email(
+    session: Session, password: str, new_email: str, username: str
+) -> request_status.Status:
+    """Меняет email пользователя, если password верен.
+
+    В отличие от change_password, открытые сессии не отзываются: угроза смены
+    email по одному украденному токену закрыта проверкой пароля, а разлогинивать
+    пользователя при обычной смене почты не нужно (см. decisions/0012-account-security.md).
+
+    Args:
+        session: сессия SQLAlchemy.
+        password: текущий пароль пользователя.
+        new_email: новый email.
+        username: имя пользователя.
+
+    Returns:
+        `Status`:
+            - OK — email успешно изменён.
+            - Forbidden — password неверен (или пользователь не найден).
+            - Conflict — new_email занят другим пользователем.
+    """
+    status, is_same = user.check_password(session, password, username=username)
+    if status.is_error:
+        return status
+    if not is_same:
+        return _incorrect_password()
+    return user.update_email(session, username, new_email)
 
 
 def change_password(

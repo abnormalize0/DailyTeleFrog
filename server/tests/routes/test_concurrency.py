@@ -65,22 +65,24 @@ def test_users_post_same_username() -> None:
     assert _send_together(_register) == [201] + [409] * (PARALLEL_REQUESTS - 1)
 
 
-def test_users_me_patch_same_email(add_user: Callable, read_all_rows: Callable) -> None:
-    tokens = [add_user()[4] for _ in range(PARALLEL_REQUESTS)]
+def test_users_me_email_put_same_email(
+    add_user: Callable, read_all_rows: Callable
+) -> None:
+    users = [add_user() for _ in range(PARALLEL_REQUESTS)]
 
     def _change_email(index: int) -> requests.Response:
-        return requests.patch(
-            LOCALHOST + "/users/me",
-            json={"description": "racer", "email": "racer@test.test"},
-            headers=auth_headers(tokens[index]),
+        _, password, _, _, access_token, _ = users[index]
+        return requests.put(
+            LOCALHOST + "/users/me/email",
+            json={"password": password, "email": "racer@test.test"},
+            headers=auth_headers(access_token),
         )
 
     # Проверка, что email достаётся одному пользователю, а остальные получают конфликт
     assert _send_together(_change_email) == [204] + [409] * (PARALLEL_REQUESTS - 1)
 
-    # Проверка, что проигравшие запросы не сохранили и остальные поля
-    descriptions = [row.description for row in read_all_rows()["users"]]
-    assert descriptions.count("racer") == 1
+    emails = [row.email for row in read_all_rows()["users"]]
+    assert emails.count("racer@test.test") == 1
 
 
 def test_users_me_patch_same_subscription(add_user: Callable) -> None:
@@ -431,9 +433,9 @@ def test_auth_login_by_email_vs_change_email(
     results: dict[str, requests.Response] = {}
 
     def _change_email() -> None:
-        results["patch"] = requests.patch(
-            LOCALHOST + "/users/me",
-            json={"email": "new_email@test.test"},
+        results["put"] = requests.put(
+            LOCALHOST + "/users/me/email",
+            json={"password": password, "email": "new_email@test.test"},
             headers=auth_headers(access_token),
         )
 
@@ -444,14 +446,14 @@ def test_auth_login_by_email_vs_change_email(
             json={"email": email, "password": password},
         )
 
-    patch_thread = threading.Thread(target=_change_email)
+    put_thread = threading.Thread(target=_change_email)
     login_thread = threading.Thread(target=_login)
-    patch_thread.start()
+    put_thread.start()
     login_thread.start()
-    patch_thread.join()
+    put_thread.join()
     login_thread.join()
 
-    assert results["patch"].status_code == 204
+    assert results["put"].status_code == 204
     assert results["login"].status_code == 401
 
 
@@ -481,6 +483,38 @@ def test_logout_all_blocks_delete_user(
     users = read_all_rows()["users"]
     assert len(users) == 1
     assert users[0].is_deleted is False
+
+
+def test_logout_all_blocks_change_email(
+    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+) -> None:
+    _, password, _, initial_email, access_token, _ = add_user()
+    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
+    results: dict[str, requests.Response] = {}
+
+    def _logout_all() -> None:
+        results["logout_all"] = _send_revocation("logout_all", access_token, password)
+
+    def _change_email() -> None:
+        time.sleep(0.15)
+        results["change_email"] = requests.put(
+            LOCALHOST + "/users/me/email",
+            json={"password": password, "email": "new@test.test"},
+            headers=auth_headers(access_token),
+        )
+
+    logout_thread = threading.Thread(target=_logout_all)
+    email_thread = threading.Thread(target=_change_email)
+    logout_thread.start()
+    email_thread.start()
+    logout_thread.join()
+    email_thread.join()
+
+    assert results["logout_all"].status_code == 204
+    assert results["change_email"].status_code == 401
+    users = read_all_rows()["users"]
+    assert len(users) == 1
+    assert users[0].email == initial_email
 
 
 def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(

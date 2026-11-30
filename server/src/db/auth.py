@@ -180,6 +180,30 @@ def delete_expired_tokens(session: Session, username: str) -> None:
     session.flush()
 
 
+def get_refresh_token_owner(session: Session, token: str) -> str | None:
+    """Возвращает username владельца refresh token, если строка есть в БД.
+
+    Ищет токен без проверки срока действия: даже просроченный чужой токен,
+    пока он не удалён из таблицы, не должен восприниматься как отсутствующий
+    при попытке чужого отзыва (см. decisions/0012-account-security.md).
+
+    Args:
+        session: сессия SQLAlchemy.
+        token: значение refresh token.
+
+    Returns:
+        username владельца в нижнем регистре или `None`, если токен не найден.
+    """
+    if not token:
+        return None
+    row = (
+        session.query(scheme.RefreshToken.username)
+        .where(scheme.RefreshToken.token == token)
+        .first()
+    )
+    return None if row is None else row.username.lower()
+
+
 def revoke_refresh_token(session: Session, token: str) -> None:
     """Удаляет refresh token (используется при ротации и logout).
 

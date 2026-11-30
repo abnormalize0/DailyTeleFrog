@@ -471,13 +471,6 @@ users_me_patch = [
         **_NICKNAME_RULES,
     },
     {
-        "name": "email",
-        "type": "str",
-        "is_required": False,
-        "container": "body",
-        **_EMAIL_RULES,
-    },
-    {
         "name": "avatar",
         "type": "str",
         "is_required": False,
@@ -538,6 +531,31 @@ def users_me_info() -> dict:
         Словарь со схемами полей методов этого пути.
     """
     return {"get": users_me_get, "patch": users_me_patch, "delete": users_me_delete}
+
+
+users_me_email_put = [
+    {"name": "password", "type": "str", "is_required": True, "container": "body"},
+    {
+        "name": "email",
+        "type": "str",
+        "is_required": True,
+        "container": "body",
+        **_EMAIL_RULES,
+    },
+]
+
+
+@info.route("/users/me/email", methods=["OPTIONS"])
+def users_me_email_info() -> dict:
+    """Отвечает на OPTIONS /users/me/email.
+
+    Args:
+        None
+
+    Returns:
+        Словарь со схемами полей методов этого пути.
+    """
+    return {"put": users_me_email_put}
 
 
 users_me_password_put = [

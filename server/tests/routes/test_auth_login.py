@@ -213,9 +213,13 @@ def test_auth_login_uppercase_username_normalizes_session(
         requests.delete(f"{LOCALHOST}/articles/{article_id}", headers=headers), 204
     )
 
-    # Повторный PATCH /users/me со своим текущим email не даёт ложный 409.
+    # Повторный PUT /users/me/email со своим текущим email не даёт ложный 409.
     assert_ok(
-        requests.patch(LOCALHOST + "/users/me", json={"email": email}, headers=headers),
+        requests.put(
+            LOCALHOST + "/users/me/email",
+            json={"password": password, "email": email},
+            headers=headers,
+        ),
         204,
     )
 

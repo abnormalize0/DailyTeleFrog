@@ -426,7 +426,7 @@ def update_email(session: Session, username: str, email: str) -> request_status.
         request_status.ErrorType.Conflict,
         f"User with email {email} already exists",
     )
-    # Свой текущий email конфликтом не считается: повторный PATCH не должен падать.
+    # Свой текущий email конфликтом не считается: повторный PUT /users/me/email не должен падать.
     owner = get_username_by_email(session, email)
     if owner is not None and owner.lower() != username:
         return email_taken

@@ -66,16 +66,15 @@ def test_users_me_patch(add_user: Callable) -> None:
 
     # happy path
     nickname = "new_name"
-    email = "new_email@email.email"
     avatar = "avatar_link"
     answer = requests.patch(
         LOCALHOST + ENDPOINT,
-        json={"nickname": nickname, "avatar": avatar, "email": email},
+        json={"nickname": nickname, "avatar": avatar},
         headers=headers,
     )
     assert_ok(answer, 204)
 
-    requested_data = ["nickname", "email", "name_history", "avatar"]
+    requested_data = ["nickname", "name_history", "avatar"]
     answer = requests.get(
         LOCALHOST + ENDPOINT, params={"requested_data": requested_data}, headers=headers
     )
@@ -220,7 +219,6 @@ def test_users_me_patch(add_user: Callable) -> None:
     # Проверка, что PATCH применяет те же правила, что регистрация, и не меняет поля.
     for invalid in (
         {"nickname": "   "},
-        {"email": "not-an-email"},
         {"sub-tags": ["tag", " "]},
         {"blocked-tags": ["\u200b"]},
     ):
@@ -237,21 +235,13 @@ def test_users_me_patch(add_user: Callable) -> None:
     assert_ok(answer, 204)
     assert read_field(ENDPOINT, "avatar", access_token) == ""
 
-    # Проверка, что нельзя занять чужой email, а свой указать повторно можно.
-    other_email = "other@email.email"
-    _, _, _, other_user_email, _, _ = add_user()
+    # Проверка, что email через PATCH /users/me больше не принимается (перенесён
+    # в PUT /users/me/email с проверкой пароля).
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"email": other_user_email}, headers=headers
+        LOCALHOST + ENDPOINT, json={"email": "new_email@email.email"}, headers=headers
     )
-    assert_error(answer, "conflict", "User with email test_2@test.test already exists")
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"email": email}, headers=headers
-    )
-    assert_ok(answer, 204)
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"email": other_email}, headers=headers
-    )
-    assert_ok(answer, 204)
+    assert_error(answer, "validation", "Wrong request parameters structure")
+    assert answer.json()["errors"] == [{"pointer": "/email", "detail": "unknown field"}]
 
     # Проверка, что можно вернуться к прежнему nickname.
     answer = requests.patch(

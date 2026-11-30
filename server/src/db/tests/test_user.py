@@ -254,7 +254,7 @@ def test_update_email_conflict_keeps_old_value(
         "User with email TOAD@test.test already exists",
     )
     assert user.get_email(session, "frog")[1] == "frog@test.test"
-    # Свой email не конфликт: повторный PATCH не должен падать.
+    # Свой email не конфликт: повторный PUT /users/me/email не должен падать.
     assert not user.update_email(session, "frog", "frog@test.test").is_error
 
 

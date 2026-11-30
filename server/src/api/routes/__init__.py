@@ -15,6 +15,7 @@ from . import comments_like
 from . import comments_dislike
 from . import users
 from . import users_me
+from . import users_me_email
 from . import users_me_password
 from . import auth_login
 from . import auth_refresh

@@ -311,11 +311,15 @@ def test_login_does_not_apply_registration_rules() -> None:
 
 
 def test_patch_uses_registration_rules() -> None:
-    for name in ("nickname", "email", "avatar"):
+    for name in ("nickname", "avatar"):
         patch_field = _field(api_info.users_me_patch, name)
         post_field = _field(api_info.users_post, name)
 
         assert patch_field["pattern"] == post_field["pattern"]
+
+    email_put_field = _field(api_info.users_me_email_put, "email")
+    email_post_field = _field(api_info.users_post, "email")
+    assert email_put_field["pattern"] == email_post_field["pattern"]
 
 
 def test_article_title_rejects_control_chars() -> None:

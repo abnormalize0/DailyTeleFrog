@@ -42,11 +42,17 @@ def api_auth_logout_post() -> ResponseReturnValue:
           api_info.auth_logout_post.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           access token не найден или истёк.
+        - 403 /errors/forbidden — если переданный refresh_token принадлежит
+          другому пользователю (ни один токен не отзывается).
 
     Контракт:
         Отзываются только переданные access_token/refresh_token (одна сессия);
         остальные сессии пользователя на других устройствах продолжают работать.
-        Отозванный refresh_token повторно передавать можно: это не ошибка.
+        Если переданный refresh_token уже отсутствует в БД (например, отозван
+        ранее или заменён через /auth/refresh), свой access_token всё равно
+        отзывается и метод отвечает 204. Если же refresh_token принадлежит
+        другому пользователю (даже истёкший), метод отвечает 403 и не отзывает
+        ни один токен.
     """
     parameters, error = read_body(api_info.auth_logout_post)
     if error:
@@ -56,7 +62,7 @@ def api_auth_logout_post() -> ResponseReturnValue:
         if auth_error:
             return auth_error
         status = backend.logout(
-            session, get_bearer_token(), parameters["refresh_token"]
+            session, username, get_bearer_token(), parameters["refresh_token"]
         )
         if status.is_error:
             session.rollback()

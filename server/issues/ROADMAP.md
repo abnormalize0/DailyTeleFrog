@@ -50,7 +50,7 @@
 17. ~~[0021](done/0021-user-lookup-ambiguous-args.md) — запретить одновременную передачу `username` и `email` в `is_user_not_exist` и `check_password`.~~ *(выполнено)*
 18. ~~[0012](done/0012-auth-revocation-race.md) — исключить гонку отзыва токенов и удаления аккаунта против `login` и `refresh`.~~ *(выполнено)*
 19. ~~[0017](done/0017-login-timing-attack.md) — выровнять время ответа `POST /auth/login` при несуществующем пользователе (защита от timing-атаки).~~ *(выполнено)*
-20. [0006](0006-account-security.md) — усилить безопасность аккаунтов (защита refresh-токенов, отзыв чужого токена в `POST /auth/logout`, rate limiting).
+20. ~~[0006](done/0006-account-security.md) — усилить безопасность аккаунтов (защита refresh-токенов, отзыв чужого токена в `POST /auth/logout`, rate limiting).~~ *(выполнено)*
 21. [0009](0009-subscription-blacklist-race.md) — исключить одновременную подписку и блокировку при параллельных запросах.
 22. [0019](0019-deleted-author-feed-filter-leak.md) — скрыть авторство удалённых аккаунтов в фильтрах ленты `GET /articles`.
 23. [0013](0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.

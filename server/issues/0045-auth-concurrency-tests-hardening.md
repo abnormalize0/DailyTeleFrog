@@ -9,8 +9,8 @@ date: 2026-11-27
 
 ## Проблема
 По итогам задачи [0012](done/0012-auth-revocation-race.md) остались два пробела в тестовом покрытии:
-1. В `src/api/tests/test_shared.py` нет unit-теста для `require_auth(session, lock_user=True)`, проверяющего повторный резолв токена под блокировкой `rows.lock_user` при конкурентном отзыве токена в `READ COMMITTED`. Сейчас этот сценарий проверяется только в e2e (`tests/routes/test_concurrency.py::test_logout_all_blocks_delete_user`).
-2. Ряд новых e2e-тестов гонок в `tests/routes/test_concurrency.py` (`test_auth_refresh_vs_revocation`, `test_auth_login_vs_revocation`, `test_revocation_blocks_auth_refresh`, `test_revocation_blocks_auth_login`, `test_auth_login_by_email_vs_change_email`, `test_logout_all_blocks_delete_user`, `test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub`) используют `time.sleep(0.1–0.35)` для задания порядка входа потоков в транзакцию.
+1. В `src/api/tests/test_shared.py` нет unit-теста для `require_auth(session, lock_user=True)`, проверяющего повторный резолв токена под блокировкой `rows.lock_user` при конкурентном отзыве токена в `READ COMMITTED`. Сейчас этот сценарий проверяется только в e2e (`tests/routes/test_concurrency.py::test_logout_all_blocks_delete_user`, `test_logout_all_blocks_change_email`).
+2. Ряд новых e2e-тестов гонок в `tests/routes/test_concurrency.py` (`test_auth_refresh_vs_revocation`, `test_auth_login_vs_revocation`, `test_revocation_blocks_auth_refresh`, `test_revocation_blocks_auth_login`, `test_auth_login_by_email_vs_change_email`, `test_logout_all_blocks_delete_user`, `test_logout_all_blocks_change_email`, `test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub`) используют `time.sleep(0.1–0.35)` для задания порядка входа потоков в транзакцию.
 
 ## Как возникает и к чему приводит
 - *Как возникает:* при высокой нагрузке на CPU/БД первый поток может не успеть дойти до SQL-блокировки за фиксированные `0.1–0.35` секунды, и второй поток захватит блокировку первым.

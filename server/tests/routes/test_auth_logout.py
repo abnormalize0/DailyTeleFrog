@@ -20,10 +20,30 @@ def test_auth_logout_post(add_user: Callable) -> None:
     check_endpoint_structure(endpoint, "post")
 
     _, _, _, _, access_token, refresh_token = add_user()
+    _, _, _, _, _, other_refresh_token = add_user()
 
     # Проверка, что без токена нельзя разлогиниться.
     answer = requests.post(LOCALHOST + endpoint, json={"refresh_token": refresh_token})
     assert_error(answer, "invalid-token", "Missing or invalid token")
+
+    # Проверка, что нельзя отозвать чужой refresh_token: метод возвращает 403,
+    # а свой access_token и чужой refresh_token остаются рабочими (откат транзакции).
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": other_refresh_token},
+        headers=auth_headers(access_token),
+    )
+    assert_error(answer, "forbidden", "Cannot revoke another user's refresh token")
+    profile_answer = requests.get(
+        LOCALHOST + "/users/me",
+        params={"requested_data": "nickname"},
+        headers=auth_headers(access_token),
+    )
+    assert_ok(profile_answer)
+    other_refresh_answer = requests.post(
+        LOCALHOST + "/auth/refresh", json={"refresh_token": other_refresh_token}
+    )
+    assert_ok(other_refresh_answer)
 
     # happy path
     answer = requests.post(
@@ -46,3 +66,19 @@ def test_auth_logout_post(add_user: Callable) -> None:
         LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
     )
     assert_error(refresh_answer, "invalid-token", "Missing or invalid token")
+
+    # Проверка, что при уже отсутствующем/отозванном refresh_token logout всё равно
+    # отзывает текущий access_token и отвечает 204 (идемпотентность).
+    _, _, _, _, second_access_token, _ = add_user()
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": refresh_token},
+        headers=auth_headers(second_access_token),
+    )
+    assert_ok(answer, 204)
+    profile_answer = requests.get(
+        LOCALHOST + "/users/me",
+        params={"requested_data": "nickname"},
+        headers=auth_headers(second_access_token),
+    )
+    assert_error(profile_answer, "invalid-token", "Missing or invalid token")
