@@ -1,6 +1,6 @@
 # Порядок решения задач бэкенда
 
-Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0045`).
+Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0055`).
 
 **Принцип сортировки:** сначала ускорение тестов, расчистка мёртвого кода и базовые контракты слоёв и ошибок, чтобы не переписывать код и тесты дважды; затем валидация входных данных в уже едином формате; далее критичные баги корректности, гонок и безопасности; затем схема БД и производительность; после этого — улучшения API-контракта (требующие синхронизации с клиентом), продакшн-инфраструктура и в конце — новые продуктовые фичи.
 
@@ -109,14 +109,14 @@
 
 Список изолированных задач по разбору legacy-долга, зафиксированного в [QUALITY_DEBT.md](../QUALITY_DEBT.md) и `quality/quality_baseline.json`. Порядок ниже — рекомендуемый (от самых массовых и дешёвых правок к декомпозиции крупных модулей):
 
-- **Явные `__all__`-экспорты в `src/db/scheme/__init__.py` и `src/api/routes/__init__.py`** — закрывает все `34` предупреждения `ruff F401` и массово (~250+) снимает `mypy [attr-defined]` по всему проекту за счёт явного реэкспорта моделей и модулей маршрутов.
-- **Таймауты для HTTP-запросов в e2e-тестах (`ruff S113`)** — добавить явный `timeout=` во все `305` вызовов `requests.*` в `tests/` (22 файла), чтобы исключить бесконечные зависания e2e-прогона.
-- **Чистка стиля и базовой безопасности `ruff`** — закрыть оставшиеся `88` предупреждений `ruff` в `src/` и `tests/` (`E501`, `SIM*`, `UP*`, `RUF013`, `E714`/`E721`, `S104`/`S105`/`S110`/`S324`/`S603`, кроме `C901`, `F401`, `S113`).
-- **Снижение цикломатической сложности (`ruff C901 > 10`)** — декомпозировать `5` перегруженных функций в `src/api/shared.py` (2), `src/db/article.py` (1), `src/request_status.py` (1) и `tests/helpers.py` (1) *(для `src/db/article.py` — после задач Этапа 4)*.
-- **Строгая типизация `mypy --strict` в производственном коде (`src/`)** — закрыть оставшиеся ошибки `type-arg`, `arg-type`, `no-any-return`, `union-attr`, `assignment` в `src/api/shared.py`, `src/backend.py`, `src/api/api_info.py`, `src/db/*.py`, `src/api/routes/*.py`, `src/log.py`, `src/request_status.py` *(после задачи с `__all__` в `scheme`)*.
-- **Строгая типизация `mypy --strict` в тестах (`src/**/tests/`, `tests/`)** — закрыть оставшиеся `334` ошибки типизации в unit- и e2e-тестах *(требует согласования с пользователем для правки существующих тестов, т.к. их защищает `quality/guard.py`)*.
-- **Устранение legacy-подавлений линтера и тайпчекера (`8` директив)** — убрать `2× # noqa: F401` (`src/api/api.py`, `src/api/tests/test_api_info.py`) через явную регистрацию роутов и пересмотреть `6× # type: ignore[arg-type]` в `src/tests/test_request_status.py`.
-- **Декомпозиция крупных модулей сверх лимита `400` строк (`6` файлов в `src/`)** — разбить по доменным обязанностям `src/db/user.py` (1056), `src/db/article.py` (706), `src/api/api_info.py` (657), `src/backend.py` (599), `src/api/shared.py` (581), `src/db/comment.py` (555) *(отдельными задачами по одному модулю, после оптимизаций Этапа 4 [`0022`–`0027`], чтобы не резать код дважды)*.
-- **Отвязка `src/log.py` от слоя `src/api/` и `Flask`** — вынести HTTP-декоратор `@log.safe_api` (импорт `src/api/errors.py` и `flask`) в слой `src/api/`, чтобы `src/log.py` стал чистым нижним модулем *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.
+- [0047](0047-explicit-all-exports-scheme-and-routes.md) — Явные `__all__`-экспорты в `src/db/scheme/__init__.py` и `src/api/routes/__init__.py` (закрывает `34`× `ruff F401` и массово снимает `mypy [attr-defined]`).
+- [0048](0048-e2e-requests-timeouts.md) — Добавить таймауты в HTTP-запросы e2e-тестов (`ruff S113`, `305` вызовов `requests.*` в `tests/`).
+- [0049](0049-cleanup-ruff-style-and-security-debt.md) — Устранить оставшиеся `88` legacy-предупреждений стиля и безопасности `ruff` (`E501`, `SIM*`, `UP*`, `RUF013`, `E714`/`E721`, `S*`).
+- [0050](0050-reduce-cyclomatic-complexity.md) — Снизить цикломатическую сложность `5` функций (`ruff C901 > 10` в `src/api/shared.py`, `src/db/article.py`, `src/request_status.py`, `tests/helpers.py`).
+- [0051](0051-strict-mypy-typing-src.md) — Привести производственный код `src/` к `mypy --strict` *(после [0047](0047-explicit-all-exports-scheme-and-routes.md))*.
+- [0052](0052-strict-mypy-typing-tests.md) — Привести unit- и e2e-тесты к `mypy --strict` (`334` ошибки, с согласованием правки существующих тестов).
+- [0053](0053-remove-legacy-lint-suppressions.md) — Убрать legacy-подавления `# noqa` и `# type: ignore` (`8` директив).
+- [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
+- [0055](0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_CHANGES=1 make verify`.
