@@ -1,6 +1,6 @@
 # Порядок решения задач бэкенда
 
-Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0055`).
+Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0057`).
 
 **Принцип сортировки:** сначала ускорение тестов, расчистка мёртвого кода и базовые контракты слоёв и ошибок, чтобы не переписывать код и тесты дважды; затем валидация входных данных в уже едином формате; далее критичные баги корректности, гонок и безопасности; затем схема БД и производительность; после этого — улучшения API-контракта (требующие синхронизации с клиентом), продакшн-инфраструктура и в конце — новые продуктовые фичи.
 
@@ -75,9 +75,11 @@
 
 ## Этап 5. Улучшение API-контракта (требует синхронизации с клиентом)
 
-33. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
-34. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](0009-subscription-blacklist-race.md))*.
-35. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
+33. [0056](0056-contract-first-openapi.md) — перевести REST API на подход Contract-First (Pydantic v2 + автогенерация `openapi.json`) *(первым пунктом этапа, чтобы дальнейшие изменения контракта сразу шли через схемы)*.
+34. [0057](0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.
+35. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
+36. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](0009-subscription-blacklist-race.md))*.
+37. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
 
 ---
 
@@ -85,19 +87,19 @@
 
 Сначала готовятся инициализация пула БД, CORS и потоковое логирование, затем сервер переводится на Gunicorn, и в конце фиксируются зависимости и очищаются Docker-образы.
 
-35. [0037](0037-sqlalchemy-pool-and-engine-init.md) — явная `init_db(url)` на старте + `pool_pre_ping=True`, `pool_recycle=3600` *(готовит `shared.py` к WSGI-фабрике)*.
-36. [0039](0039-restrict-cors-origins.md) — ограничить CORS через `CORS_ORIGINS` (fail-closed).
-37. [0040](0040-logging-decorators-and-stdout-stream.md) — переставить `@log.safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`) *(готовит логирование к многопроцессному Gunicorn и [0007](0007-sensible-logging.md))*.
-38. [0007](0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](0040-logging-decorators-and-stdout-stream.md))*.
-39. [0036](0036-gunicorn-wsgi-server.md) — перевести продакшн и e2e-тесты на WSGI-сервер Gunicorn *(опирается на `0037`, `0039`, `0040`, `0041`)*.
-40. [0038](0038-docker-secrets-and-pinned-requirements.md) — убрать секреты из Docker-образов, добавить `.dockerignore`, зафиксировать версии и разделить `requirements.txt` / `requirements-dev.txt` с multi-stage сборкой *(после `0036`, чтобы `gunicorn` сразу зафиксировать в `requirements.txt`, и после `0041`, чтобы тесты не искали `/app/.env`)*.
+38. [0037](0037-sqlalchemy-pool-and-engine-init.md) — явная `init_db(url)` на старте + `pool_pre_ping=True`, `pool_recycle=3600` *(готовит `shared.py` к WSGI-фабрике)*.
+39. [0039](0039-restrict-cors-origins.md) — ограничить CORS через `CORS_ORIGINS` (fail-closed).
+40. [0040](0040-logging-decorators-and-stdout-stream.md) — переставить `@log.safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`) *(готовит логирование к многопроцессному Gunicorn и [0007](0007-sensible-logging.md))*.
+41. [0007](0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](0040-logging-decorators-and-stdout-stream.md))*.
+42. [0036](0036-gunicorn-wsgi-server.md) — перевести продакшн и e2e-тесты на WSGI-сервер Gunicorn *(опирается на `0037`, `0039`, `0040`, `0041`)*.
+43. [0038](0038-docker-secrets-and-pinned-requirements.md) — убрать секреты из Docker-образов, добавить `.dockerignore`, зафиксировать версии и разделить `requirements.txt` / `requirements-dev.txt` с multi-stage сборкой *(после `0036`, чтобы `gunicorn` сразу зафиксировать в `requirements.txt`, и после `0041`, чтобы тесты не искали `/app/.env`)*.
 
 ---
 
 ## Этап 7. Новые продуктовые фичи
 
-41. [0005](0005-article-drafts.md) — добавить черновики статей.
-42. [0003](0003-communities.md) — добавить сообщества.
+44. [0005](0005-article-drafts.md) — добавить черновики статей.
+45. [0003](0003-communities.md) — добавить сообщества.
 
 ---
 
@@ -119,4 +121,4 @@
 - [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - [0055](0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.
 
-> **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_CHANGES=1 make verify`.
+> **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

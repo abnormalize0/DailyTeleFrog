@@ -45,6 +45,7 @@ max-complexity = 10
 
 [tool.mypy]
 python_version = "3.10"
+plugins = ["pydantic.mypy"]
 strict = true
 disallow_any_explicit = true
 explicit_package_bases = true
@@ -125,3 +126,12 @@ forbidden_modules = [
 [tool.vulture]
 min_confidence = 60
 ignore_decorators = ["@app.route", "@info.route", "@app.errorhandler"]
+ignore_names = [
+    "model_config",
+    "author_preview",
+    "name_history",
+    "sub_tags",
+    "blocked_tags",
+    "sub_users",
+    "blocked_users",
+]

@@ -5,19 +5,47 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
+from ... import backend, config, log
 from ...db import comment as comment_db
-from .. import api_info
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import CommentDataResponse, CommentsItemGetQuery
 from ..shared import (
     app,
     get_session,
     optional_auth,
+    parse_query,
     problem_response,
-    read_query,
     require_auth,
     require_no_params,
+)
+
+register_contract(
+    RouteContract(
+        path="/comments/<int:comment_id>",
+        method="get",
+        operation_id="comments_item_get",
+        summary="Получить выбранные поля данных о комментарии",
+        tag="comments",
+        auth="optional",
+        query_model=CommentsItemGetQuery,
+        response_model=CommentDataResponse,
+        success_status=200,
+        error_types=(ErrorType.NotFound,),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/comments/<int:comment_id>",
+        method="delete",
+        operation_id="comments_item_delete",
+        summary="Удалить комментарий",
+        tag="comments",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.Forbidden, ErrorType.NotFound),
+    )
 )
 
 
@@ -31,7 +59,7 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
     Принимает:
         - comment_id (int, в пути) — id комментария.
         - requested_data (list, query-строка, обязательно, см.
-          api_info.comments_item_get) — запрашиваемые поля, параметр повторяется:
+          schemas.CommentsItemGetQuery) — запрашиваемые поля, параметр повторяется:
           ?requested_data=likes&requested_data=rating. Допустимые значения: likes,
           dislikes, rating, creation_date, is_liked, is_disliked.
 
@@ -47,7 +75,7 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
 
     Ошибки:
         - 422 /errors/validation — если query-параметры нарушают схему
-          api_info.comments_item_get.
+          schemas.CommentsItemGetQuery.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
         - 404 /errors/not-found — если комментария не существует или удалена его
@@ -57,9 +85,11 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
         Метод только читает данные, побочных эффектов не имеет. Поле возвращается в
         ответе, только если оно явно запрошено в requested_data.
     """
-    parameters, error = read_query(api_info.comments_item_get)
-    if error:
+    query, error = parse_query(CommentsItemGetQuery)
+    if error is not None:
         return error
+    if query is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = optional_auth(session)
         if auth_error:
@@ -68,14 +98,18 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
             session,
             comment_id,
             username,
-            parameters["requested_data"],
+            query.requested_data,
         )
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if data is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return data
+        return CommentDataResponse.model_validate(data).model_dump(
+            mode="json", exclude_unset=True
+        )
 
 
 @app.route("/comments/<int:comment_id>", methods=["DELETE"])
@@ -112,8 +146,10 @@ def api_comments_item_delete(comment_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = comment_db.delete(session, comment_id, username)
         if status.is_error:
             session.rollback()

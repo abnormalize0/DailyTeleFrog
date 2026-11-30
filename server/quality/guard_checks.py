@@ -9,9 +9,14 @@ import ast
 import io
 from pathlib import Path
 import re
-import subprocess
 import tokenize
 
+from guard_git import (
+    collect_diff_cmds,
+    read_candidate_sources,
+    resolve_diff_ref,
+    run_git,
+)
 from quality_checks import SUPPRESSION_PATTERNS
 
 INTERNAL_PREFIXES = ("src", "sqlalchemy", "flask")
@@ -21,46 +26,6 @@ MOCK_CALL_NAMES = frozenset(
 MONKEYPATCH_MOCK_ATTRS = frozenset({"setattr", "delattr"})
 EXTERNAL_MOCK_MARKER_RE = re.compile(r"#\s*external-api-mock:\s*(.+)$")
 HUNK_ADDED_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-
-
-def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    """Выполняет git-команду в указанной директории.
-
-    Args:
-        args: аргументы для git.
-        cwd: рабочий каталог.
-
-    Returns:
-        Результат `subprocess.run`.
-    """
-    return subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
-    )
-
-
-def resolve_diff_ref(repo_root: Path, base_ref: str | None) -> str | None:
-    """Возвращает git ref для сравнения или `None`, если HEAD ещё нет.
-
-    Args:
-        repo_root: корень git-репозитория.
-        base_ref: явно заданный ref или `None`.
-
-    Returns:
-        Строка ref для `git diff` или `None`.
-    """
-    if base_ref:
-        return base_ref
-    head_check = run_git(["rev-parse", "--verify", "HEAD"], repo_root)
-    return "HEAD" if head_check.returncode == 0 else None
-
-
-def _collect_diff_cmds(ref: str | None, base_ref: str | None) -> list[list[str]]:
-    """Формирует список команд `git diff --name-status`."""
-    if base_ref:
-        return [["diff", "--name-status", base_ref]]
-    if ref:
-        return [["diff", "--name-status", "--cached"], ["diff", "--name-status", ref]]
-    return [["diff", "--name-status", "--cached"]]
 
 
 def _scan_diff_cmd_outside(
@@ -104,7 +69,7 @@ def check_outside_server_changes(
     allowed = (prefix, "decisions/", "issues/")
     ref = resolve_diff_ref(repo_root, base_ref)
     violations: list[str] = []
-    for cmd in _collect_diff_cmds(ref, base_ref):
+    for cmd in collect_diff_cmds(ref, base_ref):
         violations.extend(_scan_diff_cmd_outside(repo_root, cmd, allowed))
 
     untracked = run_git(["ls-files", "--others", "--exclude-standard"], repo_root)
@@ -179,21 +144,6 @@ def _scan_git_diff_suppressions(
     return _scan_suppressions_in_source(source_text, rel_path, added)
 
 
-def read_candidate_sources(
-    repo_root: Path, prefix: str, rel_path: str, status: str, base_ref: str | None
-) -> list[str]:
-    """Читает содержимое файла из working tree и staged-индекса (если отличается)."""
-    sources: list[str] = []
-    target = repo_root / f"{prefix}{rel_path}"
-    if target.is_file():
-        sources.append(target.read_text(encoding="utf-8"))
-    if base_ref is None and status != "?":
-        staged = run_git(["show", f":{prefix}{rel_path}"], repo_root)
-        if staged.returncode == 0 and staged.stdout not in sources:
-            sources.append(staged.stdout)
-    return sources
-
-
 def check_diff_suppressions(
     repo_root: Path, prefix: str, rel_path: str, status: str, base_ref: str | None
 ) -> list[str]:
@@ -231,7 +181,7 @@ def check_diff_suppressions(
         )
 
     violations = _scan_git_diff_suppressions(
-        repo_root, git_path, rel_path, ["--cached"], None
+        repo_root, git_path, rel_path, ["--cached", ref], None
     )
     if source_text is not None:
         violations.extend(

@@ -1,14 +1,41 @@
 """
-Этот файл служит для хранения API-методов пути /comments/{id}/dislike: дизлайк комментария
-как ресурс, который ставится через PUT и снимается через DELETE.
+Этот файл служит для хранения API-методов пути /comments/{id}/dislike: дизлайк
+комментария как ресурс, который ставится через PUT и снимается через DELETE.
 """
 
 from flask.typing import ResponseReturnValue
 
-from ... import config
-from ... import log
+from ... import config, log
 from ...db import comment
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
 from ..shared import app, get_session, problem_response, require_auth, require_no_params
+
+register_contract(
+    RouteContract(
+        path="/comments/<int:comment_id>/dislike",
+        method="put",
+        operation_id="comments_dislike_put",
+        summary="Поставить дизлайк комментарию",
+        tag="comments",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.Forbidden, ErrorType.NotFound),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/comments/<int:comment_id>/dislike",
+        method="delete",
+        operation_id="comments_dislike_delete",
+        summary="Снять дизлайк с комментария",
+        tag="comments",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.NotFound,),
+    )
+)
 
 
 @app.route("/comments/<int:comment_id>/dislike", methods=["PUT"])
@@ -44,8 +71,10 @@ def api_comments_dislike_put(comment_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = comment.dislike(session, comment_id, username)
         if status.is_error:
             session.rollback()
@@ -85,8 +114,10 @@ def api_comments_dislike_delete(comment_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = comment.remove_dislike(session, comment_id, username)
         if status.is_error:
             session.rollback()

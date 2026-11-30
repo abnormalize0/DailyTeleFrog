@@ -65,5 +65,19 @@ make setup-dev             # однократно: создать .venv и ус�
 make verify                # запустить полный Quality Gate (guard + все статические проверки)
 ```
 
-При согласованной с пользователем правке защищённых конфигов или старых тестов используется явный флаг `ALLOW_PROTECTED_CHANGES=1 make verify`.
+При согласованной с пользователем правке защищённых конфигов или старых тестов используются гранулярные белые списки `ALLOW_PROTECTED_PATHS="..." make verify` и `ALLOW_TEST_CHANGES_PATHS="..." make verify`.
 Существующий накопленный долг зафиксирован в `quality/quality_baseline.json` и описан в [QUALITY_DEBT.md](QUALITY_DEBT.md), поэтому новый и изменённый код проверяется строго без блокировки старого долга.
+
+## Контракт API и OpenAPI
+
+API-методы используют подход Contract-First на базе Pydantic v2 ([decisions/0020-contract-first-openapi.md](decisions/0020-contract-first-openapi.md)):
+
+- Типизированные схемы запросов и ответов описаны в `src/api/schemas/`, контракты маршрутов — в `src/api/registry.py`.
+- Машиночитаемая спецификация OpenAPI 3.1.0 хранится в `openapi.json` и отдаётся по `GET /openapi.json`; ответы `OPTIONS` генерируются автоматически.
+- После изменения контрактов входов, выходов или маршрутов спецификацию нужно перегенерировать:
+
+```bash
+make openapi
+```
+
+Актуальность `openapi.json`, детерминированность сериализации и валидность `$ref` проверяются автоматически в `make verify` и `make test-unit` (`src/api/tests/test_openapi.py`).

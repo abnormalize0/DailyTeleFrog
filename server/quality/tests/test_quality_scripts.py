@@ -39,6 +39,7 @@ def _init_git_repo(root: Path) -> None:
     (srv / "quality").mkdir(parents=True)
     (srv / "src").mkdir()
     (srv / "tests" / "routes").mkdir(parents=True)
+    (root / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
     (srv / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
     (srv / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
     (srv / "tests" / "routes" / "test_demo.py").write_text(
@@ -127,20 +128,21 @@ def test_guard_blocks_protected_config_rename_and_skips(tmp_path: Path) -> None:
 
 
 def test_guard_cli_override_flags(tmp_path: Path) -> None:
-    """Проверяет работу guard.py с ALLOW_PROTECTED_CHANGES=1 и --allow-protected."""
+    """Проверяет отказ от ALLOW_PROTECTED_CHANGES и работу ALLOW_PROTECTED_PATHS."""
     _init_git_repo(tmp_path)
-    for script_name in ("guard.py", "guard_checks.py", "quality_checks.py"):
-        dst = tmp_path / "server" / "quality" / script_name
-        dst.write_text(
-            Path(quality_checks.SERVER_ROOT / "quality" / script_name).read_text(
-                encoding="utf-8"
-            ),
-            encoding="utf-8",
-        )
-    guard_copy = tmp_path / "server" / "quality" / "guard.py"
+    guard_copy = _copy_guard_scripts(tmp_path)
     (tmp_path / "server" / "pyproject.toml").write_text("x = 1\n", encoding="utf-8")
 
-    clean_env = {k: v for k, v in os.environ.items() if k != "ALLOW_PROTECTED_CHANGES"}
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in (
+            "ALLOW_PROTECTED_CHANGES",
+            "ALLOW_PROTECTED_PATHS",
+            "ALLOW_TEST_CHANGES_PATHS",
+        )
+    }
     blocked = subprocess.run(
         [sys.executable, str(guard_copy)],
         capture_output=True,
@@ -150,8 +152,19 @@ def test_guard_cli_override_flags(tmp_path: Path) -> None:
     )
     assert blocked.returncode == 1
 
+    old_env = dict(clean_env, ALLOW_PROTECTED_CHANGES="1")
+    old_rejected = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=old_env,
+        check=False,
+    )
+    assert old_rejected.returncode == 1
+    assert "ALLOW_PROTECTED_PATHS" in old_rejected.stderr
+
     by_flag = subprocess.run(
-        [sys.executable, str(guard_copy), "--allow-protected"],
+        [sys.executable, str(guard_copy), "--allow-protected-path", "pyproject.toml"],
         capture_output=True,
         text=True,
         env=clean_env,
@@ -159,7 +172,7 @@ def test_guard_cli_override_flags(tmp_path: Path) -> None:
     )
     assert by_flag.returncode == 0
 
-    env = dict(clean_env, ALLOW_PROTECTED_CHANGES="1")
+    env = dict(clean_env, ALLOW_PROTECTED_PATHS="server/pyproject.toml")
     by_env = subprocess.run(
         [sys.executable, str(guard_copy)],
         capture_output=True,
@@ -585,3 +598,399 @@ def test_audit_prep_duplicates_without_docstring_and_backticks(
     assert "``dup-err``" not in snap
     assert "`unused_fake_pkg` не найден в импортах" in snap
     assert "`0001-demo.md` | Demo | accepted" in snap
+
+
+def _copy_guard_scripts(tmp_path: Path) -> Path:
+    """Копирует актуальные скрипты guard во временный репозиторий и коммитит их."""
+    for script_name in (
+        "guard.py",
+        "guard_checks.py",
+        "guard_git.py",
+        "quality_checks.py",
+    ):
+        src_file = Path(quality_checks.SERVER_ROOT / "quality" / script_name)
+        dst = tmp_path / "server" / "quality" / script_name
+        dst.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
+    subprocess.run(["git", "add", "server/quality"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add guard scripts"], cwd=tmp_path, check=True
+    )
+    return tmp_path / "server" / "quality" / "guard.py"
+
+
+def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
+    tmp_path: Path,
+) -> None:
+    """ALLOW_PROTECTED_PATHS не отключает проверки тестов, подавлений и границ."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "server" / "Makefile").write_text(
+        "help:\n\t@echo ok\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "server/Makefile"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add makefile"], cwd=tmp_path, check=True
+    )
+
+    guard_copy = _copy_guard_scripts(tmp_path)
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in (
+            "ALLOW_PROTECTED_CHANGES",
+            "ALLOW_PROTECTED_PATHS",
+            "ALLOW_TEST_CHANGES_PATHS",
+        )
+    }
+    env = dict(clean_env, ALLOW_PROTECTED_PATHS="server/Makefile")
+
+    # 1. Правка Makefile + правка старого теста -> блок.
+    (tmp_path / "server" / "Makefile").write_text(
+        "help:\n\t@echo changed\n", encoding="utf-8"
+    )
+    demo_test = tmp_path / "server" / "tests" / "routes" / "test_demo.py"
+    demo_test.write_text(
+        "def test_ok() -> None:\n    assert 1 == 2\n", encoding="utf-8"
+    )
+    proc_test = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_test.returncode == 1
+    assert "test_demo.py" in proc_test.stderr
+
+    # 2. Откатываем тест, добавляем директиву подавления ruff в src/ -> блок.
+    subprocess.run(
+        ["git", "checkout", "--", "server/tests/routes/test_demo.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    (tmp_path / "server" / "src" / "app.py").write_text(
+        "x = 1  # noqa: F401\n", encoding="utf-8"
+    )
+    proc_noqa = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_noqa.returncode == 1
+    assert "noqa" in proc_noqa.stderr
+
+    # 3. Откатываем src/, добавляем файл в client/ -> блок.
+    subprocess.run(
+        ["git", "checkout", "--", "server/src/app.py"], cwd=tmp_path, check=True
+    )
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "x.js").write_text("console.log(1);\n", encoding="utf-8")
+    proc_client = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_client.returncode == 1
+    assert "client/x.js" in proc_client.stderr
+
+    # 4. Удаляем client/, добавляем мок src.db в новый тест -> блок.
+    (tmp_path / "client" / "x.js").unlink()
+    (tmp_path / "server" / "tests" / "routes" / "test_mock.py").write_text(
+        "from unittest.mock import patch\n"
+        "def test_m() -> None:\n"
+        "    # external-api-mock: попытка обойти\n"
+        "    with patch('src.db.user.get_user'):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+    proc_mock = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_mock.returncode == 1
+    assert "src.db.user.get_user" in proc_mock.stderr
+
+
+def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> None:
+    """ALLOW_TEST_CHANGES_PATHS разрешает правку теста, но блокирует skip и конфиги."""
+    _init_git_repo(tmp_path)
+    guard_copy = _copy_guard_scripts(tmp_path)
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in (
+            "ALLOW_PROTECTED_CHANGES",
+            "ALLOW_PROTECTED_PATHS",
+            "ALLOW_TEST_CHANGES_PATHS",
+        )
+    }
+    env = dict(clean_env, ALLOW_TEST_CHANGES_PATHS="server/tests/routes/test_demo.py")
+
+    demo_test = tmp_path / "server" / "tests" / "routes" / "test_demo.py"
+    demo_test.write_text(
+        "def test_ok() -> None:\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    ok_proc = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert ok_proc.returncode == 0
+
+    # Добавление skip в том же разрешённом тесте всё равно блокируется.
+    demo_test.write_text(
+        "import pytest\n@pytest.mark.skip\ndef test_ok() -> None:\n    assert 1 == 1\n",
+        encoding="utf-8",
+    )
+    skip_proc = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert skip_proc.returncode == 1
+    assert "skip/xfail" in skip_proc.stderr
+
+    # Правка конфига не разрешается через ALLOW_TEST_CHANGES_PATHS.
+    demo_test.write_text(
+        "def test_ok() -> None:\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "pyproject.toml").write_text("x = 2\n", encoding="utf-8")
+    cfg_proc = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert cfg_proc.returncode == 1
+    assert "pyproject.toml" in cfg_proc.stderr
+
+
+def test_guard_merge_base_catches_intermediate_commit(tmp_path: Path) -> None:
+    """На feature-ветке от main промежуточные коммиты ловятся через merge-base."""
+    _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "issue-999-test"], cwd=tmp_path, check=True
+    )
+
+    # Промежуточный коммит с тремя нарушениями.
+    (tmp_path / "server" / "pyproject.toml").write_text("x = 99\n", encoding="utf-8")
+    (tmp_path / "server" / "tests" / "routes" / "test_demo.py").write_text(
+        "def test_ok() -> None:\n    assert 2 == 2\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "src" / "app.py").write_text(
+        "x = 1  # noqa: F401\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "bad intermediate"], cwd=tmp_path, check=True
+    )
+
+    # Второй чистый коммит.
+    (tmp_path / "server" / "src" / "clean.py").write_text("y = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "server/src/clean.py"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "clean second"], cwd=tmp_path, check=True
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("pyproject.toml" in v for v in violations)
+    assert any("test_demo.py" in v for v in violations)
+    assert any("noqa" in v for v in violations)
+
+
+def test_guard_allows_issue_move_to_done_and_reject_log_newline(tmp_path: Path) -> None:
+    """Перенос тикета в issues/done/ и дописывание в REJECT_LOG.md разрешены."""
+    _init_git_repo(tmp_path)
+    issues_dir = tmp_path / "server" / "issues" / "done"
+    issues_dir.mkdir(parents=True)
+    issue_file = tmp_path / "server" / "issues" / "0001-demo.md"
+    issue_file.write_text("# Demo\n", encoding="utf-8")
+    (issues_dir / ".gitkeep").write_text("", encoding="utf-8")
+    reject_log = tmp_path / "server" / "REJECT_LOG.md"
+    reject_log.write_text(
+        "| Дата | Ветка | Класс | Суть | Статус |\n|---|---|---|---|---|\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add issue and log"], cwd=tmp_path, check=True
+    )
+
+    subprocess.run(
+        ["git", "mv", "server/issues/0001-demo.md", "server/issues/done/0001-demo.md"],
+        cwd=tmp_path,
+        check=True,
+    )
+    # Дописывание строки без/с завершающим \n не даёт ложного срабатывания.
+    reject_log.write_text(
+        reject_log.read_text(encoding="utf-8")
+        + "| 2026-11-30 | b | `other` | msg | open |",
+        encoding="utf-8",
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Изменение существующей строки блокируется без ALLOW_PROTECTED_PATHS.
+    reject_log.write_text(
+        "| Дата | Ветка | Класс | Суть | Статус |\n|---|---|---|---|\n",
+        encoding="utf-8",
+    )
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("REJECT_LOG.md" in v for v in violations)
+
+
+def test_audit_prep_flags_unknown_open_reject_class(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """audit_prep помечает открытые записи с классом вне закрытого списка."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "quality").mkdir()
+    (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
+    (tmp_path / "decisions").mkdir()
+    (tmp_path / "deployment").mkdir()
+    (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "REJECT_LOG.md").write_text(
+        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
+        "|---|---|---|---|---|\n"
+        "| 2026-11-30 | t1 | `unknown-legacy-class` | d1 | open |\n"
+        "| 2026-11-30 | t2 | `security` | d2 | open |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+
+    snap = audit_prep.build_audit_snapshot(sys.executable)
+    assert "`unknown-legacy-class`: всего=1, open=1 [UNKNOWN CLASS]" in snap
+    assert "`security`: всего=1, open=1\n" in snap
+
+
+def test_guard_dot_paths_rename_bypass_and_baseline_zero_growth(
+    tmp_path: Path,
+) -> None:
+    """Dot-пути, rename теста с skip/моком и zero-growth quality_baseline.json."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "server" / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    baseline = tmp_path / "server" / "quality" / "quality_baseline.json"
+    baseline.write_text(
+        '{"ruff": {"src/app.py": {"E501": 2}}, "file_sizes": {"src/app.py": 410}}',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add gitignore and baseline"],
+        cwd=tmp_path,
+        check=True,
+    )
+    guard_copy = _copy_guard_scripts(tmp_path)
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in (
+            "ALLOW_PROTECTED_CHANGES",
+            "ALLOW_PROTECTED_PATHS",
+            "ALLOW_TEST_CHANGES_PATHS",
+        )
+    }
+
+    # 1. Dot-путь .gitignore в ALLOW_PROTECTED_PATHS не должен терять ведущую точку.
+    (tmp_path / "server" / ".gitignore").write_text(
+        "__pycache__/\n*.log\n", encoding="utf-8"
+    )
+    dot_ok = subprocess.run(
+        [sys.executable, str(guard_copy), "--allow-protected-path", ".gitignore"],
+        capture_output=True,
+        text=True,
+        env=clean_env,
+        check=False,
+    )
+    assert dot_ok.returncode == 0
+    subprocess.run(
+        ["git", "checkout", "--", "server/.gitignore"], cwd=tmp_path, check=True
+    )
+
+    # 2. Рост baseline блокируется даже с ALLOW_PROTECTED_PATHS, снижение разрешено.
+    baseline.write_text(
+        '{"ruff": {"src/app.py": {"E501": 3}}, "file_sizes": {"src/app.py": 410}}',
+        encoding="utf-8",
+    )
+    bl_env = dict(
+        clean_env, ALLOW_PROTECTED_PATHS="server/quality/quality_baseline.json"
+    )
+    bl_grow = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=bl_env,
+        check=False,
+    )
+    assert bl_grow.returncode == 1
+    assert "zero-growth" in bl_grow.stderr
+
+    baseline.write_text(
+        '{"ruff": {"src/app.py": {"E501": 1}}, "file_sizes": {"src/app.py": 410}}',
+        encoding="utf-8",
+    )
+    bl_shrink = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=bl_env,
+        check=False,
+    )
+    assert bl_shrink.returncode == 0
+    subprocess.run(
+        ["git", "checkout", "--", "server/quality/quality_baseline.json"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 3. Переименование теста (R) с ALLOW_TEST_CHANGES_PATHS не обходит skip и моки.
+    subprocess.run(
+        [
+            "git",
+            "mv",
+            "server/tests/routes/test_demo.py",
+            "server/tests/routes/test_renamed.py",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    renamed = tmp_path / "server" / "tests" / "routes" / "test_renamed.py"
+    renamed.write_text(
+        "import pytest\nfrom unittest.mock import patch\n"
+        "@pytest.mark.skip\ndef test_ok() -> None:\n"
+        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        encoding="utf-8",
+    )
+    ren_env = dict(
+        clean_env,
+        ALLOW_TEST_CHANGES_PATHS=(
+            "server/tests/routes/test_demo.py,server/tests/routes/test_renamed.py"
+        ),
+    )
+    ren_proc = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=ren_env,
+        check=False,
+    )
+    assert ren_proc.returncode == 1
+    assert "skip/xfail" in ren_proc.stderr
+    assert "src.db.user.get_user" in ren_proc.stderr

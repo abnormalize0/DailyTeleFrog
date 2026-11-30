@@ -1,23 +1,37 @@
 """
 Этот файл служит для хранения API-метода POST /auth/login — проверка пароля и
-выпуск пары токенов авторизации. Это действие, а не ресурс, поэтому путь
-намеренно не «ресурсный» (см. decisions/0004-rest-api.md).
+выпуск пары токенов авторизации.
 """
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import request_status
-from ... import config
-from ... import log
-from .. import api_info
+from ... import backend, config, log, request_status
+from ..registry import RouteContract, register_contract
+from ..schemas import AuthLoginPostRequest, AuthTokensResponse
 from ..shared import (
     app,
     error_response,
-    fill_default,
     get_session,
+    parse_body,
     problem_response,
-    read_body,
+)
+
+register_contract(
+    RouteContract(
+        path="/auth/login",
+        method="post",
+        operation_id="auth_login_post",
+        summary="Войти в систему и получить пару токенов",
+        tag="auth",
+        auth="none",
+        body_model=AuthLoginPostRequest,
+        response_model=AuthTokensResponse,
+        success_status=200,
+        error_types=(
+            request_status.ErrorType.InvalidParameters,
+            request_status.ErrorType.InvalidCredentials,
+        ),
+    )
 )
 
 
@@ -29,7 +43,7 @@ def api_auth_login_post() -> ResponseReturnValue:
     """Проверяет пароль пользователя и выпускает пару токенов авторизации
     (используется при входе в систему).
 
-    Принимает (JSON-тело запроса, см. api_info.auth_login_post):
+    Принимает (JSON-тело запроса, см. schemas.AuthLoginPostRequest):
         - username (str, опционально) — по кому искать пользователя.
         - email (str, опционально) — по кому искать пользователя (альтернатива username).
         - password (str, обязательно) — пароль для проверки.
@@ -49,7 +63,7 @@ def api_auth_login_post() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.auth_login_post, либо переданы оба ключа username и email (даже с
+          schemas.AuthLoginPostRequest, либо переданы оба ключа username и email (даже с
           пустым значением одного из них), либо не передан ни один непустой
           идентификатор.
         - 401 /errors/invalid-credentials — если пароль не совпадает с паролем
@@ -61,13 +75,12 @@ def api_auth_login_post() -> ResponseReturnValue:
         При успехе выпускается новая пара токенов; предыдущие сессии (если были)
         не отзываются — можно быть залогиненным на нескольких устройствах сразу.
     """
-    parameters, error = read_body(api_info.auth_login_post)
-    if error:
+    payload, error = parse_body(AuthLoginPostRequest)
+    if error is not None:
         return error
-    # Проверяем взаимное исключение до fill_default: иначе явная передача обоих
-    # ключей с пустым значением одного из них ({"username": "a", "email": ""})
-    # выглядела бы как передача одного идентификатора.
-    if "username" in parameters and "email" in parameters:
+    if payload is None:
+        raise RuntimeError("Unreachable")
+    if "username" in payload.model_fields_set and "email" in payload.model_fields_set:
         return error_response(
             request_status.ErrorType.InvalidParameters,
             "User cannot log in with both username and email",
@@ -82,8 +95,7 @@ def api_auth_login_post() -> ResponseReturnValue:
                 },
             ],
         )
-    parameters = fill_default(parameters, api_info.auth_login_post)
-    if not parameters["username"] and not parameters["email"]:
+    if not payload.username and not payload.email:
         return error_response(
             request_status.ErrorType.InvalidParameters,
             "User must log in with username or email",
@@ -93,10 +105,12 @@ def api_auth_login_post() -> ResponseReturnValue:
             ],
         )
     with get_session() as session:
-        status, tokens = backend.login(session, parameters)
+        status, tokens = backend.login(session, payload.model_dump())
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if tokens is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return tokens
+        return AuthTokensResponse.model_validate(tokens).model_dump(mode="json")

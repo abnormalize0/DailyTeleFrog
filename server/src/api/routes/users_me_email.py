@@ -5,16 +5,24 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
-from ..shared import (
-    app,
-    get_session,
-    problem_response,
-    read_body,
-    require_auth,
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import UsersMeEmailPutRequest
+from ..shared import app, get_session, parse_body, problem_response, require_auth
+
+register_contract(
+    RouteContract(
+        path="/users/me/email",
+        method="put",
+        operation_id="users_me_email_put",
+        summary="Изменить email текущего пользователя",
+        tag="users",
+        auth="required",
+        body_model=UsersMeEmailPutRequest,
+        success_status=204,
+        error_types=(ErrorType.Forbidden, ErrorType.Conflict),
+    )
 )
 
 
@@ -25,7 +33,7 @@ from ..shared import (
 def api_users_me_email_put() -> ResponseReturnValue:
     """Меняет email авторизованного пользователя.
 
-    Принимает (JSON-тело запроса, см. api_info.users_me_email_put):
+    Принимает (JSON-тело запроса, см. schemas.UsersMeEmailPutRequest):
         - password (str, обязательно) — текущий пароль пользователя: одного
           токена недостаточно, чтобы украденная сессия не могла сменить почту.
         - email (str, обязательно) — новый адрес электронной почты.
@@ -40,7 +48,7 @@ def api_users_me_email_put() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.users_me_email_put.
+          schemas.UsersMeEmailPutRequest.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если password не совпадает с текущим паролем
@@ -53,20 +61,22 @@ def api_users_me_email_put() -> ResponseReturnValue:
         ошибкой (идемпотентность PUT). Открытые сессии пользователя при смене
         email не отзываются (см. decisions/0012-account-security.md).
     """
-    parameters, error = read_body(api_info.users_me_email_put)
-    if error:
+    payload, error = parse_body(UsersMeEmailPutRequest)
+    if error is not None:
         return error
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
-        # lock_user=True сериализует смену email с параллельными logout-all,
-        # сменой пароля и удалением аккаунта, исключая TOCTOU по отозванному токену.
         username, auth_error = require_auth(session, lock_user=True)
-        if auth_error:
+        if auth_error is not None:
             session.rollback()
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = backend.change_email(
             session,
-            parameters["password"],
-            parameters["email"],
+            payload.password,
+            payload.email,
             username,
         )
         if status.is_error:

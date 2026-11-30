@@ -4,16 +4,26 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import config
-from ... import log
+from ... import config, log
 from ...db import user as user_db
-from .. import api_info
-from ..shared import (
-    app,
-    fill_default,
-    get_session,
-    problem_response,
-    read_body,
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import UserCreateResponse, UsersPostRequest
+from ..shared import app, get_session, parse_body, problem_response
+
+register_contract(
+    RouteContract(
+        path="/users",
+        method="post",
+        operation_id="users_post",
+        summary="Зарегистрировать нового пользователя",
+        tag="users",
+        auth="none",
+        body_model=UsersPostRequest,
+        response_model=UserCreateResponse,
+        success_status=201,
+        error_types=(ErrorType.Conflict,),
+    )
 )
 
 
@@ -24,7 +34,7 @@ from ..shared import (
 def api_users_post() -> ResponseReturnValue:
     """Регистрирует нового пользователя.
 
-    Принимает (JSON-тело запроса, см. api_info.users_post):
+    Принимает (JSON-тело запроса, см. schemas.UsersPostRequest):
         - username (str, обязательно) — уникальный идентификатор пользователя,
           используемый во всех остальных методах API.
         - nickname (str, обязательно) — отображаемое имя.
@@ -43,7 +53,7 @@ def api_users_post() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.users_post.
+          schemas.UsersPostRequest.
         - 409 /errors/conflict — если пользователь с таким username или email уже
           зарегистрирован.
 
@@ -57,23 +67,27 @@ def api_users_post() -> ResponseReturnValue:
         не хранится). Регистрация не
         выдаёт токены — после неё нужно отдельно авторизоваться через /auth/login.
     """
-    parameters, error = read_body(api_info.users_post)
-    if error:
+    payload, error = parse_body(UsersPostRequest)
+    if error is not None:
         return error
-    parameters = fill_default(parameters, api_info.users_post)
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         status = user_db.add_user(
             session=session,
-            username=parameters["username"],
-            nickname=parameters["nickname"],
-            password=parameters["password"],
-            email=parameters["email"],
-            avatar=parameters["avatar"],
-            description=parameters["description"],
+            username=payload.username,
+            nickname=payload.nickname,
+            password=payload.password,
+            email=payload.email,
+            avatar=payload.avatar,
+            description=payload.description,
         )
         if status.is_error:
             session.rollback()
             return problem_response(status)
 
         session.commit()
-        return {"username": parameters["username"]}, 201
+        return (
+            UserCreateResponse(username=payload.username).model_dump(mode="json"),
+            201,
+        )

@@ -87,6 +87,10 @@ setup-dev: ## Создать локальное .venv и установить de
 verify: ## Запустить детерминированный Quality Gate (guard, black, ruff, mypy, import-linter, vulture, лимиты).
 	./quality/verify.sh
 
+.PHONY: openapi
+openapi: ## Сгенерировать server/openapi.json из актуальных Pydantic-схем и реестра контрактов.
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=. .venv/bin/python -m src.api.openapi --write openapi.json; else PYTHONPATH=. python3 -m src.api.openapi --write openapi.json; fi
+
 .PHONY: audit-prep
 audit-prep: ## Собрать компактную сводку quality/.cache/audit_snapshot.md для архитектурного аудита.
 	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/audit_prep.py; else PYTHONPATH=.:quality python3 quality/audit_prep.py; fi

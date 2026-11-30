@@ -5,16 +5,31 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import ArticleDataResponse, ArticlesDataGetQuery
 from ..shared import (
     app,
     get_session,
     optional_auth,
+    parse_query,
     problem_response,
-    read_query,
+)
+
+register_contract(
+    RouteContract(
+        path="/articles/<int:article_id>/data",
+        method="get",
+        operation_id="articles_data_get",
+        summary="Получить выбранные поля данных о статье",
+        tag="articles",
+        auth="optional",
+        query_model=ArticlesDataGetQuery,
+        response_model=ArticleDataResponse,
+        success_status=200,
+        error_types=(ErrorType.NotFound,),
+    )
 )
 
 
@@ -28,7 +43,7 @@ def api_articles_data_get(article_id: int) -> ResponseReturnValue:
     Принимает:
         - article_id (int, в пути) — id статьи.
         - requested_data (list, query-строка, обязательно, см.
-          api_info.articles_data_get) — запрашиваемые поля, параметр повторяется:
+          schemas.ArticlesDataGetQuery) — запрашиваемые поля, параметр повторяется:
           ?requested_data=likes&requested_data=rating. Допустимые значения: likes,
           dislikes, rating, comments_count, creation_date, tags, is_liked,
           is_disliked.
@@ -45,7 +60,7 @@ def api_articles_data_get(article_id: int) -> ResponseReturnValue:
 
     Ошибки:
         - 422 /errors/validation — если query-параметры нарушают схему
-          api_info.articles_data_get.
+          schemas.ArticlesDataGetQuery.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
         - 404 /errors/not-found — если статьи не существует.
@@ -54,9 +69,11 @@ def api_articles_data_get(article_id: int) -> ResponseReturnValue:
         Метод только читает данные, побочных эффектов не имеет. Поле возвращается в
         ответе, только если оно явно запрошено в requested_data.
     """
-    parameters, error = read_query(api_info.articles_data_get)
-    if error:
+    query, error = parse_query(ArticlesDataGetQuery)
+    if error is not None:
         return error
+    if query is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = optional_auth(session)
         if auth_error:
@@ -65,11 +82,15 @@ def api_articles_data_get(article_id: int) -> ResponseReturnValue:
             session,
             article_id,
             username,
-            parameters["requested_data"],
+            query.requested_data,
         )
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if data is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return data
+        return ArticleDataResponse.model_validate(data).model_dump(
+            mode="json", exclude_unset=True
+        )

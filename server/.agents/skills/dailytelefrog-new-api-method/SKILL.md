@@ -9,7 +9,8 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 
 ## 1. Слои
 
-- `server/src/api/routes/<ресурс>.py` принимает запрос: проверяет параметры, открывает сессию, делает `commit` или `rollback` и формирует ответ. Общий `app` и переиспользуемые хелперы (`read_body`, `read_query`, `require_auth` и т.п.) — в `server/src/api/shared.py`.
+- `server/src/api/schemas/<ресурс>.py` хранит типизированные Pydantic v2 схемы запросов и ответов (`StrictBodyModel`, `StrictQueryModel`, `ApiResponseModel`).
+- `server/src/api/routes/<ресурс>.py` регистрирует `RouteContract` в `src/api/registry.py`, принимает запрос (`parse_body`/`parse_query`/`require_no_params`), открывает сессию, делает `commit` или `rollback` и сериализует успешный JSON-ответ через Pydantic-модель ответа (`model_dump(mode="json")`). Общий `app` и переиспользуемые хелперы (`parse_body`, `parse_query`, `require_auth` и т.п.) — в `server/src/api/shared.py` и `server/src/api/validation.py`.
 - `server/src/backend.py` собирает логику из нескольких вызовов `db` (см. `get_article`).
 - `server/src/db/*.py` работает с отдельными запросами к таблицам и возвращает `(Status, данные)`.
 
@@ -19,8 +20,8 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 
 Имя строится из пути без параметров. Для пути `/articles/{id}/like` и типа запроса PUT:
 - метод в `src/api/routes/articles_like.py`: `api_articles_like_put` (префикс `api_` обязателен);
-- схема параметров в `api_info.py`: `articles_like_put`, если у метода есть параметры помимо пути;
-- обработчик OPTIONS в `api_info.py`: `articles_like_info` (один на путь, отдаёт схемы всех типов запроса);
+- `operation_id` в `RouteContract`: `articles_like_put`;
+- схемы запроса/ответа в `src/api/schemas/<ресурс>.py` (если у метода есть параметры или JSON-ответ): `ArticlesLikePutRequest` / `ArticlesLikePutResponse`;
 - тест в `tests/routes/test_articles_like.py`: `test_articles_like_put` (файл теста — с префиксом `test_`, обязательным для обнаружения pytest).
 
 Путь, который заканчивается идентификатором (`/articles/{id}`), получает суффикс `_item`: `articles_item.py`, `api_articles_item_get`. Ресурсы называются во множественном числе.
@@ -28,12 +29,13 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 ## 3. Четыре места и один порядок
 
 Каждый новый метод добавляется сразу в:
-1. `server/src/api/routes/<ресурс>.py`: сам метод (новый файл, если для этого пути его ещё нет);
-2. `server/src/api/api_info.py`: схема параметров и ответ на OPTIONS;
-3. `server/tests/routes/test_<ресурс>.py`: свой отдельный e2e-тест (тот же `<ресурс>`, что и в п.1, но с обязательным для pytest префиксом `test_` в имени файла);
-4. `server/src/backend.py` и/или `server/src/db/*.py`: при необходимости.
+1. `server/src/api/schemas/<ресурс>.py`: Pydantic-схемы запроса и ответа (если у метода есть параметры или JSON-ответ);
+2. `server/src/api/routes/<ресурс>.py`: регистрация `RouteContract` и сам метод (новый файл, если для этого пути его ещё нет);
+3. `server/openapi.json`: обновляется командой `make openapi` (ответы `OPTIONS` в `api_info.py` генерируются автоматически);
+4. `server/tests/routes/test_<ресурс>.py`: свой отдельный e2e-тест (тот же `<ресурс>`, что и в п.2, но с обязательным для pytest префиксом `test_` в имени файла);
+5. `server/src/backend.py` и/или `server/src/db/*.py`: при необходимости.
 
-Если метод делит путь с уже существующим (например второй метод на `/users/me`), он идёт в тот же файл ресурса, а не в новый. Новый файл ресурса в `src/api/routes/` нужно также подключить в `src/api/routes/__init__.py`. Порядок методов одинаков в файле ресурса, `api_info.py`, тестах и документации. Новый метод вставляй в одну и ту же позицию во всех файлах, рядом с методами того же пути.
+Если метод делит путь с уже существующим (например второй метод на `/users/me`), он идёт в тот же файл ресурса, а не в новый. Новый файл ресурса в `src/api/routes/` нужно также подключить в `src/api/routes/__init__.py`. Порядок методов одинаков в файле ресурса, `registry.py`-регистрациях, тестах и документации. Новый метод вставляй в одну и ту же позицию во всех файлах, рядом с методами того же пути.
 
 ## 4. Декораторы
 
@@ -52,11 +54,10 @@ def api_articles_like_put(article_id: int):
 ## 5. Шаблон тела метода
 
 Шаги идут в таком порядке (образец — `api_articles_post`):
-1. `read_body(api_info.<схема>)` или `read_query(api_info.<схема>)`. Обе функции возвращают `(параметры, ошибка)`. Если ошибка есть, сразу верни её: это готовый ответ 400 (для невалидного JSON-тела) или 422 (для ошибок полей).
+1. `parse_body(<СхемаЗапроса>)`, `parse_query(<СхемаQuery>)` или `require_no_params()`. Функции `parse_*` возвращают `(модель, ошибка)`. Если ошибка есть, сразу верни её: это готовый ответ 400 (для невалидного JSON-тела) или 422 (для ошибок полей). Значения по умолчанию для необязательных полей задаются прямо в Pydantic-модели (для PATCH используй `model_dump(by_alias=True, exclude_unset=True)`, чтобы отсутствие поля значило «не менять»).
 2. Остальные проверки параметров, которые можно сделать без БД, через `error_response(ErrorType.<вид>, "текст", errors=...)` (для `InvalidParameters` список `errors` вида `[{"pointer": "/...", "detail": "..."}]` обязателен).
-3. `fill_default(…)` для необязательных полей (кроме PATCH: там отсутствие поля значит «не менять»).
-4. Сессия `with get_session() as session:`, затем `require_auth` или `optional_auth`, вызов `backend`/`db`. При ошибке `session.rollback()` и `return problem_response(status)` (импортируется из `..shared` / `src/api/errors.py`), при успехе `session.commit()`. Метод атомарен (см. `decisions/0009-api-atomicity.md`): при ответе 2xx применены все изменения, при любом другом ответе не изменилась ни одна строка. Поэтому на запрос приходится одна сессия и один `commit`, а `backend` и `db` делают только `flush`. Проверка перед записью не защищает от параллельного запроса: строку-связь добавляй через `rows.add_if_missing`, а уникальное значение защищай перехватом `IntegrityError` при `flush`. Взаимоисключающие строки в разных таблицах защищай блокировкой строки владельца; если метод за одну транзакцию меняет несколько полей или связей со ссылками на других пользователей, бери блокировки владельца и всех адресатов **до любых записей и в едином порядке по БД**, чтобы исключить дедлоки на составных запросах.
-5. Успешный ответ: нативные возвраты Flask — `return data`, `return data, 201, {"Location": ...}` или `return "", 204`.
+3. Сессия `with get_session() as session:`, затем `require_auth` или `optional_auth`, вызов `backend`/`db`. При ошибке `session.rollback()` и `return problem_response(status)` (импортируется из `..shared` / `src/api/errors.py`), при успехе `session.commit()`. Метод атомарен (см. `decisions/0009-api-atomicity.md`): при ответе 2xx применены все изменения, при любом другом ответе не изменилась ни одна строка. Поэтому на запрос приходится одна сессия и один `commit`, а `backend` и `db` делают только `flush`. Проверка перед записью не защищает от параллельного запроса: строку-связь добавляй через `rows.add_if_missing`, а уникальное значение защищай перехватом `IntegrityError` при `flush`. Взаимоисключающие строки в разных таблицах защищай блокировкой строки владельца; если метод за одну транзакцию меняет несколько полей или связей со ссылками на других пользователей, бери блокировки владельца и всех адресатов **до любых записей и в едином порядке по БД**, чтобы исключить дедлоки на составных запросах.
+4. Успешный ответ: сериализация через Pydantic-модель ответа (`Model(...).model_dump(mode="json")` / `Model.model_validate(data).model_dump(mode="json", exclude_unset=True)`) для 200/201 (`return body, 201, {"Location": ...}`) или `return "", 204`.
 
 ## 6. Формат запроса и ответа
 
@@ -64,8 +65,8 @@ def api_articles_like_put(article_id: int):
 - идентификатор ресурса в пути, параметры GET в query-строке, данные POST/PUT/PATCH в JSON-теле;
 - HTTP-код задаётся `ErrorType`: 400 `BadRequest`, 422 `InvalidParameters` (с обязательным `errors: [{"pointer", "detail"}]`), 401 `InvalidToken` и `InvalidCredentials`, 403 `Forbidden`, 404 `NotFound`, 409 `Conflict`, 500 `UnexpectedError`;
 - PUT и DELETE идемпотентны: повторный вызов даёт тот же результат и ту же успешную реакцию;
-- каждое значение, которое попадает в БД, имеет предел в схеме `api_info.py`: `max_length` для `String(n)` (берётся из колонки), `max_bytes` для `Text`, `item_type` и `item_max_length` для списков. Иначе длинное значение вернётся как 500;
-- содержимое, которое не может быть пустым, помечается `not_blank` или `item_not_blank`, а поля с форматом получают `min_length` и `pattern` с `pattern_reason` (см. `decisions/0007-input-rules.md`). Новые поля учётной записи используют общие правила из `api_info.py`, чтобы PATCH и регистрация проверяли одно и то же.
+- каждое значение, которое попадает в БД, имеет предел в Pydantic-схеме (`src/api/schemas/`): `max_length` для `String(n)` (берётся из колонки `db/scheme`), `max_bytes` для `Text`, `item_type` и `item_max_length` для списков. Иначе длинное значение вернётся как 500;
+- содержимое, которое не может быть пустым, помечается `not_blank` или `item_not_blank`, а поля с форматом получают `min_length` и `pattern` с `pattern_reason` (см. `decisions/0007-input-rules.md`). Новые поля учётной записи используют общие константы правил из `src/api/schemas/base.py`, чтобы PATCH и регистрация проверяли одно и то же.
 
 ## 7. Докстринг метода
 

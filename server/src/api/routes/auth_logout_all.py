@@ -5,10 +5,22 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import config
-from ... import log
+from ... import config, log
 from ...db import auth
+from ..registry import RouteContract, register_contract
 from ..shared import app, get_session, require_auth, require_no_params
+
+register_contract(
+    RouteContract(
+        path="/auth/logout-all",
+        method="post",
+        operation_id="auth_logout_all_post",
+        summary="Завершить все сессии пользователя",
+        tag="auth",
+        auth="required",
+        success_status=204,
+    )
+)
 
 
 @app.route("/auth/logout-all", methods=["POST"])
@@ -40,9 +52,11 @@ def api_auth_logout_all_post() -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session, lock_user=True)
-        if auth_error:
+        if auth_error is not None:
             session.rollback()
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         auth.revoke_all_tokens(session, username)
         session.commit()
         return "", 204

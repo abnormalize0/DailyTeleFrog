@@ -1,7 +1,7 @@
 # Отчёт по legacy-долгу качества (`server/`)
 
 Этот файл фиксирует исходное состояние долга, выявленного при включении строгого Quality Gate (`make verify`).
-Новые нарушения блокируются автоматически через `quality/quality_baseline.json`, а существующий долг можно разбирать постепенно отдельными изолированными задачами.
+Для `quality/quality_baseline.json` действует принцип **zero-growth**: новые нарушения в baseline добавлять запрещено — долг может только уменьшаться отдельными изолированными задачами.
 
 ## Сводка на момент фиксации baseline
 
@@ -60,4 +60,4 @@
 
 ## Как уменьшать долг безопасно
 1. Не смешивать чистку долга с фичами: заводить отдельные изолированные задачи (например, «вычистить `F401` и `E501`», «добавить `timeout=` в `requests` в `tests/helpers.py` и `tests/routes/`», «декомпозировать `src/db/user.py`»).
-2. После уменьшения нарушений `quality_gate.py` выведет подсказку с файлами, где счётчик снизился — тогда можно осознанно обновить `quality/quality_baseline.json` командой `.venv/bin/python quality/quality_gate.py --write-baseline` и прогнать `ALLOW_PROTECTED_CHANGES=1 make verify` (после явного согласования с пользователем).
+2. После уменьшения нарушений `quality_gate.py` выведет подсказку с файлами, где счётчик снизился — тогда можно осознанно обновить `quality/quality_baseline.json` командой `.venv/bin/python quality/quality_gate.py --write-baseline` и прогнать `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (после явного согласования с пользователем; добавлять новые нарушения в baseline запрещено).

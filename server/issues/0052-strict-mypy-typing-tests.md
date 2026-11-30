@@ -12,10 +12,10 @@ date: 2026-11-30
 
 ## Что известно
 - На момент фиксации baseline в тестах зафиксировано `334` ошибки `mypy --strict`.
-- Так как правка затрагивает существующие тестовые файлы (защищённые `quality/guard.py`), перед началом работы необходимо явное согласование с пользователем (`ALLOW_PROTECTED_CHANGES=1 make verify`).
+- Так как правка затрагивает существующие тестовые файлы (защищённые `quality/guard.py`), перед началом работы необходимо явное согласование с пользователем (`ALLOW_TEST_CHANGES_PATHS="..."` / `ALLOW_PROTECTED_PATHS="..."` для `make verify`).
 - Менять утверждения (`assert`) и логику проверок существующих тестов запрещено — добавляются только type hints.
 
 ## Готово, когда
 - `mypy` в режиме `strict = true` не выдаёт ошибок в `src/**/tests/`, `src/conftest.py` и `tests/`.
 - Новые директивы `# type: ignore` не добавлены, все существующие проверки в тестах сохранены без изменений.
-- Обновлены `quality/quality_baseline.json` и `QUALITY_DEBT.md`, `make verify` (с согласованным `ALLOW_PROTECTED_CHANGES=1`) и полный `make test` проходят.
+- Обновлены `quality/quality_baseline.json` и `QUALITY_DEBT.md`, `make verify` (с согласованным `ALLOW_TEST_CHANGES_PATHS` / `ALLOW_PROTECTED_PATHS`) и полный `make test` проходят.

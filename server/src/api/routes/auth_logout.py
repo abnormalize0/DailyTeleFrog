@@ -5,17 +5,31 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import AuthLogoutPostRequest
 from ..shared import (
     app,
     get_bearer_token,
     get_session,
+    parse_body,
     problem_response,
-    read_body,
     require_auth,
+)
+
+register_contract(
+    RouteContract(
+        path="/auth/logout",
+        method="post",
+        operation_id="auth_logout_post",
+        summary="Выйти из текущей сессии",
+        tag="auth",
+        auth="required",
+        body_model=AuthLogoutPostRequest,
+        success_status=204,
+        error_types=(ErrorType.Forbidden,),
+    )
 )
 
 
@@ -26,7 +40,7 @@ from ..shared import (
 def api_auth_logout_post() -> ResponseReturnValue:
     """Завершает текущую сессию: отзывает access и refresh токены.
 
-    Принимает (JSON-тело запроса, см. api_info.auth_logout_post):
+    Принимает (JSON-тело запроса, см. schemas.AuthLogoutPostRequest):
         - refresh_token (str, обязательно) — refresh token текущей сессии.
 
         Заголовок Authorization: Bearer <access_token> (обязательно) —
@@ -39,7 +53,7 @@ def api_auth_logout_post() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.auth_logout_post.
+          schemas.AuthLogoutPostRequest.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           access token не найден или истёк.
         - 403 /errors/forbidden — если переданный refresh_token принадлежит
@@ -54,15 +68,19 @@ def api_auth_logout_post() -> ResponseReturnValue:
         другому пользователю (даже истёкший), метод отвечает 403 и не отзывает
         ни один токен.
     """
-    parameters, error = read_body(api_info.auth_logout_post)
-    if error:
+    payload, error = parse_body(AuthLogoutPostRequest)
+    if error is not None:
         return error
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = backend.logout(
-            session, username, get_bearer_token(), parameters["refresh_token"]
+            session, username, get_bearer_token(), payload.refresh_token
         )
         if status.is_error:
             session.rollback()

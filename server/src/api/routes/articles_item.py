@@ -5,10 +5,11 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
+from ... import backend, config, log
 from ...db import article as article_db
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import ArticleItemResponse
 from ..shared import (
     app,
     get_session,
@@ -16,6 +17,33 @@ from ..shared import (
     problem_response,
     require_auth,
     require_no_params,
+)
+
+register_contract(
+    RouteContract(
+        path="/articles/<int:article_id>",
+        method="get",
+        operation_id="articles_item_get",
+        summary="Получить полную информацию о статье",
+        tag="articles",
+        auth="optional",
+        response_model=ArticleItemResponse,
+        success_status=200,
+        error_types=(ErrorType.NotFound,),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/articles/<int:article_id>",
+        method="delete",
+        operation_id="articles_item_delete",
+        summary="Удалить статью",
+        tag="articles",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.Forbidden, ErrorType.NotFound),
+    )
 )
 
 
@@ -72,9 +100,13 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if article is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return {"article": article}
+        return ArticleItemResponse.model_validate({"article": article}).model_dump(
+            mode="json", exclude_unset=True
+        )
 
 
 @app.route("/articles/<int:article_id>", methods=["DELETE"])
@@ -111,8 +143,10 @@ def api_articles_item_delete(article_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = article_db.delete(session, article_id, username)
         if status.is_error:
             session.rollback()

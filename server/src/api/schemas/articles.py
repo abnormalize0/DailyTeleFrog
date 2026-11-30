@@ -1,0 +1,189 @@
+"""
+Схемы запросов и ответов для ресурсов статей и комментариев к статьям
+(`/articles`, `/articles/{id}`, `/articles/{id}/data`, `/articles/{id}/comments`).
+"""
+
+from __future__ import annotations
+
+from pydantic import Field
+
+from .base import (
+    ARTICLE_BODY_MAX_BYTES,
+    ARTICLE_TITLE_MAX_LENGTH,
+    NO_CONTROL_CHARS_PATTERN,
+    NO_CONTROL_CHARS_REASON,
+    TAG_ITEM_EXTRA,
+    TEXT_MAX_BYTES,
+    ApiResponseModel,
+    JsonObject,
+    StrictBodyModel,
+    StrictQueryModel,
+    field_meta,
+)
+from .common import AuthorPreview, DeletedAuthorPreview
+
+ARTICLE_DATA_FIELDS = [
+    "likes",
+    "dislikes",
+    "rating",
+    "comments_count",
+    "creation_date",
+    "tags",
+    "is_liked",
+    "is_disliked",
+]
+
+
+class ArticlesPostRequest(StrictBodyModel):
+    """Тело запроса POST /articles."""
+
+    title: str = Field(
+        ...,
+        max_length=ARTICLE_TITLE_MAX_LENGTH,
+        json_schema_extra=field_meta(
+            not_blank=True,
+            pattern=NO_CONTROL_CHARS_PATTERN,
+            pattern_reason=NO_CONTROL_CHARS_REASON,
+        ),
+    )
+    body: JsonObject = Field(
+        ...,
+        json_schema_extra=field_meta(
+            not_blank=True,
+            max_bytes=ARTICLE_BODY_MAX_BYTES,
+        ),
+    )
+    preview: JsonObject = Field(
+        ...,
+        json_schema_extra=field_meta(max_bytes=TEXT_MAX_BYTES),
+    )
+    tags: list[str] = Field(
+        default_factory=list,
+        json_schema_extra=TAG_ITEM_EXTRA,
+    )
+
+
+class ArticleCreateResponse(ApiResponseModel):
+    """Ответ 201 POST /articles."""
+
+    article_id: int
+
+
+class ArticlesGetQuery(StrictQueryModel):
+    """Query-параметры GET /articles."""
+
+    indexes: list[int] = Field(
+        ...,
+        json_schema_extra=field_meta(
+            item_type="int",
+            item_min=0,
+            max_items=10,
+        ),
+    )
+    include_nonsub: bool = Field(default=True)
+    sort_column: str = Field(
+        default="creation_date",
+        json_schema_extra=field_meta(allowed=["creation_date", "rating"]),
+    )
+    sort_direction: str = Field(
+        default="descending",
+        json_schema_extra=field_meta(allowed=["descending", "ascending"]),
+    )
+    upper_date: int | None = Field(default=None)
+    lower_date: int | None = Field(default=None)
+    upper_rating: int | None = Field(default=None)
+    lower_rating: int | None = Field(default=None)
+    include_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list)
+    include_authors: list[str] = Field(default_factory=list)
+    exclude_authors: list[str] = Field(default_factory=list)
+
+
+class ArticlePreviewResponse(ApiResponseModel):
+    """Элемент ленты статей в GET /articles."""
+
+    id: int
+    title: str
+    creation_date: int
+    author_preview: AuthorPreview | DeletedAuthorPreview
+    preview_content: JsonObject
+    likes: int
+    dislikes: int
+    rating: int
+    comments_count: int
+    tags: list[str]
+    is_liked: bool
+    is_disliked: bool
+
+
+class ArticlesPagesResponse(ApiResponseModel):
+    """Ответ 200 GET /articles."""
+
+    pages: dict[str, list[ArticlePreviewResponse]]
+
+
+class CommentTreeNodeResponse(ApiResponseModel):
+    """Узел дерева комментариев в GET /articles/{id}."""
+
+    id: int
+    parent_id: int
+    is_deleted: bool
+    answers: list[CommentTreeNodeResponse]
+    author_username: str | None = None
+    text: str | None = None
+
+
+class ArticleFullPayload(ApiResponseModel):
+    """Полные данные статьи в GET /articles/{id}."""
+
+    creation_date: int
+    title: str
+    body: JsonObject
+    author_preview: AuthorPreview | DeletedAuthorPreview
+    preview: JsonObject
+    likes: int
+    dislikes: int
+    rating: int
+    comments_count: int
+    comments: list[CommentTreeNodeResponse]
+    is_liked: bool
+    is_disliked: bool
+    tags: list[str]
+
+
+class ArticleItemResponse(ApiResponseModel):
+    """Ответ 200 GET /articles/{id}."""
+
+    article: ArticleFullPayload
+
+
+class ArticlesDataGetQuery(StrictQueryModel):
+    """Query-параметры GET /articles/{id}/data."""
+
+    requested_data: list[str] = Field(
+        ...,
+        json_schema_extra=field_meta(structure=ARTICLE_DATA_FIELDS),
+    )
+
+
+class ArticleDataResponse(ApiResponseModel):
+    """Ответ 200 GET /articles/{id}/data (присутствуют только запрошенные поля)."""
+
+    likes: int | None = None
+    dislikes: int | None = None
+    rating: int | None = None
+    comments_count: int | None = None
+    creation_date: int | None = None
+    tags: list[str] | None = None
+    is_liked: bool | None = None
+    is_disliked: bool | None = None
+
+
+class ArticlesCommentsPostRequest(StrictBodyModel):
+    """Тело запроса POST /articles/{id}/comments."""
+
+    text: str = Field(
+        ...,
+        json_schema_extra=field_meta(not_blank=True, max_bytes=TEXT_MAX_BYTES),
+    )
+    parent: int

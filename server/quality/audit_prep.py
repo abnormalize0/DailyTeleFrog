@@ -38,6 +38,18 @@ REQUIREMENTS_ALLOWLIST = frozenset(
     }
 )
 ADR_HEADER_KEYS = ("title", "status", "implementation", "scope", "areas", "files")
+REJECT_LOG_CLASSES = frozenset(
+    {
+        "db-concurrency",
+        "error-contract",
+        "breaking-api",
+        "scope-creep",
+        "weak-tests",
+        "adr-mismatch",
+        "security",
+        "other",
+    }
+)
 
 
 def _collect_large_files() -> list[str]:
@@ -280,7 +292,12 @@ def _collect_reject_summary() -> list[str]:
     for err_class, total in counts.most_common():
         open_cnt = open_counts[err_class]
         flag = " **[ESCALATE >= 2]**" if open_cnt >= 2 else ""
-        rows.append(f"- `{err_class}`: всего={total}, open={open_cnt}{flag}")
+        unknown = (
+            " [UNKNOWN CLASS]"
+            if open_cnt > 0 and err_class not in REJECT_LOG_CLASSES
+            else ""
+        )
+        rows.append(f"- `{err_class}`: всего={total}, open={open_cnt}{flag}{unknown}")
     return rows
 
 

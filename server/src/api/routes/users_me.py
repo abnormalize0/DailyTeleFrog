@@ -2,23 +2,68 @@
 Этот файл служит для хранения API-методов пути /users/me: чтение (GET), частичное
 обновление (PATCH) и удаление (DELETE) собственного профиля авторизованного
 пользователя.
-Путь /users/me, а не /users/{username}: метод работает только с владельцем
-токена, поэтому имя в пути ничего бы не значило и требовало бы лишней проверки.
 """
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import (
+    UserMeDataResponse,
+    UsersMeDeleteRequest,
+    UsersMeGetQuery,
+    UsersMePatchRequest,
+)
 from ..shared import (
     app,
     get_session,
+    parse_body,
+    parse_query,
     problem_response,
-    read_body,
-    read_query,
     require_auth,
+)
+
+register_contract(
+    RouteContract(
+        path="/users/me",
+        method="get",
+        operation_id="users_me_get",
+        summary="Получить выбранные поля профиля текущего пользователя",
+        tag="users",
+        auth="required",
+        query_model=UsersMeGetQuery,
+        response_model=UserMeDataResponse,
+        success_status=200,
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/users/me",
+        method="patch",
+        operation_id="users_me_patch",
+        summary="Частично обновить профиль текущего пользователя",
+        tag="users",
+        auth="required",
+        body_model=UsersMePatchRequest,
+        success_status=204,
+        error_types=(ErrorType.InvalidParameters, ErrorType.Forbidden),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/users/me",
+        method="delete",
+        operation_id="users_me_delete",
+        summary="Удалить аккаунт текущего пользователя",
+        tag="users",
+        auth="required",
+        body_model=UsersMeDeleteRequest,
+        success_status=204,
+        error_types=(ErrorType.Forbidden,),
+    )
 )
 
 
@@ -31,7 +76,7 @@ def api_users_me_get() -> ResponseReturnValue:
 
     Принимает:
         - requested_data (list, query-строка, обязательно, см.
-          api_info.users_me_get) — запрашиваемые поля, параметр повторяется:
+          schemas.UsersMeGetQuery) — запрашиваемые поля, параметр повторяется:
           ?requested_data=nickname&requested_data=email. Допустимые значения:
           nickname, email, name_history, avatar, sub_tags, blocked_tags, sub_users,
           blocked_users, description, creation_date, rating.
@@ -49,7 +94,7 @@ def api_users_me_get() -> ResponseReturnValue:
 
     Ошибки:
         - 422 /errors/validation — если query-параметры нарушают схему
-          api_info.users_me_get.
+          schemas.UsersMeGetQuery.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
 
@@ -59,22 +104,28 @@ def api_users_me_get() -> ResponseReturnValue:
         данные владельца токена — посмотреть чужой приватный профиль через этот
         метод нельзя (публичное превью автора отдаётся вместе со статьёй).
     """
-    parameters, error = read_query(api_info.users_me_get)
-    if error:
+    query, error = parse_query(UsersMeGetQuery)
+    if error is not None:
         return error
+    if query is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
-        status, data = backend.get_user_data(
-            session, username, parameters["requested_data"]
-        )
+        if username is None:
+            raise RuntimeError("Unreachable")
+        status, data = backend.get_user_data(session, username, query.requested_data)
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if data is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return data
+        return UserMeDataResponse.model_validate(data).model_dump(
+            mode="json", exclude_unset=True
+        )
 
 
 @app.route("/users/me", methods=["PATCH"])
@@ -85,7 +136,7 @@ def api_users_me_patch() -> ResponseReturnValue:
     """Частично обновляет данные авторизованного пользователя: только те поля,
     что переданы в запросе.
 
-    Принимает (JSON-тело запроса, см. api_info.users_me_patch):
+    Принимает (JSON-тело запроса, см. schemas.UsersMePatchRequest):
         - nickname (str, опционально).
         - avatar (str, опционально).
         - description (str, опционально).
@@ -104,7 +155,7 @@ def api_users_me_patch() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.users_me_patch, либо sub-users/blocked-users содержит
+          schemas.UsersMePatchRequest, либо sub-users/blocked-users содержит
           несуществующего или удалённого пользователя.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
@@ -123,16 +174,19 @@ def api_users_me_patch() -> ResponseReturnValue:
         элемент списков sub-tags/blocked-tags/sub-users/blocked-users) вызывает
         ошибку, ни одно изменение из этого запроса не сохраняется.
     """
-    # fill_default здесь нельзя: подставленные значения выглядели бы как
-    # переданные поля, и update_user_info затёр бы ими профиль.
-    parameters, error = read_body(api_info.users_me_patch)
-    if error:
+    payload, error = parse_body(UsersMePatchRequest)
+    if error is not None:
         return error
+    if payload is None:
+        raise RuntimeError("Unreachable")
+    patch_data = payload.model_dump(by_alias=True, exclude_unset=True)
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
-        status = backend.update_user_info(session, username, parameters)
+        if username is None:
+            raise RuntimeError("Unreachable")
+        status = backend.update_user_info(session, username, patch_data)
         if status.is_error:
             session.rollback()
             return problem_response(status)
@@ -148,7 +202,7 @@ def api_users_me_patch() -> ResponseReturnValue:
 def api_users_me_delete() -> ResponseReturnValue:
     """Удаляет аккаунт авторизованного пользователя.
 
-    Принимает (JSON-тело запроса, см. api_info.users_me_delete):
+    Принимает (JSON-тело запроса, см. schemas.UsersMeDeleteRequest):
         - password (str, обязательно) — текущий пароль: одного токена недостаточно,
           чтобы украденная сессия не могла уничтожить аккаунт.
 
@@ -162,7 +216,7 @@ def api_users_me_delete() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.users_me_delete.
+          schemas.UsersMeDeleteRequest.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если password неверен.
@@ -175,15 +229,19 @@ def api_users_me_delete() -> ResponseReturnValue:
         is_deleted (True). Повторный вызов даст 401, потому что токен уже отозван:
         идемпотентность DELETE здесь недостижима.
     """
-    parameters, error = read_body(api_info.users_me_delete)
-    if error:
+    payload, error = parse_body(UsersMeDeleteRequest)
+    if error is not None:
         return error
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = require_auth(session, lock_user=True)
-        if auth_error:
+        if auth_error is not None:
             session.rollback()
             return auth_error
-        status = backend.delete_user(session, parameters["password"], username)
+        if username is None:
+            raise RuntimeError("Unreachable")
+        status = backend.delete_user(session, payload.password, username)
         if status.is_error:
             session.rollback()
             return problem_response(status)

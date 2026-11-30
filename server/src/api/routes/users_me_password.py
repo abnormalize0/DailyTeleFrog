@@ -4,16 +4,24 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
-from ..shared import (
-    app,
-    get_session,
-    problem_response,
-    read_body,
-    require_auth,
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import UsersMePasswordPutRequest
+from ..shared import app, get_session, parse_body, problem_response, require_auth
+
+register_contract(
+    RouteContract(
+        path="/users/me/password",
+        method="put",
+        operation_id="users_me_password_put",
+        summary="Изменить пароль текущего пользователя",
+        tag="users",
+        auth="required",
+        body_model=UsersMePasswordPutRequest,
+        success_status=204,
+        error_types=(ErrorType.Forbidden,),
+    )
 )
 
 
@@ -24,7 +32,7 @@ from ..shared import (
 def api_users_me_password_put() -> ResponseReturnValue:
     """Меняет пароль авторизованного пользователя.
 
-    Принимает (JSON-тело запроса, см. api_info.users_me_password_put):
+    Принимает (JSON-тело запроса, см. schemas.UsersMePasswordPutRequest):
         - previous_password (str, обязательно) — текущий пароль пользователя.
         - new_password (str, обязательно) — новый пароль.
 
@@ -38,7 +46,7 @@ def api_users_me_password_put() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.users_me_password_put.
+          schemas.UsersMePasswordPutRequest.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если previous_password не совпадает с текущим
@@ -51,18 +59,22 @@ def api_users_me_password_put() -> ResponseReturnValue:
         тот, которым был выполнен этот запрос — все устройства/вкладки должны
         авторизоваться заново через /auth/login.
     """
-    parameters, error = read_body(api_info.users_me_password_put)
-    if error:
+    payload, error = parse_body(UsersMePasswordPutRequest)
+    if error is not None:
         return error
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = require_auth(session, lock_user=True)
-        if auth_error:
+        if auth_error is not None:
             session.rollback()
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = backend.change_password(
             session,
-            parameters["previous_password"],
-            parameters["new_password"],
+            payload.previous_password,
+            payload.new_password,
             username,
         )
         if status.is_error:

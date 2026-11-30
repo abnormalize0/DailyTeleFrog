@@ -5,19 +5,53 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import backend
-from ... import config
-from ... import log
-from .. import api_info
+from ... import backend, config, log
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
+from ..schemas import (
+    ArticleCreateResponse,
+    ArticlesGetQuery,
+    ArticlesPagesResponse,
+    ArticlesPostRequest,
+)
 from ..shared import (
     app,
-    fill_default,
     get_session,
     optional_auth,
+    parse_body,
+    parse_query,
     problem_response,
-    read_body,
-    read_query,
     require_auth,
+)
+
+register_contract(
+    RouteContract(
+        path="/articles",
+        method="post",
+        operation_id="articles_post",
+        summary="Опубликовать новую статью",
+        tag="articles",
+        auth="required",
+        body_model=ArticlesPostRequest,
+        response_model=ArticleCreateResponse,
+        success_status=201,
+        response_headers=(("Location", "Относительный URI созданной статьи"),),
+        error_types=(ErrorType.InvalidParameters,),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/articles",
+        method="get",
+        operation_id="articles_get",
+        summary="Получить страницы ленты статей",
+        tag="articles",
+        auth="optional",
+        query_model=ArticlesGetQuery,
+        response_model=ArticlesPagesResponse,
+        success_status=200,
+    )
 )
 
 
@@ -28,7 +62,7 @@ from ..shared import (
 def api_articles_post() -> ResponseReturnValue:
     """Публикует новую статью от имени авторизованного пользователя.
 
-    Принимает (JSON-тело запроса, см. api_info.articles_post):
+    Принимает (JSON-тело запроса, см. schemas.ArticlesPostRequest):
         - title (str, обязательно) — заголовок статьи.
         - body (dict, обязательно) — тело статьи в произвольной, определяемой
           frontend'ом структуре. Сервер не заглядывает внутрь и не меняет её,
@@ -49,7 +83,7 @@ def api_articles_post() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          api_info.articles_post, либо в tags есть одинаковые теги (одинаковость
+          schemas.ArticlesPostRequest, либо в tags есть одинаковые теги (одинаковость
           определяет БД: сейчас теги, которые отличаются только регистром, тоже
           считаются одинаковыми).
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
@@ -64,28 +98,36 @@ def api_articles_post() -> ResponseReturnValue:
         Метод ничего не проверяет насчет уникальности title и не ограничивает
         количество статей на пользователя.
     """
-    parameters, error = read_body(api_info.articles_post)
-    if error:
+    payload, error = parse_body(ArticlesPostRequest)
+    if error is not None:
         return error
-    parameters = fill_default(parameters, api_info.articles_post)
+    if payload is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status, article_id = backend.post_article(
             session,
             username,
-            parameters["title"],
-            parameters["body"],
-            parameters["preview"],
-            parameters["tags"],
+            payload.title,
+            payload.body,
+            payload.preview,
+            payload.tags,
         )
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if article_id is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return {"article_id": article_id}, 201, {"Location": f"/articles/{article_id}"}
+        response_body = ArticleCreateResponse(article_id=article_id).model_dump(
+            mode="json"
+        )
+        return response_body, 201, {"Location": f"/articles/{article_id}"}
 
 
 @app.route("/articles", methods=["GET"])
@@ -95,10 +137,10 @@ def api_articles_post() -> ResponseReturnValue:
 def api_articles_get() -> ResponseReturnValue:
     """Возвращает одну или несколько страниц ленты статей с превью каждой статьи.
 
-    Принимает (query-строка, см. api_info.articles_get; список передаётся
+    Принимает (query-строка, см. schemas.ArticlesGetQuery; список передаётся
     повторением параметра: ?indexes=0&indexes=1):
         - indexes (list[int], обязательно) — номера запрашиваемых страниц (нумерация
-          с 0; ограничения см. в api_info.articles_get), каждая
+          с 0; ограничения см. в schemas.ArticlesGetQuery), каждая
           страница содержит до config.articles_per_page статей.
         - include_nonsub (bool: true/false, опционально, по умолчанию true) — если
           явно передано false, в выборку попадают только статьи от авторов/с тегами,
@@ -133,13 +175,13 @@ def api_articles_get() -> ResponseReturnValue:
 
     Ошибки:
         - 422 /errors/validation — если query-параметры нарушают схему
-          api_info.articles_get.
+          schemas.ArticlesGetQuery.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
 
     Контракт:
         Повторяющиеся значения в indexes в пределах лимита max_items из
-        api_info.articles_get тихо дедуплицируются: каждая уникальная страница
+        schemas.ArticlesGetQuery тихо дедуплицируются: каждая уникальная страница
         собирается из БД один раз.
         Для авторизованного вызывающего из выборки всегда убираются статьи от
         заблокированных им авторов и статьи с заблокированными им тегами (это
@@ -150,36 +192,33 @@ def api_articles_get() -> ResponseReturnValue:
         для которого не хватает статей (или который выходит за пределы отфильтрованной
         выборки), возвращается как пустой список, а не как ошибка.
     """
-    parameters, error = read_query(api_info.articles_get)
-    if error:
+    query, error = parse_query(ArticlesGetQuery)
+    if error is not None:
         return error
-    parameters = fill_default(parameters, api_info.articles_get)
+    if query is None:
+        raise RuntimeError("Unreachable")
 
-    sort_column = parameters.get("sort_column")
-    sort_direction = parameters.get("sort_direction")
+    include = {
+        k: v
+        for k, v in (
+            ("tags", query.include_tags),
+            ("authors", query.include_authors),
+        )
+        if v
+    }
+    exclude = {
+        k: v
+        for k, v in (
+            ("tags", query.exclude_tags),
+            ("authors", query.exclude_authors),
+        )
+        if v
+    }
 
-    include = {}
-    if parameters.get("include_tags"):
-        include["tags"] = parameters["include_tags"]
-    if parameters.get("include_authors"):
-        include["authors"] = parameters["include_authors"]
-
-    exclude = {}
-    if parameters.get("exclude_tags"):
-        exclude["tags"] = parameters["exclude_tags"]
-    if parameters.get("exclude_authors"):
-        exclude["authors"] = parameters["exclude_authors"]
-
-    if sort_column == "rating":
-        bounds = {
-            "upper": parameters.get("upper_rating"),
-            "lower": parameters.get("lower_rating"),
-        }
+    if query.sort_column == "rating":
+        bounds = {"upper": query.upper_rating, "lower": query.lower_rating}
     else:
-        bounds = {
-            "upper": parameters.get("upper_date"),
-            "lower": parameters.get("lower_date"),
-        }
+        bounds = {"upper": query.upper_date, "lower": query.lower_date}
 
     with get_session() as session:
         username, auth_error = optional_auth(session)
@@ -188,10 +227,10 @@ def api_articles_get() -> ResponseReturnValue:
         status, pages = backend.pages_get(
             session,
             username,
-            parameters["indexes"],
-            parameters["include_nonsub"],
-            sort_column,
-            sort_direction,
+            query.indexes,
+            query.include_nonsub,
+            query.sort_column,
+            query.sort_direction,
             include,
             exclude,
             bounds,
@@ -199,6 +238,11 @@ def api_articles_get() -> ResponseReturnValue:
         if status.is_error:
             session.rollback()
             return problem_response(status)
+        if pages is None:
+            raise RuntimeError("Unreachable")
 
         session.commit()
-        return {"pages": pages}
+        response_model = ArticlesPagesResponse.model_validate(
+            {"pages": {str(k): v for k, v in pages.items()}}
+        )
+        return response_model.model_dump(mode="json")

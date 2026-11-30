@@ -5,10 +5,37 @@
 
 from flask.typing import ResponseReturnValue
 
-from ... import config
-from ... import log
+from ... import config, log
 from ...db import article
+from ...request_status import ErrorType
+from ..registry import RouteContract, register_contract
 from ..shared import app, get_session, problem_response, require_auth, require_no_params
+
+register_contract(
+    RouteContract(
+        path="/articles/<int:article_id>/like",
+        method="put",
+        operation_id="articles_like_put",
+        summary="Поставить лайк статье",
+        tag="articles",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.Forbidden, ErrorType.NotFound),
+    )
+)
+
+register_contract(
+    RouteContract(
+        path="/articles/<int:article_id>/like",
+        method="delete",
+        operation_id="articles_like_delete",
+        summary="Снять лайк со статьи",
+        tag="articles",
+        auth="required",
+        success_status=204,
+        error_types=(ErrorType.NotFound,),
+    )
+)
 
 
 @app.route("/articles/<int:article_id>/like", methods=["PUT"])
@@ -44,8 +71,10 @@ def api_articles_like_put(article_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = article.like(session, article_id, username)
         if status.is_error:
             session.rollback()
@@ -85,8 +114,10 @@ def api_articles_like_delete(article_id: int) -> ResponseReturnValue:
         return error
     with get_session() as session:
         username, auth_error = require_auth(session)
-        if auth_error:
+        if auth_error is not None:
             return auth_error
+        if username is None:
+            raise RuntimeError("Unreachable")
         status = article.remove_like(session, article_id, username)
         if status.is_error:
             session.rollback()

@@ -8,9 +8,9 @@ API устроено по классическому REST (см. decisions/0004-
 1. Названия методов формируются следующим образом: api_%METHOD_NAME%_%REQUEST_TYPE%
 Префикс api_ обязателен. Остальная часть названия метода позволяет избежать
 дублирования названий функций.
-2. Для каждого метода должен присутствовать тест в файле
-/server/tests/routes/test_%RESOURCE%.py и описание в ответе на запрос OPTIONS в
-файле /server/src/api/api_info.py
+2. Для каждого метода должен присутствовать e2e-тест в файле
+/server/tests/routes/test_%RESOURCE%.py, Pydantic-схемы в /server/src/api/schemas/
+и контракт в /server/src/api/registry.py (после правки — `make openapi`).
 3. Личность вызывающего определяется access token'ом из заголовка
 Authorization: Bearer <token> (см. require_auth/optional_auth), а не полем
 username в теле запроса. Внутри слоёв backend/db неавторизованный пользователь
@@ -34,8 +34,10 @@ username в теле запроса. Внутри слоёв backend/db неав
 
 import os
 
-from . import shared
+from . import api_info, shared
 from . import routes  # noqa: F401  (импорт триггерит регистрацию @app.route)
+
+api_info.register_options_routes(shared.app)
 
 
 def run_server(server_mode: str = "production") -> None:

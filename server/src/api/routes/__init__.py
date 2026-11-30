@@ -22,6 +22,7 @@ from . import auth_login
 from . import auth_refresh
 from . import auth_logout
 from . import auth_logout_all
+from . import openapi
 
 __all__ = [
     "articles",
@@ -37,6 +38,7 @@ __all__ = [
     "comments_dislike",
     "comments_item",
     "comments_like",
+    "openapi",
     "users",
     "users_me",
     "users_me_email",
