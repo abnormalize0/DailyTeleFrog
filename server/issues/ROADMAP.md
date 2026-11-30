@@ -114,7 +114,7 @@
 - ~~[0047](done/0047-explicit-all-exports-scheme-and-routes.md) — Явные `__all__`-экспорты в `src/db/scheme/__init__.py` и `src/api/routes/__init__.py` (закрывает `34`× `ruff F401` и массово снимает `mypy [attr-defined]`).~~ *(выполнено)*
 - ~~[0048](done/0048-e2e-requests-timeouts.md) — Добавить таймауты в HTTP-запросы e2e-тестов (`ruff S113`, `305` вызовов `requests.*` в `tests/`).~~ *(выполнено)*
 - ~~[0049](done/0049-cleanup-ruff-style-and-security-debt.md) — Устранить оставшиеся `88` legacy-предупреждений стиля и безопасности `ruff` (`E501`, `SIM*`, `UP*`, `RUF013`, `E714`/`E721`, `S*`).~~ *(выполнено)*
-- [0050](0050-reduce-cyclomatic-complexity.md) — Снизить цикломатическую сложность `5` функций (`ruff C901 > 10` в `src/api/shared.py`, `src/db/article.py`, `src/request_status.py`, `tests/helpers.py`).
+- ~~[0050](done/0050-reduce-cyclomatic-complexity.md) — Снизить цикломатическую сложность `5` функций (`ruff C901 > 10` в `src/api/shared.py`, `src/db/article.py`, `src/request_status.py`, `tests/helpers.py`).~~ *(выполнено)*
 - [0051](0051-strict-mypy-typing-src.md) — Привести производственный код `src/` к `mypy --strict` *(после [0047](0047-explicit-all-exports-scheme-and-routes.md))*.
 - [0052](0052-strict-mypy-typing-tests.md) — Привести unit- и e2e-тесты к `mypy --strict` (`334` ошибки, с согласованием правки существующих тестов).
 - [0053](0053-remove-legacy-lint-suppressions.md) — Убрать legacy-подавления `# noqa` и `# type: ignore` (`8` директив).

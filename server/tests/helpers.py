@@ -353,6 +353,189 @@ def _check_body_is_required(endpoint: str, method: str) -> None:
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
 
+def _check_field_type_and_length(
+    endpoint: str,
+    method: str,
+    key: str,
+    valid: dict[str, object],
+    field: dict[str, object],
+    is_query: bool,
+) -> None:
+    """Проверяет отклонение неверного типа, превышения длины, пустоты и min_length.
+
+    Args:
+        endpoint: путь запроса.
+        method: HTTP-метод.
+        key: аргумент requests ("params" или "json").
+        valid: словарь валидных значений всех полей.
+        field: описание проверяемого параметра из `OPTIONS`.
+        is_query: признак query-параметра.
+
+    Returns:
+        None
+    """
+    name = str(field["name"])
+    field_type = str(field["type"])
+    wrong = _wrong_query_value(field) if is_query else WRONG_BODY_VALUES[field_type]
+    if wrong is not None:
+        reason = _wrong_value_reason(field, is_query)
+        _assert_rejected(endpoint, method, key, {**valid, name: wrong}, name, reason)
+    too_long = _too_long_value(field)
+    if too_long is not None:
+        reason = (
+            "items must be at most" if "item_max_length" in field else "must be at most"
+        )
+        _assert_rejected(endpoint, method, key, {**valid, name: too_long}, name, reason)
+    if field.get("not_blank"):
+        blank = BLANK_TEXT if field_type == "str" else {}
+        _assert_rejected(
+            endpoint, method, key, {**valid, name: blank}, name, "must not be blank"
+        )
+    if field.get("item_not_blank"):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: ["tag", BLANK_TEXT]},
+            name,
+            "items must not be blank",
+        )
+    min_length = field.get("min_length")
+    if isinstance(min_length, int):
+        too_short = "x" * (min_length - 1)
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: too_short},
+            name,
+            f"must be at least {min_length} characters",
+        )
+
+
+def _check_field_patterns_and_items(
+    endpoint: str,
+    method: str,
+    key: str,
+    valid: dict[str, object],
+    field: dict[str, object],
+) -> None:
+    """Проверяет ограничения pattern, item_pattern, max_items и item_min для поля.
+
+    Args:
+        endpoint: путь запроса.
+        method: HTTP-метод.
+        key: аргумент requests ("params" или "json").
+        valid: словарь валидных значений всех полей.
+        field: описание проверяемого параметра из `OPTIONS`.
+
+    Returns:
+        None
+    """
+    name = str(field["name"])
+    if "pattern" in field:
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: PATTERN_MISMATCH},
+            name,
+            str(field["pattern_reason"]),
+        )
+    if "item_pattern" in field:
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: ["tag", PATTERN_MISMATCH]},
+            name,
+            str(field["item_pattern_reason"]),
+        )
+    max_items = field.get("max_items")
+    if isinstance(max_items, int):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: [_valid_value(field)[0]] * (max_items + 1)},
+            name,
+            f"must contain at most {max_items} items",
+        )
+    item_min = field.get("item_min")
+    if isinstance(item_min, int):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: [item_min - 1]},
+            name,
+            f"items must be at least {item_min}",
+        )
+
+
+def _check_field_text_and_presence(
+    endpoint: str,
+    method: str,
+    key: str,
+    valid: dict[str, object],
+    field: dict[str, object],
+    is_query: bool,
+) -> None:
+    """Проверяет невалидный Unicode, NUL, allowed, дубли query-параметров и required.
+
+    Args:
+        endpoint: путь запроса.
+        method: HTTP-метод.
+        key: аргумент requests ("params" или "json").
+        valid: словарь валидных значений всех полей.
+        field: описание проверяемого параметра из `OPTIONS`.
+        is_query: признак query-параметра.
+
+    Returns:
+        None
+    """
+    name = str(field["name"])
+    field_type = str(field["type"])
+    # В query-строке суррогата быть не может: её декодирует сам Flask.
+    invalid_text = INVALID_TEXT_VALUES.get(field_type)
+    if invalid_text is not None and not is_query:
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: invalid_text},
+            name,
+            "must be valid Unicode text",
+        )
+    nul_text = NUL_TEXT_VALUES.get(field_type)
+    if nul_text is not None:
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: nul_text},
+            name,
+            "must be valid Unicode text",
+        )
+    if "allowed" in field:
+        bogus = "bogus_value" if field_type == "str" else -999999
+        _assert_rejected(
+            endpoint, method, key, {**valid, name: bogus}, name, "must be one of"
+        )
+    if is_query and field_type != "list":
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: [valid[name], valid[name]]},
+            name,
+            "must not be repeated",
+        )
+    if field["is_required"]:
+        without_field = {k: v for k, v in valid.items() if k != name}
+        _assert_rejected(endpoint, method, key, without_field, name, "is required")
+
+
 def check_endpoint_structure(endpoint: str, method: str) -> None:
     """Запрашивает описание параметров через `OPTIONS <endpoint>` и проверяет, что
     метод отвергает с понятной причиной неверный тип, нарушение ограничений,
@@ -408,125 +591,6 @@ def check_endpoint_structure(endpoint: str, method: str) -> None:
     )
 
     for field in structure:
-        name = field["name"]
-        wrong = (
-            _wrong_query_value(field) if is_query else WRONG_BODY_VALUES[field["type"]]
-        )
-        if wrong is not None:
-            reason = _wrong_value_reason(field, is_query)
-            _assert_rejected(
-                endpoint, method, key, {**valid, name: wrong}, name, reason
-            )
-        too_long = _too_long_value(field)
-        if too_long is not None:
-            reason = (
-                "items must be at most"
-                if "item_max_length" in field
-                else "must be at most"
-            )
-            _assert_rejected(
-                endpoint, method, key, {**valid, name: too_long}, name, reason
-            )
-        if field.get("not_blank"):
-            blank = BLANK_TEXT if field["type"] == "str" else {}
-            _assert_rejected(
-                endpoint, method, key, {**valid, name: blank}, name, "must not be blank"
-            )
-        if field.get("item_not_blank"):
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: ["tag", BLANK_TEXT]},
-                name,
-                "items must not be blank",
-            )
-        if "min_length" in field:
-            too_short = "x" * (field["min_length"] - 1)
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: too_short},
-                name,
-                f"must be at least {field['min_length']} characters",
-            )
-        if "pattern" in field:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: PATTERN_MISMATCH},
-                name,
-                field["pattern_reason"],
-            )
-        if "item_pattern" in field:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: ["tag", PATTERN_MISMATCH]},
-                name,
-                field["item_pattern_reason"],
-            )
-        if "max_items" in field:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: [_valid_value(field)[0]] * (field["max_items"] + 1)},
-                name,
-                f"must contain at most {field['max_items']} items",
-            )
-        if "item_min" in field:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: [field["item_min"] - 1]},
-                name,
-                f"items must be at least {field['item_min']}",
-            )
-        # В query-строке суррогата быть не может: её декодирует сам Flask.
-        invalid_text = INVALID_TEXT_VALUES.get(field["type"])
-        if invalid_text is not None and not is_query:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: invalid_text},
-                name,
-                "must be valid Unicode text",
-            )
-        nul_text = NUL_TEXT_VALUES.get(field["type"])
-        if nul_text is not None:
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: nul_text},
-                name,
-                "must be valid Unicode text",
-            )
-        if "allowed" in field:
-            bogus = "bogus_value" if field["type"] == "str" else -999999
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: bogus},
-                name,
-                "must be one of",
-            )
-        if is_query and field["type"] != "list":
-            _assert_rejected(
-                endpoint,
-                method,
-                key,
-                {**valid, name: [valid[name], valid[name]]},
-                name,
-                "must not be repeated",
-            )
-        if field["is_required"]:
-            without_field = {k: v for k, v in valid.items() if k != name}
-            _assert_rejected(endpoint, method, key, without_field, name, "is required")
+        _check_field_type_and_length(endpoint, method, key, valid, field, is_query)
+        _check_field_patterns_and_items(endpoint, method, key, valid, field)
+        _check_field_text_and_presence(endpoint, method, key, valid, field, is_query)

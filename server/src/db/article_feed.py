@@ -1,0 +1,212 @@
+"""
+Вспомогательные функции построения SQL-запроса ленты статей для `article.pages_get`:
+фильтрация по чёрным спискам, включениям, подпискам, сортировка и границы выборки.
+"""
+
+from collections.abc import Mapping, Sequence
+
+from sqlalchemy import ColumnElement, exists, false, or_, select
+from sqlalchemy import func as sqlfunc
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.query import RowReturningQuery
+
+from . import scheme
+
+
+def rating_expression() -> ColumnElement[int]:
+    """Строит SQL-выражение рейтинга статьи (likes - dislikes).
+
+    Args:
+        None
+
+    Returns:
+        SQLAlchemy-выражение, пригодное для order_by/where на уровне запроса.
+    """
+    likes = (
+        select(sqlfunc.count(scheme.ArticleLike.article_id))
+        .where(scheme.ArticleLike.article_id == scheme.Article.id)
+        .scalar_subquery()
+    )
+    dislikes = (
+        select(sqlfunc.count(scheme.ArticleDislike.article_id))
+        .where(scheme.ArticleDislike.article_id == scheme.Article.id)
+        .scalar_subquery()
+    )
+    return likes - dislikes
+
+
+def apply_exclude_filters(
+    session: Session,
+    query: RowReturningQuery[int],
+    username: str | None,
+    exclude: Mapping[str, Sequence[str]],
+) -> RowReturningQuery[int]:
+    """Исключает из ленты указанных авторов/теги и чёрные списки пользователя.
+
+    Args:
+        session: сессия SQLAlchemy.
+        query: базовый запрос выборки id статей.
+        username: нормализованный (lower) username пользователя или `None`.
+        exclude: словарь с опциональными ключами "authors" и "tags".
+
+    Returns:
+        Обновлённый запрос SQLAlchemy с условиями исключения.
+    """
+    exclude_authors = set(exclude.get("authors") or [])
+    exclude_tags = set(exclude.get("tags") or [])
+
+    if username is not None:
+        blocked_authors = (
+            session.query(scheme.UserBlacklist.blocked_user)
+            .where(scheme.UserBlacklist.username == username)
+            .all()
+        )
+        exclude_authors.update(row[0] for row in blocked_authors)
+
+        blocked_tags = (
+            session.query(scheme.TagBlacklist.tag_name)
+            .where(scheme.TagBlacklist.username == username)
+            .all()
+        )
+        exclude_tags.update(row[0] for row in blocked_tags)
+
+    if exclude_authors:
+        query = query.where(scheme.Article.author_username.notin_(exclude_authors))
+    if exclude_tags:
+        query = query.where(
+            scheme.Article.id.notin_(
+                select(scheme.ArticleTag.article_id).where(
+                    scheme.ArticleTag.tag_name.in_(exclude_tags)
+                )
+            )
+        )
+    return query
+
+
+def apply_include_filters(
+    query: RowReturningQuery[int],
+    include: Mapping[str, Sequence[str]],
+) -> RowReturningQuery[int]:
+    """Оставляет в ленте только статьи, соответствующие фильтрам включения.
+
+    Args:
+        query: запрос выборки id статей.
+        include: словарь с опциональными ключами "authors" и "tags".
+
+    Returns:
+        Обновлённый запрос SQLAlchemy с условиями включения.
+    """
+    include_authors = include.get("authors")
+    if include_authors:
+        query = query.where(scheme.Article.author_username.in_(include_authors))
+
+    include_tags = include.get("tags")
+    if include_tags:
+        # Проверяем каждый тег отдельным EXISTS, а не COUNT(DISTINCT) == len(set):
+        # MySQL (utf8mb4_0900_ai_ci) считает ["Game", "game"] или ["ёж", "еж"] одним
+        # тегом, тогда как Python set оставляет оба элемента, и COUNT никогда бы не
+        # совпал с размером множества.
+        for tag in dict.fromkeys(include_tags):
+            query = query.where(
+                exists(
+                    select(1).where(
+                        scheme.ArticleTag.article_id == scheme.Article.id,
+                        scheme.ArticleTag.tag_name == tag,
+                    )
+                )
+            )
+    return query
+
+
+def apply_subscription_filter(
+    session: Session,
+    query: RowReturningQuery[int],
+    username: str,
+) -> RowReturningQuery[int]:
+    """Ограничивает ленту статьями по подпискам пользователя на авторов или теги.
+
+    Args:
+        session: сессия SQLAlchemy.
+        query: запрос выборки id статей.
+        username: нормализованный (lower) username авторизованного пользователя.
+
+    Returns:
+        Обновлённый запрос SQLAlchemy; при отсутствии подписок выборка пуста.
+    """
+    subscribed_authors = [
+        row[0]
+        for row in session.query(scheme.UserSubscription.subscribed_user)
+        .where(scheme.UserSubscription.username == username)
+        .all()
+    ]
+    subscribed_tags = [
+        row[0]
+        for row in session.query(scheme.TagSubscription.tag_name)
+        .where(scheme.TagSubscription.username == username)
+        .all()
+    ]
+
+    subscription_filters = []
+    if subscribed_authors:
+        subscription_filters.append(
+            scheme.Article.author_username.in_(subscribed_authors)
+        )
+    if subscribed_tags:
+        subscription_filters.append(
+            scheme.Article.id.in_(
+                select(scheme.ArticleTag.article_id).where(
+                    scheme.ArticleTag.tag_name.in_(subscribed_tags)
+                )
+            )
+        )
+
+    if subscription_filters:
+        return query.where(or_(*subscription_filters))
+    return query.where(false())
+
+
+def apply_sort_and_bounds(
+    query: RowReturningQuery[int],
+    sort_column: str,
+    sort_direction: str,
+    bounds: Mapping[str, int | float | None],
+) -> RowReturningQuery[int]:
+    """Применяет границы выборки и сортировку по дате создания или рейтингу.
+
+    Args:
+        query: запрос выборки id статей.
+        sort_column: "creation_date" или "rating".
+        sort_direction: "ascending" или "descending".
+        bounds: словарь с опциональными ключами "upper" и "lower".
+
+    Returns:
+        Запрос SQLAlchemy с добавленными условиями границ и сортировкой.
+    """
+    effective_sort_column = (
+        sort_column if sort_column in ("rating", "creation_date") else "creation_date"
+    )
+    effective_sort_direction = (
+        sort_direction
+        if sort_direction in ("ascending", "descending")
+        else "descending"
+    )
+
+    order_expr = (
+        rating_expression()
+        if effective_sort_column == "rating"
+        else scheme.Article.creation_date
+    )
+
+    if bounds:
+        upper = bounds.get("upper")
+        lower = bounds.get("lower")
+        if upper is not None:
+            query = query.where(order_expr < upper)
+        if lower is not None:
+            query = query.where(order_expr > lower)
+
+    return query.order_by(
+        order_expr.desc()
+        if effective_sort_direction == "descending"
+        else order_expr.asc()
+    )

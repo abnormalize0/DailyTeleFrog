@@ -1,7 +1,7 @@
 {
   "file_sizes": {
     "src/backend.py": 599,
-    "src/db/article.py": 706,
+    "src/db/article.py": 579,
     "src/db/comment.py": 555,
     "src/db/user.py": 1056
   },
@@ -79,7 +79,7 @@
     },
     "src/db/article.py": {
       "arg-type": 2,
-      "type-arg": 6
+      "type-arg": 5
     },
     "src/db/auth.py": {
       "attr-defined": 4
@@ -212,17 +212,8 @@
     }
   },
   "ruff": {
-    "src/db/article.py": {
-      "C901": 1
-    },
     "src/log.py": {
       "BLE001": 1
-    },
-    "src/request_status.py": {
-      "C901": 1
-    },
-    "tests/helpers.py": {
-      "C901": 1
     }
   },
   "suppressions": {

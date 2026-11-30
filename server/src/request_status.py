@@ -35,6 +35,71 @@ class StatusType(enum.Enum):
     OK = 1
 
 
+def _validate_error_item(item: object) -> None:
+    """Проверяет формат одного элемента списка `errors` для `InvalidParameters`.
+
+    Args:
+        item: элемент списка ошибок полей.
+
+    Returns:
+        None
+    """
+    if not isinstance(item, dict):
+        raise TypeError("each item in errors must be a dict")
+    if set(item.keys()) != {"pointer", "detail"}:
+        raise ValueError("each item in errors must have only 'pointer' and 'detail'")
+    if not isinstance(item["pointer"], str) or not isinstance(item["detail"], str):
+        raise TypeError("error 'pointer' and 'detail' must be strings")
+    if item["pointer"] != "" and not item["pointer"].startswith("/"):
+        raise ValueError("error 'pointer' must be '' or start with '/'")
+    if not item["detail"].strip():
+        raise ValueError("error 'detail' must be a non-empty string")
+
+
+def _validate_invalid_parameters_errors(errors: object) -> None:
+    """Проверяет непустой список ошибок полей для `ErrorType.InvalidParameters`.
+
+    Args:
+        errors: список ошибок полей.
+
+    Returns:
+        None
+    """
+    if not isinstance(errors, list):
+        raise TypeError("errors must be a list for InvalidParameters")
+    if not errors:
+        raise ValueError("errors must be non-empty for InvalidParameters")
+    for item in errors:
+        _validate_error_item(item)
+
+
+def _validate_error_status(
+    error_type: ErrorType | None,
+    msg: str | None,
+    errors: object,
+) -> None:
+    """Проверяет инварианты полей для статуса `StatusType.ERROR`.
+
+    Args:
+        error_type: вид ошибки.
+        msg: текст описания ошибки.
+        errors: список ошибок полей (только для `InvalidParameters`).
+
+    Returns:
+        None
+    """
+    if not isinstance(error_type, ErrorType):
+        raise TypeError("error_type must be an ErrorType for ERROR status")
+    if not isinstance(msg, str):
+        raise TypeError("msg must be a str for ERROR status")
+    if not msg.strip():
+        raise ValueError("msg must be a non-empty string for ERROR status")
+    if error_type == ErrorType.InvalidParameters:
+        _validate_invalid_parameters_errors(errors)
+    elif errors is not None:
+        raise ValueError("errors is only allowed for InvalidParameters")
+
+
 class Status:
     def __init__(
         self,
@@ -64,34 +129,7 @@ class Status:
             if error_type is not None or msg is not None or errors is not None:
                 raise ValueError("OK status must not have error_type, msg, or errors")
         else:
-            if not isinstance(error_type, ErrorType):
-                raise TypeError("error_type must be an ErrorType for ERROR status")
-            if not isinstance(msg, str):
-                raise TypeError("msg must be a str for ERROR status")
-            if not msg.strip():
-                raise ValueError("msg must be a non-empty string for ERROR status")
-            if error_type == ErrorType.InvalidParameters:
-                if not isinstance(errors, list):
-                    raise TypeError("errors must be a list for InvalidParameters")
-                if not errors:
-                    raise ValueError("errors must be non-empty for InvalidParameters")
-                for item in errors:
-                    if not isinstance(item, dict):
-                        raise TypeError("each item in errors must be a dict")
-                    if set(item.keys()) != {"pointer", "detail"}:
-                        raise ValueError(
-                            "each item in errors must have only 'pointer' and 'detail'"
-                        )
-                    if not isinstance(item["pointer"], str) or not isinstance(
-                        item["detail"], str
-                    ):
-                        raise TypeError("error 'pointer' and 'detail' must be strings")
-                    if item["pointer"] != "" and not item["pointer"].startswith("/"):
-                        raise ValueError("error 'pointer' must be '' or start with '/'")
-                    if not item["detail"].strip():
-                        raise ValueError("error 'detail' must be a non-empty string")
-            elif errors is not None:
-                raise ValueError("errors is only allowed for InvalidParameters")
+            _validate_error_status(error_type, msg, errors)
 
         self._status_type = status_type
         self._error_type = error_type

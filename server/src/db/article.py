@@ -3,14 +3,12 @@
 теги, превью и построение отфильтрованной/отсортированной ленты (pages_get).
 """
 
-from . import scheme
+from . import article_feed, scheme
 from .rows import add_if_missing, lock_user_reactions
 from .. import request_status
 import json
 import time
 from sqlalchemy.orm import Session
-from sqlalchemy import func as sqlfunc
-from sqlalchemy import ColumnElement, exists, false, or_, select
 from sqlalchemy.exc import IntegrityError
 
 
@@ -538,28 +536,6 @@ def remove_dislike(
     return request_status.Status.ok()
 
 
-def _rating_expression() -> ColumnElement:
-    """Строит SQL-выражение рейтинга статьи (likes - dislikes).
-
-    Args:
-        None
-
-    Returns:
-        SQLAlchemy-выражение, пригодное для order_by/where на уровне запроса.
-    """
-    likes = (
-        select(sqlfunc.count(scheme.ArticleLike.article_id))
-        .where(scheme.ArticleLike.article_id == scheme.Article.id)
-        .scalar_subquery()
-    )
-    dislikes = (
-        select(sqlfunc.count(scheme.ArticleDislike.article_id))
-        .where(scheme.ArticleDislike.article_id == scheme.Article.id)
-        .scalar_subquery()
-    )
-    return likes - dislikes
-
-
 def pages_get(
     session: Session,
     username: str | None,
@@ -589,118 +565,15 @@ def pages_get(
     """
     query = session.query(scheme.Article.id).where(scheme.Article.is_deleted.is_(False))
 
-    is_logged_in = username is not None
     if username is not None:
         username = username.lower()
 
-    exclude_authors = set(exclude.get("authors") or [])
-    exclude_tags = set(exclude.get("tags") or [])
-
-    if is_logged_in:
-        blocked_authors = (
-            session.query(scheme.UserBlacklist.blocked_user)
-            .where(scheme.UserBlacklist.username == username)
-            .all()
-        )
-        exclude_authors.update(row[0] for row in blocked_authors)
-
-        blocked_tags = (
-            session.query(scheme.TagBlacklist.tag_name)
-            .where(scheme.TagBlacklist.username == username)
-            .all()
-        )
-        exclude_tags.update(row[0] for row in blocked_tags)
-
-    if exclude_authors:
-        query = query.where(scheme.Article.author_username.notin_(exclude_authors))
-    if exclude_tags:
-        query = query.where(
-            scheme.Article.id.notin_(
-                select(scheme.ArticleTag.article_id).where(
-                    scheme.ArticleTag.tag_name.in_(exclude_tags)
-                )
-            )
-        )
-
-    include_authors = include.get("authors")
-    if include_authors:
-        query = query.where(scheme.Article.author_username.in_(include_authors))
-
-    include_tags = include.get("tags")
-    if include_tags:
-        # Проверяем каждый тег отдельным EXISTS, а не COUNT(DISTINCT) == len(set):
-        # MySQL (utf8mb4_0900_ai_ci) считает ["Game", "game"] или ["ёж", "еж"] одним
-        # тегом, тогда как Python set оставляет оба элемента, и COUNT никогда бы не
-        # совпал с размером множества.
-        for tag in dict.fromkeys(include_tags):
-            query = query.where(
-                exists(
-                    select(1).where(
-                        scheme.ArticleTag.article_id == scheme.Article.id,
-                        scheme.ArticleTag.tag_name == tag,
-                    )
-                )
-            )
-
-    if include_nonsub is False and is_logged_in:
-        subscribed_authors = [
-            row[0]
-            for row in session.query(scheme.UserSubscription.subscribed_user)
-            .where(scheme.UserSubscription.username == username)
-            .all()
-        ]
-        subscribed_tags = [
-            row[0]
-            for row in session.query(scheme.TagSubscription.tag_name)
-            .where(scheme.TagSubscription.username == username)
-            .all()
-        ]
-
-        subscription_filters = []
-        if subscribed_authors:
-            subscription_filters.append(
-                scheme.Article.author_username.in_(subscribed_authors)
-            )
-        if subscribed_tags:
-            subscription_filters.append(
-                scheme.Article.id.in_(
-                    select(scheme.ArticleTag.article_id).where(
-                        scheme.ArticleTag.tag_name.in_(subscribed_tags)
-                    )
-                )
-            )
-
-        if subscription_filters:
-            query = query.where(or_(*subscription_filters))
-        else:
-            query = query.where(false())
-
-    effective_sort_column = (
-        sort_column if sort_column in ("rating", "creation_date") else "creation_date"
-    )
-    effective_sort_direction = (
-        sort_direction
-        if sort_direction in ("ascending", "descending")
-        else "descending"
-    )
-
-    order_expr = (
-        _rating_expression()
-        if effective_sort_column == "rating"
-        else scheme.Article.creation_date
-    )
-
-    if bounds:
-        upper = bounds.get("upper")
-        lower = bounds.get("lower")
-        if upper is not None:
-            query = query.where(order_expr < upper)
-        if lower is not None:
-            query = query.where(order_expr > lower)
-    query = query.order_by(
-        order_expr.desc()
-        if effective_sort_direction == "descending"
-        else order_expr.asc()
+    query = article_feed.apply_exclude_filters(session, query, username, exclude)
+    query = article_feed.apply_include_filters(query, include)
+    if include_nonsub is False and username is not None:
+        query = article_feed.apply_subscription_filter(session, query, username)
+    query = article_feed.apply_sort_and_bounds(
+        query, sort_column, sort_direction, bounds
     )
 
     return [row[0] for row in query.all()]

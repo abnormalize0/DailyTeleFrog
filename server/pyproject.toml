@@ -93,6 +93,7 @@ source_modules = [
 ]
 forbidden_modules = [
     "src.db.article",
+    "src.db.article_feed",
     "src.db.auth",
     "src.db.comment",
     "src.db.rows",
