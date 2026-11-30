@@ -5,7 +5,6 @@
 
 from sqlalchemy import ForeignKey, Text, BigInteger
 from sqlalchemy.orm import Mapped, mapped_column
-from typing import Optional
 
 from .base import Base
 
@@ -57,7 +56,7 @@ class Comment(Base):
     # 3008). SET NULL не рекурсивен, поэтому строка статьи удаляется при любой
     # глубине, а её комментарии убирает каскад по article_id. API удаляет
     # комментарии мягко, так что ветки это правило не разрывает.
-    parent_id: Mapped[Optional[int]] = mapped_column(
+    parent_id: Mapped[int | None] = mapped_column(
         ForeignKey("comments.id", ondelete="SET NULL"), index=True
     )
 

@@ -45,7 +45,8 @@ def api_auth_login_post() -> ResponseReturnValue:
 
     Принимает (JSON-тело запроса, см. schemas.AuthLoginPostRequest):
         - username (str, опционально) — по кому искать пользователя.
-        - email (str, опционально) — по кому искать пользователя (альтернатива username).
+        - email (str, опционально) — по кому искать пользователя (альтернатива
+          username).
         - password (str, обязательно) — пароль для проверки.
 
         Должно быть указано ровно одно из username/email.

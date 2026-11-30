@@ -38,7 +38,8 @@ def api_auth_logout_all_post() -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
 

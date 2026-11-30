@@ -18,7 +18,7 @@ from .. import request_status
 # PBKDF2-HMAC-SHA256 — хеш пароля из стандартной библиотеки (hashlib), без
 # сторонней зависимости (bcrypt/argon2 не в stdlib). 600 000 итераций — текущая
 # рекомендация OWASP для этого алгоритма.
-_PASSWORD_HASH_NAME = "sha256"
+_PBKDF2_HASH_NAME = "sha256"
 _PASSWORD_HASH_ITERATIONS = 600_000
 _PASSWORD_SALT_BYTES = 16
 # Фиктивный хеш с теми же параметрами PBKDF2 для несуществующих и удалённых
@@ -27,7 +27,7 @@ _PASSWORD_SALT_BYTES = 16
 _DUMMY_PASSWORD_HASH = (
     f"{_PASSWORD_HASH_ITERATIONS}"
     f"${'00' * _PASSWORD_SALT_BYTES}"
-    f"${'00' * hashlib.new(_PASSWORD_HASH_NAME).digest_size}"
+    f"${'00' * hashlib.new(_PBKDF2_HASH_NAME).digest_size}"
 )
 
 
@@ -43,7 +43,7 @@ def _hash_password(password: str) -> str:
     """
     salt = os.urandom(_PASSWORD_SALT_BYTES)
     digest = hashlib.pbkdf2_hmac(
-        _PASSWORD_HASH_NAME, password.encode("utf-8"), salt, _PASSWORD_HASH_ITERATIONS
+        _PBKDF2_HASH_NAME, password.encode("utf-8"), salt, _PASSWORD_HASH_ITERATIONS
     )
     return f"{_PASSWORD_HASH_ITERATIONS}${salt.hex()}${digest.hex()}"
 
@@ -61,7 +61,7 @@ def _verify_password(password: str, stored: str) -> bool:
     iterations, salt_hex, digest_hex = stored.split("$")
     salt = bytes.fromhex(salt_hex)
     computed = hashlib.pbkdf2_hmac(
-        _PASSWORD_HASH_NAME, password.encode("utf-8"), salt, int(iterations)
+        _PBKDF2_HASH_NAME, password.encode("utf-8"), salt, int(iterations)
     )
     # compare_digest вместо == — защита от timing-атак при сравнении хешей.
     return hmac.compare_digest(computed.hex(), digest_hex)
@@ -426,7 +426,7 @@ def update_email(session: Session, username: str, email: str) -> request_status.
         request_status.ErrorType.Conflict,
         f"User with email {email} already exists",
     )
-    # Свой текущий email конфликтом не считается: повторный PUT /users/me/email не должен падать.
+    # Свой текущий email конфликтом не считается: повторный PUT не должен падать.
     owner = get_username_by_email(session, email)
     if owner is not None and owner.lower() != username:
         return email_taken

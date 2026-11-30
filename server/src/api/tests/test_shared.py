@@ -80,7 +80,7 @@ def test_stored_size_counts_bytes_not_characters() -> None:
 
 def test_stored_size_of_dict_matches_stored_json() -> None:
     # Кириллица без \uXXXX и служебные символы JSON: так dict лежит в колонке.
-    assert shared._stored_size({"a": "я"}) == len('{"a": "я"}'.encode("utf8"))
+    assert shared._stored_size({"a": "я"}) == len('{"a": "я"}'.encode())
 
 
 def test_check_limits() -> None:
@@ -458,7 +458,7 @@ def test_check_structure_accepts_any_valid_unicode() -> None:
     pattern = [{"name": "field", "type": "str", "is_required": True}]
 
     assert shared.check_structure({"field": "жаба 🐸 \n\t\r"}, pattern) == []
-    # Буквальная последовательность \u0000 из 6 символов — не NUL-байт, должна приниматься.
+    # Буквальная последовательность \u0000 (6 символов) — не NUL-байт, допускается.
     assert shared.check_structure({"field": r"\u0000"}, pattern) == []
 
 
@@ -506,7 +506,7 @@ def test_read_query_rejects_nul_bytes() -> None:
 
 
 def test_check_structure_invalid_unicode_with_byte_limit() -> None:
-    # Проверка размера кодирует значение в UTF-8 и без этой защиты бросила бы исключение.
+    # Проверка размера кодирует в UTF-8 и без этой защиты бросила бы исключение.
     pattern = [{"name": "field", "type": "str", "is_required": True, "max_bytes": 9}]
 
     errors = shared.check_structure({"field": "\ud800"}, pattern)

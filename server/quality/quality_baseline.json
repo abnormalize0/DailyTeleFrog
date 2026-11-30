@@ -144,14 +144,11 @@
       "type-arg": 1
     },
     "tests/conftest.py": {
-      "assignment": 2,
       "explicit-any": 1,
       "no-any-return": 2,
-      "type-arg": 12,
-      "unreachable": 2
+      "type-arg": 12
     },
     "tests/helpers.py": {
-      "assignment": 1,
       "explicit-any": 4,
       "type-arg": 7
     },
@@ -215,124 +212,17 @@
     }
   },
   "ruff": {
-    "src/api/api.py": {
-      "E501": 3,
-      "S104": 1
-    },
-    "src/api/routes/articles.py": {
-      "E501": 3
-    },
-    "src/api/routes/articles_dislike.py": {
-      "E501": 2
-    },
-    "src/api/routes/articles_item.py": {
-      "E501": 3
-    },
-    "src/api/routes/articles_like.py": {
-      "E501": 2
-    },
-    "src/api/routes/auth_login.py": {
-      "E501": 1
-    },
-    "src/api/routes/auth_logout_all.py": {
-      "E501": 1
-    },
-    "src/api/routes/comments_dislike.py": {
-      "E501": 2
-    },
-    "src/api/routes/comments_item.py": {
-      "E501": 1
-    },
-    "src/api/routes/users.py": {
-      "E501": 1
-    },
-    "src/api/routes/users_me.py": {
-      "E501": 3
-    },
-    "src/api/tests/test_api_errors.py": {
-      "SIM300": 1
-    },
-    "src/api/tests/test_shared.py": {
-      "E501": 2,
-      "UP012": 1
-    },
-    "src/backend.py": {
-      "E501": 2
-    },
-    "src/config.py": {
-      "E501": 1
-    },
     "src/db/article.py": {
-      "C901": 1,
-      "E501": 2,
-      "E714": 2
-    },
-    "src/db/comment.py": {
-      "E501": 2,
-      "E714": 2
-    },
-    "src/db/rows.py": {
-      "E501": 1
-    },
-    "src/db/scheme/comment.py": {
-      "UP045": 1
-    },
-    "src/db/scheme/refresh_token.py": {
-      "E501": 1
-    },
-    "src/db/scheme/user.py": {
-      "UP045": 2
-    },
-    "src/db/user.py": {
-      "E501": 1,
-      "S105": 1
+      "C901": 1
     },
     "src/log.py": {
-      "BLE001": 1,
-      "E501": 5
+      "BLE001": 1
     },
     "src/request_status.py": {
-      "C901": 1,
-      "E501": 2
-    },
-    "src/tests/test_log.py": {
-      "SIM117": 2
-    },
-    "src/tests/test_request_status.py": {
-      "S603": 1
-    },
-    "tests/conftest.py": {
-      "BLE001": 1,
-      "E501": 1,
-      "RUF013": 2,
-      "S110": 1,
-      "S324": 1,
-      "S603": 1,
-      "SIM105": 1,
-      "UP015": 1
+      "C901": 1
     },
     "tests/helpers.py": {
-      "C901": 1,
-      "E501": 1,
-      "RUF013": 1
-    },
-    "tests/routes/test_articles_dislike.py": {
-      "E501": 1
-    },
-    "tests/routes/test_articles_item.py": {
-      "SIM118": 10
-    },
-    "tests/routes/test_comments_dislike.py": {
-      "E501": 1
-    },
-    "tests/routes/test_concurrency.py": {
-      "E501": 1
-    },
-    "tests/routes/test_users.py": {
-      "SIM300": 2
-    },
-    "tests/routes/test_users_me_email.py": {
-      "E501": 1
+      "C901": 1
     }
   },
   "suppressions": {

@@ -29,7 +29,7 @@ def test_dummy_password_hash_format() -> None:
 
     assert int(iterations) == user._PASSWORD_HASH_ITERATIONS
     assert len(salt) == user._PASSWORD_SALT_BYTES * 2
-    assert len(digest) == hashlib.new(user._PASSWORD_HASH_NAME).digest_size * 2
+    assert len(digest) == hashlib.new(user._PBKDF2_HASH_NAME).digest_size * 2
     bytes.fromhex(salt)
     bytes.fromhex(digest)
 

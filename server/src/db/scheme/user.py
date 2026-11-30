@@ -5,7 +5,6 @@
 
 from sqlalchemy import String, Text, BigInteger
 from sqlalchemy.orm import Mapped, mapped_column
-from typing import Optional
 
 from .base import Base
 
@@ -49,13 +48,13 @@ class User(Base):
     # Optional — у пользователя может не быть аватара при регистрации.
     # String(4096) — это ссылка (URL), а не сам файл; подписанные ссылки внешних
     # хранилищ бывают длиной в тысячи символов, поэтому предел с большим запасом.
-    avatar: Mapped[Optional[str]] = mapped_column(String(4096))
+    avatar: Mapped[str | None] = mapped_column(String(4096))
 
     # Optional — описание профиля необязательно. Text, а не String(n): это
     # свободный текст, в отличие от коротких полей вроде username/nickname.
     # Предел Text в MySQL — 65 535 байт, API проверяет его до записи (см.
     # api_info.TEXT_MAX_BYTES).
-    description: Mapped[Optional[str]] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, потому
     # что на неё ссылаются статьи и комментарии. username и email остаются занятыми.

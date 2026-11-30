@@ -58,7 +58,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
         {"pointer": "/email", "detail": "must be a valid email address"}
     ]
 
-    # happy path: email обновляется, а текущая сессия (access и refresh) продолжает работать.
+    # happy path: email обновляется, а текущая сессия (access и refresh) валидна.
     new_email = "new_email@email.email"
     answer = requests.put(
         LOCALHOST + endpoint,

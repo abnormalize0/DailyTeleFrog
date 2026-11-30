@@ -1,5 +1,6 @@
 """
-Этот файл служит для хранения декораторов, которые используются для системы логгирования на сервере.
+Этот файл служит для хранения декораторов, которые используются для системы
+логгирования на сервере.
 """
 
 import logging
@@ -82,7 +83,7 @@ def timer(log_file: config.DynamicPath) -> Callable:
             return result
 
         # timer used in server/api.py
-        # @app.route registers url path using wrapper name, so i change name to avoid name collision
+        # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
         wrapper.__name__ = func.__name__
         return wrapper
 
@@ -108,8 +109,9 @@ def log_request(func: Callable) -> Callable:
         logger.info(f"Body: {_redact_body(body) if body is not None else 'Empty'}")
         logger.info(f"Query: {request.args.to_dict(flat=False)}")
         logger.info(f"Headers: {_redact_headers(request.headers)}")
-        # Приводим нативный возврат Flask (dict, кортеж со статусом/заголовками) к Response,
-        # чтобы логирование ниже работало единообразно, а маршруты не строили Response вручную.
+        # Приводим нативный возврат Flask (dict, кортеж со статусом/заголовками)
+        # к Response, чтобы логирование ниже работало единообразно, а маршруты
+        # не строили Response вручную.
         result = make_response(func(*args, **kwargs))
         # Тело пишем только у ошибок: успешные ответы /auth/login и /auth/refresh
         # содержат токены, которым в логе не место.
@@ -117,7 +119,7 @@ def log_request(func: Callable) -> Callable:
         logger.info(f"Result: {result.status} {details}\n\n\n\n")
         return result
 
-    # @app.route registers url path using wrapper name, so i change name to avoid name collision
+    # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
     wrapper.__name__ = func.__name__
     return wrapper
 

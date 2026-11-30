@@ -15,7 +15,7 @@ from src.request_status import ErrorType, Status
 def test_error_type_table() -> None:
     # Таблица повторена в тесте намеренно: клиент опирается на эти значения,
     # и случайная правка ERROR_HTTP_MAP не должна проходить незамеченной.
-    assert ERROR_HTTP_MAP == {
+    expected_map = {
         ErrorType.BadRequest: ("bad-request", "Bad request", 400),
         ErrorType.InvalidParameters: ("validation", "Invalid request parameters", 422),
         ErrorType.InvalidToken: ("invalid-token", "Missing or invalid token", 401),
@@ -29,6 +29,7 @@ def test_error_type_table() -> None:
         ErrorType.Conflict: ("conflict", "Resource conflict", 409),
         ErrorType.UnexpectedError: ("internal-error", "Internal server error", 500),
     }
+    assert expected_map == ERROR_HTTP_MAP
 
 
 def test_status_ok_rejects_problem_helpers() -> None:

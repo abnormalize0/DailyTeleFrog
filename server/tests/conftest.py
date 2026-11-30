@@ -5,6 +5,7 @@
 tests/routes/*.py.
 """
 
+import contextlib
 import hashlib
 import os
 import re
@@ -45,12 +46,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     # папка уже есть, а файла ещё нет.
     pid_path = os.path.join(WORKDIR, "lastpid.txt")
     if os.path.exists(pid_path):
-        with open(pid_path, "r") as pid_file:
+        with open(pid_path) as pid_file:
             pid = pid_file.readline()
-        try:
+        with contextlib.suppress(OSError, ValueError):
             os.kill(int(pid), signal.SIGKILL)
-        except Exception:
-            pass
 
     if session.config.option.collectonly:
         return
@@ -115,8 +114,8 @@ def _save_test_log(nodeid: str) -> None:
         return
     per_test_dir = os.path.join(WORKDIR, "per_test")
     os.makedirs(per_test_dir, exist_ok=True)
-    # Короткий хеш от nodeid исключает коллизии санитайзера и укладывается в лимит имени файла.
-    digest = hashlib.sha1(nodeid.encode("utf-8")).hexdigest()[:8]
+    # Короткий хеш от nodeid исключает коллизии санитайзера и укладывается в лимит.
+    digest = hashlib.sha256(nodeid.encode()).hexdigest()[:8]
     safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", nodeid).strip("_")[:120]
     shutil.move(source, os.path.join(per_test_dir, f"{safe_name}_{digest}.log"))
 
@@ -232,7 +231,9 @@ def add_article(server: subprocess.Popen) -> Callable[..., int]:
             article_id; автор статьи — владелец access_token.
     """
 
-    def _add_article(access_token: str, tags: list = None, preview: dict = None) -> int:
+    def _add_article(
+        access_token: str, tags: list | None = None, preview: dict | None = None
+    ) -> int:
         # is None, а не `not`: явно переданные пустые значения нельзя подменять.
         if preview is None:
             preview = {"type": "image", "data": "ref"}

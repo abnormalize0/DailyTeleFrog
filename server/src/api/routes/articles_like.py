@@ -55,7 +55,8 @@ def api_articles_like_put(article_id: int) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если вызывающий является автором статьи.
@@ -101,7 +102,8 @@ def api_articles_like_delete(article_id: int) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 404 /errors/not-found — если статьи не существует.

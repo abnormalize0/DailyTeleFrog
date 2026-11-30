@@ -42,6 +42,11 @@ max-complexity = 10
 "tests/**/*.py" = ["S101", "S105", "S106", "D100", "D103", "D417"]
 "src/conftest.py" = ["S101", "S105", "S106", "D100", "D103", "D417"]
 "quality/*.py" = ["S603", "S607"]
+# Тесты легитимно запускают дочерние процессы через sys.executable.
+"src/tests/test_request_status.py" = ["S603"]
+"tests/conftest.py" = ["S603"]
+# host="0.0.0.0" нужен для проброса порта из Docker (`make run`) до перехода на Gunicorn в 0036.
+"src/api/api.py" = ["S104"]
 
 [tool.mypy]
 python_version = "3.10"

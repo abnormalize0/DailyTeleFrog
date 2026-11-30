@@ -39,7 +39,8 @@ def api_users_post() -> ResponseReturnValue:
           используемый во всех остальных методах API.
         - nickname (str, обязательно) — отображаемое имя.
         - email (str, обязательно).
-        - password (str, обязательно) — хешируется перед сохранением (PBKDF2-HMAC-SHA256).
+        - password (str, обязательно) — хешируется перед сохранением
+          (PBKDF2-HMAC-SHA256).
         - avatar (str, опционально) — ссылка на аватар.
         - description (str, опционально) — текстовое описание профиля.
 

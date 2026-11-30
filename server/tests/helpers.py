@@ -134,7 +134,7 @@ def auth_headers(access_token: str) -> dict:
     """Строит заголовок Authorization: Bearer <access_token> для запроса.
 
     Args:
-        access_token: access token, полученный через /auth/login (см. фикстуру add_user).
+        access_token: access token из /auth/login (см. фикстуру add_user).
 
     Returns:
         dict вида {"Authorization": "Bearer <access_token>"}.
@@ -156,7 +156,7 @@ def read_server_log() -> str:
         return log_file.read()
 
 
-def read_field(endpoint: str, field: str, access_token: str = None) -> Any:
+def read_field(endpoint: str, field: str, access_token: str | None = None) -> Any:
     """Читает одно поле через GET-метод с параметром requested_data — так тесты
     проверяют состояние после изменяющего запроса.
 

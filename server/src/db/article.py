@@ -159,13 +159,13 @@ def is_liked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        not session.query(scheme.ArticleLike)
+        session.query(scheme.ArticleLike)
         .where(
             scheme.ArticleLike.article_id == article_id,
             scheme.ArticleLike.username == username,
         )
         .scalar()
-        is None,
+        is not None,
     )
 
 
@@ -191,18 +191,18 @@ def is_disliked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        not session.query(scheme.ArticleDislike)
+        session.query(scheme.ArticleDislike)
         .where(
             scheme.ArticleDislike.article_id == article_id,
             scheme.ArticleDislike.username == username,
         )
         .scalar()
-        is None,
+        is not None,
     )
 
 
 def _count_likes(session: Session, article_id: int) -> int:
-    """Считает лайки статьи без проверки существования (для внутреннего переиспользования).
+    """Считает лайки статьи без проверки существования (для внутреннего вызова).
 
     Args:
         session: сессия SQLAlchemy.
@@ -219,7 +219,7 @@ def _count_likes(session: Session, article_id: int) -> int:
 
 
 def _count_dislikes(session: Session, article_id: int) -> int:
-    """Считает дизлайки статьи без проверки существования (для внутреннего переиспользования).
+    """Считает дизлайки статьи без проверки существования (для внутреннего вызова).
 
     Args:
         session: сессия SQLAlchemy.

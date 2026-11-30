@@ -1,6 +1,6 @@
 """
-Этот файл служит для хранения тестов на API-методы пути /comments/{id}/dislike: постановка
-(PUT) и снятие (DELETE) дизлайка комментария.
+Этот файл хранит тесты на API-методы /comments/{id}/dislike: постановка (PUT)
+и снятие (DELETE) дизлайка комментария.
 """
 
 from collections.abc import Callable

@@ -72,7 +72,8 @@ register_contract(
 @log.log_request
 @log.timer(config.log_server_api)
 def api_users_me_get() -> ResponseReturnValue:
-    """Возвращает выбранные поля данных собственного профиля авторизованного пользователя.
+    """Возвращает выбранные поля данных собственного профиля авторизованного
+    пользователя.
 
     Принимает:
         - requested_data (list, query-строка, обязательно, см.
@@ -142,8 +143,10 @@ def api_users_me_patch() -> ResponseReturnValue:
         - description (str, опционально).
         - sub-tags (list[str], опционально) — теги, на которые подписывается вызывающий.
         - blocked-tags (list[str], опционально) — теги, которые блокирует вызывающий.
-        - sub-users (list[str], опционально) — username'ы, на которых подписывается вызывающий.
-        - blocked-users (list[str], опционально) — username'ы, которых блокирует вызывающий.
+        - sub-users (list[str], опционально) — username'ы, на которых подписывается
+          вызывающий.
+        - blocked-users (list[str], опционально) — username'ы, которых блокирует
+          вызывающий.
 
         Заголовок Authorization: Bearer <access_token> (обязательно) —
         определяет, чьи данные обновляются.

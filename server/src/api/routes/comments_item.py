@@ -129,7 +129,8 @@ def api_comments_item_delete(comment_id: int) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если вызывающий не автор комментария.

@@ -373,7 +373,7 @@ def from_article(
 
 
 def _count_likes(session: Session, comment_id: int) -> int:
-    """Считает лайки комментария без проверки существования (для внутреннего переиспользования).
+    """Считает лайки комментария без проверки существования (для внутреннего вызова).
 
     Args:
         session: сессия SQLAlchemy.
@@ -390,7 +390,7 @@ def _count_likes(session: Session, comment_id: int) -> int:
 
 
 def _count_dislikes(session: Session, comment_id: int) -> int:
-    """Считает дизлайки комментария без проверки существования (для внутреннего переиспользования).
+    """Считает дизлайки комментария без проверки существования (для внутреннего вызова).
 
     Args:
         session: сессия SQLAlchemy.
@@ -513,13 +513,13 @@ def is_liked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        not session.query(scheme.CommentLike)
+        session.query(scheme.CommentLike)
         .where(
             scheme.CommentLike.comment_id == comment_id,
             scheme.CommentLike.username == username,
         )
         .scalar()
-        is None,
+        is not None,
     )
 
 
@@ -545,11 +545,11 @@ def is_disliked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        not session.query(scheme.CommentDislike)
+        session.query(scheme.CommentDislike)
         .where(
             scheme.CommentDislike.comment_id == comment_id,
             scheme.CommentDislike.username == username,
         )
         .scalar()
-        is None,
+        is not None,
     )

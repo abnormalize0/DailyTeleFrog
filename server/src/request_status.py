@@ -16,7 +16,7 @@ class ErrorType(enum.Enum):
     (`src/db/`, `src/backend.py`) не зависели от веб-фреймворка.
     """
 
-    # Синтаксически некорректный запрос (битый JSON, не-объект, неверный Content-Type): 400.
+    # Синтаксически некорректный запрос (битый JSON, неверный Content-Type): 400.
     BadRequest = enum.auto()
     # Семантическая ошибка валидации параметров или значений: 422 с массивом errors.
     InvalidParameters = enum.auto()
@@ -53,7 +53,7 @@ class Status:
             msg: текст про этот конкретный случай, используется при ERROR.
             errors: непустой список неверных полей вида {"pointer", "detail"},
                 обязателен для `InvalidParameters` и запрещён (`None`) для
-                остальных видов ошибок (см. decisions/0011-validation-422-and-pointer-detail.md).
+                остальных видов ошибок (см. decisions/0011).
 
         Returns:
             None

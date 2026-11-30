@@ -63,12 +63,14 @@ def _run_logged_request(
         Ответ обработчика.
     """
     # Логгер настраивает start.py, поэтому без сервера его уровень надо задать тут.
-    with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
-        with Flask(__name__).test_request_context(
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        Flask(__name__).test_request_context(
             json={"username": "frog", "password": SECRET},
             headers={"Authorization": f"Bearer {SECRET}"},
-        ):
-            return log.log_request(handler)()
+        ),
+    ):
+        return log.log_request(handler)()
 
 
 def test_log_request_hides_secrets_and_success_body(
@@ -109,14 +111,16 @@ def test_log_request_handles_native_flask_returns(
 ) -> None:
     app = Flask(__name__)
 
-    with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
-        with app.test_request_context():
-            dict_response = log.log_request(lambda: {"access_token": "issued-token"})()
-            created_response = log.log_request(
-                lambda: ({"article_id": 1}, 201, {"Location": "/articles/1"})
-            )()
-            no_content_response = log.log_request(lambda: ("", 204))()
-            error_response = log.log_request(lambda: ({"detail": "bad"}, 400))()
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        app.test_request_context(),
+    ):
+        dict_response = log.log_request(lambda: {"access_token": "issued-token"})()
+        created_response = log.log_request(
+            lambda: ({"article_id": 1}, 201, {"Location": "/articles/1"})
+        )()
+        no_content_response = log.log_request(lambda: ("", 204))()
+        error_response = log.log_request(lambda: ({"detail": "bad"}, 400))()
 
     assert dict_response.status_code == 200
     assert dict_response.mimetype == "application/json"

@@ -34,17 +34,17 @@ def test_articles_item_get(add_user: Callable, add_article: Callable) -> None:
     assert_ok(answer)
     assert answer.headers["Content-Type"] == "application/json"
     article = answer.json()["article"]
-    assert "body" in article.keys()
-    assert "preview" in article.keys()
-    assert "author_preview" in article.keys()
+    assert "body" in article
+    assert "preview" in article
+    assert "author_preview" in article
     assert article["author_preview"]["username"] == author
-    assert "likes" in article.keys()
-    assert "dislikes" in article.keys()
-    assert "is_liked" in article.keys()
-    assert "is_disliked" in article.keys()
-    assert "comments_count" in article.keys()
-    assert "tags" in article.keys()
-    assert "creation_date" in article.keys()
+    assert "likes" in article
+    assert "dislikes" in article
+    assert "is_liked" in article
+    assert "is_disliked" in article
+    assert "comments_count" in article
+    assert "tags" in article
+    assert "creation_date" in article
 
     # Проверка, что тело успешного ответа не содержит служебного статуса.
     assert "status" not in answer.json()

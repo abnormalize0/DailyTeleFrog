@@ -91,7 +91,7 @@ def api_articles_post() -> ResponseReturnValue:
 
     Контракт:
         Статья создается в таблице articles с author_username = владелец токена и
-        creation_date, выставленным сервером (текущее время в миллисекундах с 1970 года).
+        creation_date, выставленным сервером (текущее время в мс с 1970 года).
         preview сохраняется в отдельной таблице article_preview. Для каждого тега из
         tags создается отдельная строка в article_tags; порядок тегов не сохраняется.
         Если теги повторяются, статья не создаётся.
@@ -150,14 +150,15 @@ def api_articles_get() -> ResponseReturnValue:
         - sort_direction (str, опционально) — "descending" или "ascending"; по умолчанию
           "descending".
         - upper_date, lower_date (int, опционально) — верхняя/нижняя граница
-          creation_date (мс с 1970 года), применяются только когда sort_column == "creation_date".
+          creation_date (мс с 1970 года), применяются только когда
+          sort_column == "creation_date".
         - upper_rating, lower_rating (int, опционально) — верхняя/нижняя граница rating,
           применяются только когда sort_column == "rating".
         - include_tags, include_authors (list, опционально) — ограничивают выборку:
           include_tags — статья должна содержать ВСЕ перечисленные теги;
           include_authors — автор статьи должен быть одним из перечисленных.
-        - exclude_tags, exclude_authors (list, опционально) — исключают из выборки статьи
-          с любым из перечисленных тегов или любым из перечисленных авторов.
+        - exclude_tags, exclude_authors (list, опционально) — исключают из выборки
+          статьи с любым из перечисленных тегов или любым из перечисленных авторов.
 
         Заголовок Authorization: Bearer <access_token> (опционально) — если
         передан и валиден, влияет на автоматическое исключение заблокированных

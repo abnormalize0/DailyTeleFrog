@@ -64,9 +64,9 @@ def test_users_post() -> None:
     assert_ok(answer)
     assert nickname == answer.json()["nickname"]
     assert email == answer.json()["email"]
-    assert [] == answer.json()["name_history"]
+    assert answer.json()["name_history"] == []
     assert avatar == answer.json()["avatar"]
-    assert 0 == answer.json()["rating"]
+    assert answer.json()["rating"] == 0
     assert "creation_date" in answer.json()
 
     # Проверка, что значения предельной длины реально сохраняются: лимиты API

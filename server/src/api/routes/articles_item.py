@@ -77,11 +77,13 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             - comments (list) — дерево комментариев статьи. Каждый узел: id, parent_id
               (-1 у верхнего уровня), is_deleted, answers (вложенные ответы) и, только
               у неудалённого комментария, author_username и text.
-            - is_liked (bool), is_disliked (bool) — лайкнул/дизлайкнул ли статью вызывающий.
+            - is_liked (bool), is_disliked (bool) — лайкнул/дизлайкнул ли статью
+              вызывающий.
             - tags (list[str]).
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
         - 404 /errors/not-found — если статьи с таким id не существует или она удалена.
@@ -126,7 +128,8 @@ def api_articles_item_delete(article_id: int) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если вызывающий не автор статьи.
