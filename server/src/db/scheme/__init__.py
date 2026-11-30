@@ -25,6 +25,26 @@ from .comment_dislike import CommentDislike
 from .access_token import AccessToken
 from .refresh_token import RefreshToken
 
+__all__ = [
+    "AccessToken",
+    "Article",
+    "ArticleDislike",
+    "ArticleLike",
+    "ArticlePreview",
+    "ArticleTag",
+    "Base",
+    "Comment",
+    "CommentDislike",
+    "CommentLike",
+    "RefreshToken",
+    "TagBlacklist",
+    "TagSubscription",
+    "User",
+    "UserBlacklist",
+    "UserNameHistory",
+    "UserSubscription",
+]
+
 # Задел на будущее, ещё не решено — сообщества/каналы авторов (см.
 # issues/0003-communities.md). Ничего не реализует, оставлено как памятка.
 # class Community(Base):

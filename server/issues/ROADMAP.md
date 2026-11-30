@@ -109,7 +109,7 @@
 
 Список изолированных задач по разбору legacy-долга, зафиксированного в [QUALITY_DEBT.md](../QUALITY_DEBT.md) и `quality/quality_baseline.json`. Порядок ниже — рекомендуемый (от самых массовых и дешёвых правок к декомпозиции крупных модулей):
 
-- [0047](0047-explicit-all-exports-scheme-and-routes.md) — Явные `__all__`-экспорты в `src/db/scheme/__init__.py` и `src/api/routes/__init__.py` (закрывает `34`× `ruff F401` и массово снимает `mypy [attr-defined]`).
+- ~~[0047](done/0047-explicit-all-exports-scheme-and-routes.md) — Явные `__all__`-экспорты в `src/db/scheme/__init__.py` и `src/api/routes/__init__.py` (закрывает `34`× `ruff F401` и массово снимает `mypy [attr-defined]`).~~ *(выполнено)*
 - [0048](0048-e2e-requests-timeouts.md) — Добавить таймауты в HTTP-запросы e2e-тестов (`ruff S113`, `305` вызовов `requests.*` в `tests/`).
 - [0049](0049-cleanup-ruff-style-and-security-debt.md) — Устранить оставшиеся `88` legacy-предупреждений стиля и безопасности `ruff` (`E501`, `SIM*`, `UP*`, `RUF013`, `E714`/`E721`, `S*`).
 - [0050](0050-reduce-cyclomatic-complexity.md) — Снизить цикломатическую сложность `5` функций (`ruff C901 > 10` в `src/api/shared.py`, `src/db/article.py`, `src/request_status.py`, `tests/helpers.py`).

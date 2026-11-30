@@ -1,7 +1,8 @@
 """
 Этот файл служит для регистрации всех API-методов на общем `shared.app`.
 Импорт каждого подмодуля — единственный способ выполнить его `@app.route(...)`
-(побочный эффект импорта), сами имена дальше не используются.
+(побочный эффект импорта); `__all__` явно объявляет реэкспорт подмодулей
+для статического анализа (`ruff` / `mypy`).
 """
 
 from . import articles
@@ -21,3 +22,23 @@ from . import auth_login
 from . import auth_refresh
 from . import auth_logout
 from . import auth_logout_all
+
+__all__ = [
+    "articles",
+    "articles_comments",
+    "articles_data",
+    "articles_dislike",
+    "articles_item",
+    "articles_like",
+    "auth_login",
+    "auth_logout",
+    "auth_logout_all",
+    "auth_refresh",
+    "comments_dislike",
+    "comments_item",
+    "comments_like",
+    "users",
+    "users_me",
+    "users_me_email",
+    "users_me_password",
+]
