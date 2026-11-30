@@ -77,3 +77,12 @@ test: test-env ## Запуск unit- и end-to-end тестов.
 	rm -rf test_logs; \
 	docker cp server-test:/app/test_tmp test_logs; \
 	exit $$(( unit_code || e2e_code ))
+
+.PHONY: setup-dev
+setup-dev: ## Создать локальное .venv и установить dev-инструменты Quality Gate.
+	python3 -m venv .venv
+	.venv/bin/pip install -r deployment/requirements-dev.txt
+
+.PHONY: verify
+verify: ## Запустить детерминированный Quality Gate (guard, black, ruff, mypy, import-linter, vulture, лимиты).
+	./quality/verify.sh

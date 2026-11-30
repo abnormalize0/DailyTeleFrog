@@ -1,0 +1,469 @@
+{
+  "file_sizes": {
+    "src/api/api_info.py": 657,
+    "src/api/shared.py": 581,
+    "src/backend.py": 599,
+    "src/db/article.py": 706,
+    "src/db/comment.py": 555,
+    "src/db/user.py": 1056
+  },
+  "max_file_lines": 400,
+  "mypy": {
+    "src/api/api.py": {
+      "assignment": 2
+    },
+    "src/api/api_info.py": {
+      "attr-defined": 6,
+      "type-arg": 18
+    },
+    "src/api/errors.py": {
+      "type-arg": 1
+    },
+    "src/api/routes/articles.py": {
+      "arg-type": 2,
+      "attr-defined": 1,
+      "no-any-return": 4
+    },
+    "src/api/routes/articles_comments.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/articles_data.py": {
+      "attr-defined": 1,
+      "no-any-return": 2,
+      "return-value": 1
+    },
+    "src/api/routes/articles_dislike.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/articles_item.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/articles_like.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/auth_login.py": {
+      "attr-defined": 1,
+      "no-any-return": 1,
+      "return-value": 1
+    },
+    "src/api/routes/auth_logout.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/auth_logout_all.py": {
+      "no-any-return": 1
+    },
+    "src/api/routes/auth_refresh.py": {
+      "attr-defined": 1,
+      "no-any-return": 1,
+      "return-value": 1
+    },
+    "src/api/routes/comments_dislike.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/comments_item.py": {
+      "attr-defined": 1,
+      "no-any-return": 3,
+      "return-value": 1
+    },
+    "src/api/routes/comments_like.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/users.py": {
+      "attr-defined": 1,
+      "no-any-return": 1
+    },
+    "src/api/routes/users_me.py": {
+      "attr-defined": 1,
+      "no-any-return": 6,
+      "return-value": 1
+    },
+    "src/api/routes/users_me_email.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/routes/users_me_password.py": {
+      "attr-defined": 1,
+      "no-any-return": 2
+    },
+    "src/api/shared.py": {
+      "arg-type": 4,
+      "assignment": 3,
+      "call-overload": 1,
+      "no-any-return": 3,
+      "return-value": 1,
+      "type-arg": 23
+    },
+    "src/api/tests/test_api_info.py": {
+      "operator": 1
+    },
+    "src/api/tests/test_shared.py": {
+      "arg-type": 1,
+      "operator": 3,
+      "type-arg": 10
+    },
+    "src/backend.py": {
+      "arg-type": 4,
+      "no-untyped-call": 5,
+      "type-arg": 15,
+      "union-attr": 8
+    },
+    "src/conftest.py": {
+      "attr-defined": 4,
+      "name-defined": 1
+    },
+    "src/db/article.py": {
+      "arg-type": 2,
+      "attr-defined": 70,
+      "name-defined": 1,
+      "type-arg": 6
+    },
+    "src/db/auth.py": {
+      "attr-defined": 21
+    },
+    "src/db/comment.py": {
+      "arg-type": 2,
+      "attr-defined": 58,
+      "type-arg": 5
+    },
+    "src/db/rows.py": {
+      "attr-defined": 2
+    },
+    "src/db/tests/test_article.py": {
+      "arg-type": 4,
+      "attr-defined": 3,
+      "type-arg": 21,
+      "union-attr": 3,
+      "var-annotated": 1
+    },
+    "src/db/tests/test_auth.py": {
+      "attr-defined": 22,
+      "type-arg": 18,
+      "union-attr": 7,
+      "var-annotated": 1
+    },
+    "src/db/tests/test_comment.py": {
+      "arg-type": 31,
+      "attr-defined": 1,
+      "type-arg": 10,
+      "union-attr": 1
+    },
+    "src/db/tests/test_rows.py": {
+      "attr-defined": 7,
+      "type-arg": 2,
+      "union-attr": 2
+    },
+    "src/db/tests/test_user.py": {
+      "arg-type": 6,
+      "attr-defined": 7,
+      "type-arg": 15,
+      "union-attr": 1
+    },
+    "src/db/user.py": {
+      "assignment": 1,
+      "attr-defined": 86,
+      "misc": 2,
+      "name-defined": 6,
+      "no-any-return": 1,
+      "type-arg": 5,
+      "union-attr": 2
+    },
+    "src/log.py": {
+      "no-any-return": 1,
+      "type-arg": 5
+    },
+    "src/request_status.py": {
+      "type-arg": 3
+    },
+    "src/tests/helpers.py": {
+      "attr-defined": 2,
+      "name-defined": 1
+    },
+    "src/tests/test_backend.py": {
+      "arg-type": 2,
+      "attr-defined": 6,
+      "index": 4,
+      "type-arg": 10,
+      "union-attr": 3
+    },
+    "src/tests/test_log.py": {
+      "no-any-return": 1
+    },
+    "src/tests/test_request_status.py": {
+      "type-arg": 1
+    },
+    "tests/conftest.py": {
+      "assignment": 2,
+      "attr-defined": 3,
+      "no-any-return": 2,
+      "type-arg": 12,
+      "unreachable": 2
+    },
+    "tests/helpers.py": {
+      "assignment": 1,
+      "type-arg": 7
+    },
+    "tests/routes/test_articles.py": {
+      "arg-type": 14,
+      "type-arg": 3
+    },
+    "tests/routes/test_articles_comments.py": {
+      "type-arg": 1
+    },
+    "tests/routes/test_articles_data.py": {
+      "type-arg": 1
+    },
+    "tests/routes/test_articles_dislike.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_articles_item.py": {
+      "type-arg": 5
+    },
+    "tests/routes/test_articles_like.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_atomicity.py": {
+      "type-arg": 19
+    },
+    "tests/routes/test_auth_login.py": {
+      "type-arg": 4
+    },
+    "tests/routes/test_auth_logout.py": {
+      "type-arg": 1
+    },
+    "tests/routes/test_auth_logout_all.py": {
+      "type-arg": 1
+    },
+    "tests/routes/test_auth_refresh.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_comments_dislike.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_comments_item.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_comments_like.py": {
+      "type-arg": 2
+    },
+    "tests/routes/test_concurrency.py": {
+      "type-arg": 23
+    },
+    "tests/routes/test_errors.py": {
+      "type-arg": 3
+    },
+    "tests/routes/test_users_me.py": {
+      "type-arg": 3
+    },
+    "tests/routes/test_users_me_email.py": {
+      "type-arg": 1
+    },
+    "tests/routes/test_users_me_password.py": {
+      "type-arg": 1
+    }
+  },
+  "ruff": {
+    "src/api/api.py": {
+      "E501": 3,
+      "S104": 1
+    },
+    "src/api/api_info.py": {
+      "E501": 1
+    },
+    "src/api/routes/__init__.py": {
+      "F401": 17
+    },
+    "src/api/routes/articles.py": {
+      "E501": 3
+    },
+    "src/api/routes/articles_dislike.py": {
+      "E501": 2
+    },
+    "src/api/routes/articles_item.py": {
+      "E501": 3
+    },
+    "src/api/routes/articles_like.py": {
+      "E501": 2
+    },
+    "src/api/routes/auth_login.py": {
+      "E501": 1
+    },
+    "src/api/routes/auth_logout_all.py": {
+      "E501": 1
+    },
+    "src/api/routes/comments_dislike.py": {
+      "E501": 3
+    },
+    "src/api/routes/comments_item.py": {
+      "E501": 1
+    },
+    "src/api/routes/comments_like.py": {
+      "E501": 2
+    },
+    "src/api/routes/users.py": {
+      "E501": 1
+    },
+    "src/api/routes/users_me.py": {
+      "E501": 3
+    },
+    "src/api/shared.py": {
+      "C901": 2,
+      "E721": 2,
+      "RUF013": 1
+    },
+    "src/api/tests/test_api_errors.py": {
+      "SIM300": 1
+    },
+    "src/api/tests/test_shared.py": {
+      "E501": 2,
+      "UP012": 1
+    },
+    "src/backend.py": {
+      "E501": 2
+    },
+    "src/config.py": {
+      "E501": 1
+    },
+    "src/db/article.py": {
+      "C901": 1,
+      "E501": 2,
+      "E714": 2
+    },
+    "src/db/comment.py": {
+      "E501": 2,
+      "E714": 2
+    },
+    "src/db/rows.py": {
+      "E501": 1
+    },
+    "src/db/scheme/__init__.py": {
+      "F401": 17
+    },
+    "src/db/scheme/comment.py": {
+      "UP045": 1
+    },
+    "src/db/scheme/refresh_token.py": {
+      "E501": 1
+    },
+    "src/db/scheme/user.py": {
+      "UP045": 2
+    },
+    "src/db/user.py": {
+      "E501": 1,
+      "S105": 1
+    },
+    "src/log.py": {
+      "E501": 5
+    },
+    "src/request_status.py": {
+      "C901": 1,
+      "E501": 2
+    },
+    "src/tests/test_log.py": {
+      "SIM117": 2
+    },
+    "src/tests/test_request_status.py": {
+      "S603": 1
+    },
+    "tests/conftest.py": {
+      "E501": 1,
+      "RUF013": 2,
+      "S110": 1,
+      "S113": 5,
+      "S324": 1,
+      "S603": 1,
+      "SIM105": 1,
+      "UP015": 1
+    },
+    "tests/helpers.py": {
+      "C901": 1,
+      "E501": 1,
+      "RUF013": 1,
+      "S113": 6
+    },
+    "tests/routes/test_articles.py": {
+      "S113": 43
+    },
+    "tests/routes/test_articles_comments.py": {
+      "S113": 9
+    },
+    "tests/routes/test_articles_data.py": {
+      "S113": 8
+    },
+    "tests/routes/test_articles_dislike.py": {
+      "E501": 1,
+      "S113": 12
+    },
+    "tests/routes/test_articles_item.py": {
+      "S113": 20,
+      "SIM118": 10
+    },
+    "tests/routes/test_articles_like.py": {
+      "S113": 13
+    },
+    "tests/routes/test_atomicity.py": {
+      "S113": 11
+    },
+    "tests/routes/test_auth_login.py": {
+      "S113": 22
+    },
+    "tests/routes/test_auth_logout.py": {
+      "S113": 9
+    },
+    "tests/routes/test_auth_logout_all.py": {
+      "S113": 6
+    },
+    "tests/routes/test_auth_refresh.py": {
+      "S113": 6
+    },
+    "tests/routes/test_comments_dislike.py": {
+      "E501": 1,
+      "S113": 12
+    },
+    "tests/routes/test_comments_item.py": {
+      "S113": 15
+    },
+    "tests/routes/test_comments_like.py": {
+      "S113": 13
+    },
+    "tests/routes/test_concurrency.py": {
+      "E501": 1,
+      "S113": 24
+    },
+    "tests/routes/test_errors.py": {
+      "S113": 8
+    },
+    "tests/routes/test_users.py": {
+      "S113": 11,
+      "SIM300": 2
+    },
+    "tests/routes/test_users_me.py": {
+      "S113": 37
+    },
+    "tests/routes/test_users_me_email.py": {
+      "E501": 1,
+      "S113": 8
+    },
+    "tests/routes/test_users_me_password.py": {
+      "S113": 7
+    }
+  },
+  "suppressions": {
+    "src/api/api.py": {
+      "noqa": 1
+    },
+    "src/api/tests/test_api_info.py": {
+      "noqa": 1
+    },
+    "src/tests/test_request_status.py": {
+      "type-ignore": 6
+    }
+  },
+  "vulture": {}
+}

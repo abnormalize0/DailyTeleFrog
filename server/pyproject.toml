@@ -1,0 +1,106 @@
+# Конфигурация инструментов детерминированного Quality Gate для DailyTeleFrog (server/).
+
+[tool.black]
+line-length = 88
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "C90", "UP", "SIM", "PIE", "S", "RUF"]
+# Проект использует русские комментарии, докстринги и сообщения об ошибках;
+# RUF001-RUF003 дают ложные срабатывания на кириллицу рядом с латиницей.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# В тестах легитимны assert и тестовые пароли; в скриптах Quality Gate — вызовы subprocess.
+"**/tests/*.py" = ["S101", "S105", "S106"]
+"tests/**/*.py" = ["S101", "S105", "S106"]
+"src/conftest.py" = ["S101", "S105", "S106"]
+"quality/*.py" = ["S603", "S607"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+explicit_package_bases = true
+namespace_packages = true
+mypy_path = "quality"
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["flask_cors", "flask_cors.*"]
+ignore_missing_imports = true
+
+[tool.importlinter]
+root_package = "src"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core config and request_status stay independent"
+type = "forbidden"
+source_modules = [
+    "src.config",
+    "src.request_status",
+]
+forbidden_modules = [
+    "src.db",
+    "src.backend",
+    "src.api",
+    "src.log",
+    "flask",
+    "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
+name = "DB scheme stays isolated from queries and upper layers"
+type = "forbidden"
+source_modules = [
+    "src.db.scheme",
+]
+forbidden_modules = [
+    "src.db.article",
+    "src.db.auth",
+    "src.db.comment",
+    "src.db.rows",
+    "src.db.user",
+    "src.backend",
+    "src.api",
+    "src.log",
+    "flask",
+]
+
+[[tool.importlinter.contracts]]
+name = "DB layer does not depend on backend, api, log, or flask"
+type = "forbidden"
+source_modules = [
+    "src.db",
+]
+forbidden_modules = [
+    "src.backend",
+    "src.api",
+    "src.log",
+    "flask",
+]
+
+[[tool.importlinter.contracts]]
+name = "Backend layer does not depend on api, log, or flask"
+type = "forbidden"
+source_modules = [
+    "src.backend",
+]
+forbidden_modules = [
+    "src.api",
+    "src.log",
+    "flask",
+]
+
+[tool.vulture]
+min_confidence = 60
+ignore_decorators = ["@app.route", "@info.route", "@app.errorhandler"]

@@ -1,0 +1,271 @@
+"""
+Сборщики диагностик для Quality Gate: ruff, mypy, vulture, лимиты размера файлов,
+поиск директив подавления и циклических импортов внутри `src/`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tokenize
+
+SERVER_ROOT = Path(__file__).resolve().parent.parent
+MAX_FILE_LINES = 400
+
+SUPPRESSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("noqa", re.compile(r"#\s*(?:(?:ruff|flake8):\s*)?noqa\b", re.IGNORECASE)),
+    ("type-ignore", re.compile(r"#\s*type:\s*ignore\b", re.IGNORECASE)),
+    ("pylint-disable", re.compile(r"#\s*pylint:\s*disable\b", re.IGNORECASE)),
+    ("pyright-ignore", re.compile(r"#\s*pyright:\s*ignore\b", re.IGNORECASE)),
+    ("mypy-ignore", re.compile(r"#\s*mypy:", re.IGNORECASE)),
+    ("fmt-off", re.compile(r"#\s*fmt:\s*(?:off|skip)\b", re.IGNORECASE)),
+)
+
+MYPY_LINE_RE = re.compile(r"^(.+?):(\d+):\s*(error|warning):\s*(.+?)\s+\[([^\]]+)\]$")
+VULTURE_LINE_RE = re.compile(r"^(.+?):(\d+):\s*(.+)$")
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Единичное нарушение, выявленное проверкой качества.
+
+    Args:
+        file: относительный путь к файлу от корня `server/`.
+        code: идентификатор правила или категории.
+        detail: человекочитаемое описание нарушения со строкой.
+    """
+
+    file: str
+    code: str
+    detail: str
+
+
+def normalize_path(raw_path: str) -> str:
+    """Нормализует путь относительно `SERVER_ROOT` в POSIX-формате.
+
+    Args:
+        raw_path: исходный путь (абсолютный или относительный).
+
+    Returns:
+        Относительный POSIX-путь от `server/`.
+    """
+    candidate = Path(raw_path)
+    if candidate.is_absolute():
+        try:
+            return candidate.resolve().relative_to(SERVER_ROOT).as_posix()
+        except ValueError:
+            return candidate.as_posix()
+    return candidate.as_posix().removeprefix("./")
+
+
+def run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Запускает инструмент в каталоге `SERVER_ROOT` с `PYTHONPATH`.
+
+    Args:
+        args: команда и аргументы для запуска.
+
+    Returns:
+        Результат выполнения `subprocess.run`.
+    """
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    root_str = str(SERVER_ROOT)
+    # Явно добавляем корень server/ в PYTHONPATH, чтобы инструменты находили src.
+    env["PYTHONPATH"] = f"{root_str}:{existing_pp}" if existing_pp else root_str
+    return subprocess.run(
+        args,
+        cwd=SERVER_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def collect_ruff_findings(python_bin: str) -> list[Finding]:
+    """Запускает ruff и собирает все предупреждения и ошибки.
+
+    Args:
+        python_bin: путь к интерпретатору Python.
+
+    Returns:
+        Список нарушений `Finding`.
+    """
+    proc = run_tool(
+        [
+            python_bin,
+            "-m",
+            "ruff",
+            "check",
+            "--output-format=json",
+            "src",
+            "tests",
+            "start.py",
+            "quality",
+        ]
+    )
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(f"ruff failed ({proc.returncode}): {proc.stderr.strip()}")
+    if not proc.stdout.strip():
+        return []
+    raw_loaded: object = json.loads(proc.stdout)
+    if not isinstance(raw_loaded, list):
+        raise RuntimeError("ruff returned unexpected JSON structure")
+    findings: list[Finding] = []
+    for item in raw_loaded:
+        if not isinstance(item, dict):
+            continue
+        rel_file = normalize_path(str(item["filename"]))
+        code = str(item.get("code") or "RUFF")
+        location = item.get("location")
+        row = int(location["row"]) if isinstance(location, dict) else 0
+        msg = str(item["message"])
+        findings.append(Finding(rel_file, code, f"{rel_file}:{row} [{code}] {msg}"))
+    return findings
+
+
+def collect_mypy_findings(python_bin: str) -> list[Finding]:
+    """Запускает mypy в строгом режиме и парсит ошибки.
+
+    Args:
+        python_bin: путь к интерпретатору Python.
+
+    Returns:
+        Список нарушений `Finding`.
+    """
+    proc = run_tool([python_bin, "-m", "mypy", "src", "tests", "start.py", "quality"])
+    findings: list[Finding] = []
+    unparsed_errors: list[str] = []
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = MYPY_LINE_RE.match(line)
+        if match:
+            raw_file, line_no, _sev, msg, code = match.groups()
+            rel_file = normalize_path(raw_file)
+            findings.append(
+                Finding(rel_file, code, f"{rel_file}:{line_no} [{code}] {msg}")
+            )
+        elif ": error:" in line or line.startswith("error:"):
+            unparsed_errors.append(line)
+
+    # Код 2 или нераспарсенная ошибка означают фатальный сбой mypy (синтаксис/конфиг).
+    if proc.returncode not in (0, 1) or unparsed_errors:
+        detail = "\n".join(unparsed_errors) or (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"mypy failed ({proc.returncode}): {detail}")
+    if proc.returncode != 0 and not findings:
+        err = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"mypy failed without diagnostics: {err}")
+    return findings
+
+
+def collect_vulture_findings(python_bin: str) -> list[Finding]:
+    """Запускает vulture для поиска потенциально мёртвого кода.
+
+    Args:
+        python_bin: путь к интерпретатору Python.
+
+    Returns:
+        Список находок `Finding`.
+    """
+    proc = run_tool(
+        [
+            python_bin,
+            "-m",
+            "vulture",
+            "src",
+            "start.py",
+            "quality",
+            "quality/vulture_whitelist.py",
+        ]
+    )
+    # У vulture: 0 — чисто, 3 — найден мёртвый код, 1 — синтаксическая/входная ошибка.
+    if proc.returncode not in (0, 3):
+        err = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"vulture failed ({proc.returncode}): {err}")
+    findings: list[Finding] = []
+    for line in proc.stdout.splitlines():
+        match = VULTURE_LINE_RE.match(line.strip())
+        if not match:
+            continue
+        raw_file, line_no, msg = match.groups()
+        rel_file = normalize_path(raw_file)
+        findings.append(Finding(rel_file, msg, f"{rel_file}:{line_no} {msg}"))
+    return findings
+
+
+def iter_source_files(include_tests: bool = True) -> list[Path]:
+    """Возвращает список Python-файлов проекта (без `.venv` и кэшей).
+
+    Args:
+        include_tests: включать ли тестовые файлы (`tests/`, `src/**/tests/`).
+
+    Returns:
+        Отсортированный список путей к `.py` файлам.
+    """
+    files: list[Path] = [SERVER_ROOT / "start.py"]
+    roots = [SERVER_ROOT / "src", SERVER_ROOT / "quality"]
+    if include_tests:
+        roots.append(SERVER_ROOT / "tests")
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in root.rglob("*.py"):
+            rel_parts = path.relative_to(SERVER_ROOT).parts
+            if "__pycache__" in rel_parts:
+                continue
+            if not include_tests and "tests" in rel_parts:
+                continue
+            files.append(path)
+    return sorted(files)
+
+
+def collect_file_size_findings() -> dict[str, int]:
+    """Собирает производственные файлы и скрипты, превышающие `MAX_FILE_LINES`.
+
+    Args:
+        Нет.
+
+    Returns:
+        Словарь `{относительный_путь: количество_строк}` для файлов сверх лимита.
+    """
+    oversized: dict[str, int] = {}
+    for path in iter_source_files(include_tests=False):
+        line_count = len(path.read_text(encoding="utf-8").splitlines())
+        if line_count > MAX_FILE_LINES:
+            oversized[normalize_path(str(path))] = line_count
+    return oversized
+
+
+def collect_suppression_findings() -> list[Finding]:
+    """Ищет директивы подавления линтера/тайпчекера в комментариях кода.
+
+    Args:
+        Нет.
+
+    Returns:
+        Список найденных директив подавления `Finding`.
+    """
+    findings: list[Finding] = []
+    for path in iter_source_files(include_tests=True):
+        rel_file = normalize_path(str(path))
+        with path.open("rb") as fh:
+            for tok in tokenize.tokenize(fh.readline):
+                if tok.type != tokenize.COMMENT:
+                    continue
+                for code, pattern in SUPPRESSION_PATTERNS:
+                    if pattern.search(tok.string):
+                        msg = tok.string.strip()
+                        findings.append(
+                            Finding(
+                                rel_file,
+                                code,
+                                f"{rel_file}:{tok.start[0]} [{code}] {msg}",
+                            )
+                        )
+    return findings
