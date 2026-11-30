@@ -1,7 +1,5 @@
 {
   "file_sizes": {
-    "src/api/api_info.py": 657,
-    "src/api/shared.py": 581,
     "src/backend.py": 599,
     "src/db/article.py": 706,
     "src/db/comment.py": 555,
@@ -12,98 +10,61 @@
     "src/api/api.py": {
       "assignment": 2
     },
-    "src/api/api_info.py": {
-      "type-arg": 18
-    },
     "src/api/errors.py": {
       "type-arg": 1
     },
     "src/api/routes/articles.py": {
-      "arg-type": 2,
-      "attr-defined": 1,
-      "no-any-return": 4
-    },
-    "src/api/routes/articles_comments.py": {
-      "attr-defined": 1,
       "no-any-return": 2
     },
+    "src/api/routes/articles_comments.py": {
+      "no-any-return": 1
+    },
     "src/api/routes/articles_data.py": {
-      "attr-defined": 1,
-      "no-any-return": 2,
-      "return-value": 1
+      "no-any-return": 1
     },
     "src/api/routes/articles_dislike.py": {
-      "attr-defined": 1,
       "no-any-return": 2
     },
     "src/api/routes/articles_item.py": {
-      "attr-defined": 1,
       "no-any-return": 2
     },
     "src/api/routes/articles_like.py": {
-      "attr-defined": 1,
       "no-any-return": 2
-    },
-    "src/api/routes/auth_login.py": {
-      "attr-defined": 1,
-      "no-any-return": 1,
-      "return-value": 1
     },
     "src/api/routes/auth_logout.py": {
-      "attr-defined": 1,
-      "no-any-return": 2
+      "no-any-return": 1
     },
     "src/api/routes/auth_logout_all.py": {
       "no-any-return": 1
     },
-    "src/api/routes/auth_refresh.py": {
-      "attr-defined": 1,
-      "no-any-return": 1,
-      "return-value": 1
-    },
     "src/api/routes/comments_dislike.py": {
-      "attr-defined": 1,
       "no-any-return": 2
     },
     "src/api/routes/comments_item.py": {
-      "attr-defined": 1,
-      "no-any-return": 3,
-      "return-value": 1
+      "no-any-return": 2
     },
     "src/api/routes/comments_like.py": {
-      "attr-defined": 1,
       "no-any-return": 2
-    },
-    "src/api/routes/users.py": {
-      "attr-defined": 1,
-      "no-any-return": 1
     },
     "src/api/routes/users_me.py": {
-      "attr-defined": 1,
-      "no-any-return": 6,
-      "return-value": 1
+      "no-any-return": 3
     },
     "src/api/routes/users_me_email.py": {
-      "attr-defined": 1,
-      "no-any-return": 2
+      "no-any-return": 1
     },
     "src/api/routes/users_me_password.py": {
-      "attr-defined": 1,
-      "no-any-return": 2
+      "no-any-return": 1
     },
     "src/api/shared.py": {
-      "arg-type": 4,
-      "assignment": 3,
+      "arg-type": 2,
       "call-overload": 1,
-      "no-any-return": 3,
       "return-value": 1,
-      "type-arg": 23
+      "type-arg": 4
     },
     "src/api/tests/test_api_info.py": {
       "operator": 1
     },
     "src/api/tests/test_shared.py": {
-      "arg-type": 1,
       "operator": 3,
       "type-arg": 10
     },
@@ -258,9 +219,6 @@
       "E501": 3,
       "S104": 1
     },
-    "src/api/api_info.py": {
-      "E501": 1
-    },
     "src/api/routes/articles.py": {
       "E501": 3
     },
@@ -280,24 +238,16 @@
       "E501": 1
     },
     "src/api/routes/comments_dislike.py": {
-      "E501": 3
+      "E501": 2
     },
     "src/api/routes/comments_item.py": {
       "E501": 1
-    },
-    "src/api/routes/comments_like.py": {
-      "E501": 2
     },
     "src/api/routes/users.py": {
       "E501": 1
     },
     "src/api/routes/users_me.py": {
       "E501": 3
-    },
-    "src/api/shared.py": {
-      "C901": 2,
-      "E721": 2,
-      "RUF013": 1
     },
     "src/api/tests/test_api_errors.py": {
       "SIM300": 1
@@ -356,7 +306,6 @@
       "E501": 1,
       "RUF013": 2,
       "S110": 1,
-      "S113": 5,
       "S324": 1,
       "S603": 1,
       "SIM105": 1,
@@ -365,74 +314,25 @@
     "tests/helpers.py": {
       "C901": 1,
       "E501": 1,
-      "RUF013": 1,
-      "S113": 6
-    },
-    "tests/routes/test_articles.py": {
-      "S113": 43
-    },
-    "tests/routes/test_articles_comments.py": {
-      "S113": 9
-    },
-    "tests/routes/test_articles_data.py": {
-      "S113": 8
+      "RUF013": 1
     },
     "tests/routes/test_articles_dislike.py": {
-      "E501": 1,
-      "S113": 12
+      "E501": 1
     },
     "tests/routes/test_articles_item.py": {
-      "S113": 20,
       "SIM118": 10
     },
-    "tests/routes/test_articles_like.py": {
-      "S113": 13
-    },
-    "tests/routes/test_atomicity.py": {
-      "S113": 11
-    },
-    "tests/routes/test_auth_login.py": {
-      "S113": 22
-    },
-    "tests/routes/test_auth_logout.py": {
-      "S113": 9
-    },
-    "tests/routes/test_auth_logout_all.py": {
-      "S113": 6
-    },
-    "tests/routes/test_auth_refresh.py": {
-      "S113": 6
-    },
     "tests/routes/test_comments_dislike.py": {
-      "E501": 1,
-      "S113": 12
-    },
-    "tests/routes/test_comments_item.py": {
-      "S113": 15
-    },
-    "tests/routes/test_comments_like.py": {
-      "S113": 13
+      "E501": 1
     },
     "tests/routes/test_concurrency.py": {
-      "E501": 1,
-      "S113": 24
-    },
-    "tests/routes/test_errors.py": {
-      "S113": 8
+      "E501": 1
     },
     "tests/routes/test_users.py": {
-      "S113": 11,
       "SIM300": 2
     },
-    "tests/routes/test_users_me.py": {
-      "S113": 37
-    },
     "tests/routes/test_users_me_email.py": {
-      "E501": 1,
-      "S113": 8
-    },
-    "tests/routes/test_users_me_password.py": {
-      "S113": 7
+      "E501": 1
     }
   },
   "suppressions": {

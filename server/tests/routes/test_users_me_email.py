@@ -15,6 +15,7 @@ from tests.helpers import (
     check_endpoint_structure,
     read_field,
     read_server_log,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -31,6 +32,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
     answer = requests.put(
         LOCALHOST + endpoint,
         json={"password": password, "email": "anon@test.test"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -39,6 +41,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"password": password + "wrong", "email": "new_email@email.email"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "forbidden", "Incorrect password")
     assert read_field("/users/me", "email", access_token) == initial_email
@@ -48,6 +51,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"password": password, "email": "not-an-email"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [
@@ -60,11 +64,14 @@ def test_users_me_email_put(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"password": password, "email": new_email},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     assert read_field("/users/me", "email", access_token) == new_email
     refresh_answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(refresh_answer)
     # Проверка, что пароль не попал в лог сервера.
@@ -74,6 +81,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
     login_answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"email": new_email, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(login_answer)
     assert login_answer.json()["access_token"]
@@ -85,6 +93,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
             LOCALHOST + endpoint,
             json={"password": password, "email": same_email},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(answer, 204)
 
@@ -94,6 +103,7 @@ def test_users_me_email_put(add_user: Callable) -> None:
             LOCALHOST + endpoint,
             json={"password": password, "email": conflict_email},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(
             answer,

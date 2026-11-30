@@ -15,6 +15,7 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_server_log,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -28,6 +29,7 @@ def test_auth_login_post(add_user: Callable) -> None:
     answer = requests.post(
         LOCALHOST + endpoint,
         json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert "access_token" in answer.json()
@@ -35,7 +37,9 @@ def test_auth_login_post(add_user: Callable) -> None:
 
     # happy path: login by email
     answer = requests.post(
-        LOCALHOST + endpoint, json={"email": email, "password": password}
+        LOCALHOST + endpoint,
+        json={"email": email, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert "access_token" in answer.json()
@@ -47,6 +51,7 @@ def test_auth_login_post(add_user: Callable) -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(profile_answer)
 
@@ -59,6 +64,7 @@ def test_auth_login_post(add_user: Callable) -> None:
     answer = requests.post(
         LOCALHOST + endpoint,
         json={"username": username, "password": password + "wrong"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-credentials", "Incorrect login or password")
 
@@ -66,6 +72,7 @@ def test_auth_login_post(add_user: Callable) -> None:
     answer = requests.post(
         LOCALHOST + endpoint,
         json={"username": "nobody", "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-credentials", "Incorrect login or password")
 
@@ -76,7 +83,9 @@ def test_auth_login_post(add_user: Callable) -> None:
         {"username": "", "email": "", "password": password},
         {"username": username, "email": email, "password": password},
     ):
-        answer = requests.post(LOCALHOST + endpoint, json=both)
+        answer = requests.post(
+            LOCALHOST + endpoint, json=both, timeout=REQUEST_TIMEOUT_S
+        )
         assert_error(
             answer, "validation", "User cannot log in with both username and email"
         )
@@ -91,7 +100,9 @@ def test_auth_login_post(add_user: Callable) -> None:
         {"username": "", "password": password},
         {"email": "", "password": password},
     ):
-        answer = requests.post(LOCALHOST + endpoint, json=empty_id)
+        answer = requests.post(
+            LOCALHOST + endpoint, json=empty_id, timeout=REQUEST_TIMEOUT_S
+        )
         assert_error(answer, "validation", "User must log in with username or email")
         assert answer.json()["errors"] == [
             {"pointer": "/username", "detail": "username or email is required"},
@@ -115,17 +126,22 @@ def test_auth_login_removes_expired_tokens(
         LOCALHOST + "/users/me",
         params={"requested_data": "email"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
     answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
     assert read_all_rows() == before
 
     # Проверка, что после успешного входа остаются только новые токены
     answer = requests.post(
-        LOCALHOST + "/auth/login", json={"username": username, "password": password}
+        LOCALHOST + "/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     after = read_all_rows()
@@ -145,6 +161,7 @@ def test_auth_login_uppercase_username_normalizes_session(
     answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"username": username.upper(), "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     access_token = answer.json()["access_token"]
@@ -173,6 +190,7 @@ def test_auth_login_uppercase_username_normalizes_session(
             "tags": ["tag1"],
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(article_answer, 201)
     article_id = article_answer.json()["article_id"]
@@ -183,7 +201,9 @@ def test_auth_login_uppercase_username_normalizes_session(
 
     for reaction in ("like", "dislike"):
         react_answer = requests.put(
-            f"{LOCALHOST}/articles/{article_id}/{reaction}", headers=headers
+            f"{LOCALHOST}/articles/{article_id}/{reaction}",
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(
             react_answer,
@@ -195,11 +215,14 @@ def test_auth_login_uppercase_username_normalizes_session(
         f"{LOCALHOST}/articles/{article_id}/comments",
         json={"text": "comment", "parent": -1},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(comment_answer, 201)
     comment_id = comment_answer.json()["id"]
     react_comment = requests.put(
-        f"{LOCALHOST}/comments/{comment_id}/like", headers=headers
+        f"{LOCALHOST}/comments/{comment_id}/like",
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(
         react_comment,
@@ -207,10 +230,20 @@ def test_auth_login_uppercase_username_normalizes_session(
         "User cannot like or dislike their own comment",
     )
     assert_ok(
-        requests.delete(f"{LOCALHOST}/comments/{comment_id}", headers=headers), 204
+        requests.delete(
+            f"{LOCALHOST}/comments/{comment_id}",
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert_ok(
-        requests.delete(f"{LOCALHOST}/articles/{article_id}", headers=headers), 204
+        requests.delete(
+            f"{LOCALHOST}/articles/{article_id}",
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
 
     # Повторный PUT /users/me/email со своим текущим email не даёт ложный 409.
@@ -219,13 +252,16 @@ def test_auth_login_uppercase_username_normalizes_session(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": email},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
 
     # После refresh в новых токенах тоже остаётся канонический username.
     refresh_answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(refresh_answer)
     with db_engine.connect() as connection:
@@ -250,6 +286,7 @@ def test_auth_login_timing_equalized(add_user: Callable) -> None:
             LOCALHOST + "/users/me",
             json={"password": deleted_password},
             headers=auth_headers(deleted_token),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
@@ -261,6 +298,7 @@ def test_auth_login_timing_equalized(add_user: Callable) -> None:
         answer = requests.post(
             LOCALHOST + endpoint,
             json={"username": username, "password": password + "wrong"},
+            timeout=REQUEST_TIMEOUT_S,
         )
         elapsed = time.perf_counter() - started
         assert_error(answer, "invalid-credentials", "Incorrect login or password")
@@ -277,7 +315,9 @@ def test_auth_login_timing_equalized(add_user: Callable) -> None:
         {"email": deleted_email, "password": deleted_password},
     ):
         started = time.perf_counter()
-        answer = requests.post(LOCALHOST + endpoint, json=payload)
+        answer = requests.post(
+            LOCALHOST + endpoint, json=payload, timeout=REQUEST_TIMEOUT_S
+        )
         elapsed = time.perf_counter() - started
         assert_error(answer, "invalid-credentials", "Incorrect login or password")
         assert elapsed >= baseline * 0.4

@@ -17,6 +17,7 @@ from tests.helpers import (
     check_endpoint_structure,
     read_field,
     read_server_log,
+    REQUEST_TIMEOUT_S,
 )
 
 ENDPOINT = "/users/me"
@@ -41,6 +42,7 @@ def test_users_me_get(add_user: Callable) -> None:
         LOCALHOST + ENDPOINT,
         params={"requested_data": requested_data},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert "nickname" in answer.json()
@@ -52,7 +54,9 @@ def test_users_me_get(add_user: Callable) -> None:
 
     # Проверка, что без токена профиль не получить.
     answer = requests.get(
-        LOCALHOST + ENDPOINT, params={"requested_data": requested_data}
+        LOCALHOST + ENDPOINT,
+        params={"requested_data": requested_data},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -71,12 +75,16 @@ def test_users_me_patch(add_user: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"nickname": nickname, "avatar": avatar},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
     requested_data = ["nickname", "name_history", "avatar"]
     answer = requests.get(
-        LOCALHOST + ENDPOINT, params={"requested_data": requested_data}, headers=headers
+        LOCALHOST + ENDPOINT,
+        params={"requested_data": requested_data},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert answer.json()["nickname"] == nickname
@@ -89,12 +97,14 @@ def test_users_me_patch(add_user: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"description": "строка 1\nстрока 2\r\n\tотступ"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     answer = requests.get(
         LOCALHOST + ENDPOINT,
         params={"requested_data": ["nickname", "description", "avatar"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert answer.json()["nickname"] == nickname
     assert answer.json()["description"] == "строка 1\nстрока 2\r\n\tотступ"
@@ -110,12 +120,16 @@ def test_users_me_patch(add_user: Callable) -> None:
             "sub-users": [other_username],
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
     requested_data = ["sub_tags", "blocked_tags", "sub_users", "blocked_users"]
     answer = requests.get(
-        LOCALHOST + ENDPOINT, params={"requested_data": requested_data}, headers=headers
+        LOCALHOST + ENDPOINT,
+        params={"requested_data": requested_data},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert sorted(answer.json()["sub_tags"]) == ["tag1", "tag2"]
@@ -125,13 +139,17 @@ def test_users_me_patch(add_user: Callable) -> None:
 
     # blocking a user must remove any existing subscription to them, and vice versa
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"blocked-users": [other_username]}, headers=headers
+        LOCALHOST + ENDPOINT,
+        json={"blocked-users": [other_username]},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     answer = requests.get(
         LOCALHOST + ENDPOINT,
         params={"requested_data": ["sub_users", "blocked_users"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert answer.json()["sub_users"] == []
     assert answer.json()["blocked_users"] == [other_username]
@@ -145,14 +163,21 @@ def test_users_me_patch(add_user: Callable) -> None:
             "blocked-users": [other_username],
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"sub-users": [other_username]}, headers=headers
+        LOCALHOST + ENDPOINT,
+        json={"sub-users": [other_username]},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"sub-users": [other_username]}, headers=headers
+        LOCALHOST + ENDPOINT,
+        json={"sub-users": [other_username]},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
@@ -164,6 +189,7 @@ def test_users_me_patch(add_user: Callable) -> None:
                 LOCALHOST + ENDPOINT,
                 json={"avatar": "rolled_back", field: [target]},
                 headers=headers,
+                timeout=REQUEST_TIMEOUT_S,
             )
             assert_error(
                 answer, "forbidden", "User cannot subscribe to or block themselves"
@@ -172,6 +198,7 @@ def test_users_me_patch(add_user: Callable) -> None:
         LOCALHOST + ENDPOINT,
         params={"requested_data": ["sub_users", "blocked_users", "avatar"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert own_username not in answer.json()["sub_users"]
     assert own_username not in answer.json()["blocked_users"]
@@ -187,6 +214,7 @@ def test_users_me_patch(add_user: Callable) -> None:
             LOCALHOST + ENDPOINT,
             json={field: [other_username.upper()]},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(answer, 204)
         assert read_field(ENDPOINT, read_key, access_token) == [other_username]
@@ -197,6 +225,7 @@ def test_users_me_patch(add_user: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"sub-tags": ["т" * 512], "blocked-tags": ["б" * 512]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
@@ -208,6 +237,7 @@ def test_users_me_patch(add_user: Callable) -> None:
                 LOCALHOST + ENDPOINT,
                 json={"avatar": "rolled_back", field: [target]},
                 headers=headers,
+                timeout=REQUEST_TIMEOUT_S,
             )
             detail = f"Cannot find user with username: {target}"
             assert_error(answer, "validation", detail)
@@ -226,26 +256,38 @@ def test_users_me_patch(add_user: Callable) -> None:
             LOCALHOST + ENDPOINT,
             json={"avatar": "rolled_back", **invalid},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
     assert read_field(ENDPOINT, "avatar", access_token) == avatar
 
     # Проверка, что пустой avatar сбрасывает ссылку без ошибки.
-    answer = requests.patch(LOCALHOST + ENDPOINT, json={"avatar": ""}, headers=headers)
+    answer = requests.patch(
+        LOCALHOST + ENDPOINT,
+        json={"avatar": ""},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer, 204)
     assert read_field(ENDPOINT, "avatar", access_token) == ""
 
     # Проверка, что email через PATCH /users/me больше не принимается (перенесён
     # в PUT /users/me/email с проверкой пароля).
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"email": "new_email@email.email"}, headers=headers
+        LOCALHOST + ENDPOINT,
+        json={"email": "new_email@email.email"},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [{"pointer": "/email", "detail": "unknown field"}]
 
     # Проверка, что можно вернуться к прежнему nickname.
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"nickname": user_name}, headers=headers
+        LOCALHOST + ENDPOINT,
+        json={"nickname": user_name},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     assert read_field(ENDPOINT, "nickname", access_token) == user_name
@@ -255,13 +297,17 @@ def test_users_me_patch(add_user: Callable) -> None:
 
     # Проверка, что без токена профиль не обновить.
     answer = requests.patch(
-        LOCALHOST + ENDPOINT, json={"nickname": nickname, "avatar": avatar}
+        LOCALHOST + ENDPOINT,
+        json={"nickname": nickname, "avatar": avatar},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что валидный пустой объект {} принимается как no-op (204),
     # а битый JSON или неверный Content-Type возвращают 400 даже с токеном.
-    answer = requests.patch(LOCALHOST + ENDPOINT, json={}, headers=headers)
+    answer = requests.patch(
+        LOCALHOST + ENDPOINT, json={}, headers=headers, timeout=REQUEST_TIMEOUT_S
+    )
     assert_ok(answer, 204)
     assert read_field(ENDPOINT, "nickname", access_token) == user_name
     for bad_body in ("{broken", "[1, 2]", ""):
@@ -269,12 +315,14 @@ def test_users_me_patch(add_user: Callable) -> None:
             LOCALHOST + ENDPOINT,
             data=bad_body,
             headers={**headers, "Content-Type": "application/json"},
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
     answer = requests.patch(
         LOCALHOST + ENDPOINT,
         data='{"nickname": "x"}',
         headers={**headers, "Content-Type": "text/plain"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
@@ -289,11 +337,14 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"sub-users": [username]},
         headers=auth_headers(follower_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
     # Проверка, что без токена аккаунт не удалить.
-    answer = requests.delete(LOCALHOST + ENDPOINT, json={"password": password})
+    answer = requests.delete(
+        LOCALHOST + ENDPOINT, json={"password": password}, timeout=REQUEST_TIMEOUT_S
+    )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что с неверным паролем аккаунт не удаляется.
@@ -301,6 +352,7 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"password": "wrong_password"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "forbidden", "Incorrect password")
     assert read_field(ENDPOINT, "nickname", access_token) == nickname
@@ -310,6 +362,7 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"password": password},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
@@ -321,16 +374,21 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         params={"requested_data": "nickname"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
     answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что в удалённый аккаунт нельзя войти.
     answer = requests.post(
-        LOCALHOST + "/auth/login", json={"username": username, "password": password}
+        LOCALHOST + "/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-credentials", "Incorrect login or password")
 
@@ -347,13 +405,18 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
                 "email": new_email,
                 "password": password,
             },
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "conflict", detail)
 
     # Проверка, что статья осталась, но данных автора в ней нет.
-    article = requests.get(f"{LOCALHOST}/articles/{article_id}").json()["article"]
+    article = requests.get(
+        f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+    ).json()["article"]
     assert article["author_preview"] == {"is_deleted": True}
-    page = requests.get(LOCALHOST + "/articles", params={"indexes": 0}).json()["pages"]
+    page = requests.get(
+        LOCALHOST + "/articles", params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+    ).json()["pages"]
     assert page["0"][0]["author_preview"] == {"is_deleted": True}
 
     # Проверка, что подписка на удалённый аккаунт снята и оформить её нельзя.
@@ -362,6 +425,7 @@ def test_users_me_delete(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={"sub-users": [username]},
         headers=auth_headers(follower_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(
         answer, "validation", "Cannot find user with username: tester_username_0"

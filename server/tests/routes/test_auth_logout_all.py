@@ -12,6 +12,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -24,7 +25,9 @@ def test_auth_logout_all_post(add_user: Callable) -> None:
 
     # Вторая сессия того же пользователя, как с другого устройства.
     answer = requests.post(
-        LOCALHOST + "/auth/login", json={"username": username, "password": password}
+        LOCALHOST + "/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     second_access_token = answer.json()["access_token"]
@@ -32,11 +35,17 @@ def test_auth_logout_all_post(add_user: Callable) -> None:
 
     # Проверка, что без токена нельзя завершить сессии.
     assert_error(
-        requests.post(LOCALHOST + endpoint), "invalid-token", "Missing or invalid token"
+        requests.post(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
+        "invalid-token",
+        "Missing or invalid token",
     )
 
     # happy path
-    answer = requests.post(LOCALHOST + endpoint, headers=auth_headers(access_token))
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer, 204)
 
     # Проверка, что отозваны access токены обеих сессий.
@@ -45,13 +54,16 @@ def test_auth_logout_all_post(add_user: Callable) -> None:
             LOCALHOST + "/users/me",
             params={"requested_data": "nickname"},
             headers=auth_headers(token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что отозваны и refresh токены обеих сессий.
     for token in (refresh_token, second_refresh_token):
         answer = requests.post(
-            LOCALHOST + "/auth/refresh", json={"refresh_token": token}
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": token},
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -60,5 +72,6 @@ def test_auth_logout_all_post(add_user: Callable) -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(other_access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)

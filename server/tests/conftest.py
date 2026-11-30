@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 from sqlalchemy import Engine, create_engine, text
 
 from src.db import scheme
-from tests.helpers import LOCALHOST, WORKDIR, assert_ok, auth_headers
+from tests.helpers import LOCALHOST, WORKDIR, assert_ok, auth_headers, REQUEST_TIMEOUT_S
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 SERVER_START_TIMEOUT_S = 30
@@ -202,6 +202,7 @@ def add_user(server: subprocess.Popen) -> Callable[[], tuple]:
                 "password": password,
                 "email": email,
             },
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(answer, 201)
         user_count += 1
@@ -209,6 +210,7 @@ def add_user(server: subprocess.Popen) -> Callable[[], tuple]:
         login_answer = requests.post(
             LOCALHOST + "/auth/login",
             json={"username": username, "password": password},
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(login_answer)
         access_token = login_answer.json()["access_token"]
@@ -245,6 +247,7 @@ def add_article(server: subprocess.Popen) -> Callable[..., int]:
                 "body": {"block1": "text"},
             },
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
         return response.json()["article_id"]
@@ -270,6 +273,7 @@ def add_comment(server: subprocess.Popen) -> Callable[[str, int], int]:
             f"{LOCALHOST}/articles/{article_id}/comments",
             json={"text": "text", "parent": -1},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
         return response.json()["id"]
@@ -293,6 +297,7 @@ def like_article(server: subprocess.Popen) -> Callable[[int, str], None]:
         response = requests.put(
             f"{LOCALHOST}/articles/{article_id}/like",
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 204)
 

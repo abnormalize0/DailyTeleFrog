@@ -12,6 +12,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -22,7 +23,11 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
     check_endpoint_structure(endpoint, "post")
 
     # Проверка, что без токена нельзя оставить комментарий.
-    answer = requests.post(LOCALHOST + endpoint, json={"text": "text", "parent": -1})
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"text": "text", "parent": -1},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Публикуем комментарий к статье (включая переносы строк и таб).
@@ -30,6 +35,7 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
         LOCALHOST + endpoint,
         json={"text": "строка 1\nстрока 2\r\n\tотступ", "parent": -1},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     comment_id = answer.json()["id"]
@@ -40,12 +46,15 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
         LOCALHOST + endpoint,
         json={"text": "text", "parent": comment_id},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     assert "id" in answer.json(), answer.json()
 
     # Проверка, что оба комментария появились в статье и ответ вложен в родителя.
-    article = requests.get(f"{LOCALHOST}/articles/{article_id}").json()["article"]
+    article = requests.get(
+        f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+    ).json()["article"]
     assert article["comments_count"] == 2
     assert len(article["comments"][0]["answers"]) == 1
 
@@ -54,12 +63,14 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
         LOCALHOST + endpoint,
         json={"text": "ю" * 32767, "parent": -1},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     answer = requests.post(
         LOCALHOST + endpoint,
         json={"text": "ю" * 32768, "parent": -1},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
 
@@ -69,6 +80,7 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
             LOCALHOST + endpoint,
             json={"text": text, "parent": -1},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
@@ -80,6 +92,7 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
         LOCALHOST + endpoint,
         json={"text": "text", "parent": comment_id + 1000},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Cannot find comment with id: 1001")
     assert answer.json()["errors"] == [
@@ -91,5 +104,6 @@ def test_articles_comments_post(add_user: Callable, add_article: Callable) -> No
         f"{LOCALHOST}/articles/{article_id + 1}/comments",
         json={"text": "text", "parent": -1},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find article with id: 2")

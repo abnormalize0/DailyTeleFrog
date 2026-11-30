@@ -15,6 +15,7 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -33,12 +34,18 @@ def test_comments_dislike_put(
 
     # Проверка, что без токена нельзя поставить дизлайк.
     assert_error(
-        requests.put(LOCALHOST + endpoint), "invalid-token", "Missing or invalid token"
+        requests.put(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
+        "invalid-token",
+        "Missing or invalid token",
     )
 
     # Проверка, что нельзя поставить дизлайк на свой комментарий.
     assert_error(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token)),
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         "forbidden",
         "User cannot like or dislike their own comment",
     )
@@ -48,6 +55,7 @@ def test_comments_dislike_put(
         requests.put(
             f"{LOCALHOST}/comments/{comment_id + 1000}/dislike",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "not-found",
         "Cannot find comment with id: 1001",
@@ -55,7 +63,12 @@ def test_comments_dislike_put(
 
     # Проверка, что дизлайк применился.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/comments/{comment_id}", "dislikes") == 1
 
@@ -64,7 +77,12 @@ def test_comments_dislike_put(
 
     # Проверка идемпотентности: повторный PUT не отменяет дизлайк и не дублирует его.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/comments/{comment_id}", "dislikes") == 1
 
@@ -73,11 +91,17 @@ def test_comments_dislike_put(
         requests.put(
             f"{LOCALHOST}/comments/{comment_id}/like",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/comments/{comment_id}", "dislikes") == 1
     assert read_field(f"/comments/{comment_id}", "likes") == 0
@@ -96,7 +120,7 @@ def test_comments_dislike_delete(
 
     # Проверка, что без токена нельзя снять дизлайк.
     assert_error(
-        requests.delete(LOCALHOST + endpoint),
+        requests.delete(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
         "invalid-token",
         "Missing or invalid token",
     )
@@ -106,6 +130,7 @@ def test_comments_dislike_delete(
         requests.delete(
             f"{LOCALHOST}/comments/{comment_id + 1000}/dislike",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "not-found",
         "Cannot find comment with id: 1001",
@@ -113,16 +138,29 @@ def test_comments_dislike_delete(
 
     # Проверка, что снятие отсутствующего дизлайка не является ошибкой.
     assert_ok(
-        requests.delete(LOCALHOST + endpoint, headers=auth_headers(access_token_2)),
+        requests.delete(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         204,
     )
 
     # Проверка, что дизлайк снимается и рейтинг автора возвращается к нулю.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert_ok(
-        requests.delete(LOCALHOST + endpoint, headers=auth_headers(access_token_2)),
+        requests.delete(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         204,
     )
     assert read_field(f"/comments/{comment_id}", "dislikes") == 0

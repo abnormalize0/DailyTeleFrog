@@ -14,6 +14,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 ENDPOINT = "/articles"
@@ -46,14 +47,19 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
 
     # happy path
     answer = requests.post(
-        LOCALHOST + ENDPOINT, json=article, headers=auth_headers(access_token)
+        LOCALHOST + ENDPOINT,
+        json=article,
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     article_id = answer.json()["article_id"]
     assert answer.headers["Location"] == f"/articles/{article_id}"
 
     # Проверка, что статья действительно доступна по адресу из Location.
-    assert_ok(requests.get(LOCALHOST + answer.headers["Location"]))
+    assert_ok(
+        requests.get(LOCALHOST + answer.headers["Location"], timeout=REQUEST_TIMEOUT_S)
+    )
 
     # Проверка, что значения предельной длины реально сохраняются: статья длиннее
     # предела TEXT (65 535 байт) помещается в MEDIUMTEXT.
@@ -64,7 +70,10 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
         "body": {"data": "б" * 100000},
     }
     answer = requests.post(
-        LOCALHOST + ENDPOINT, json=long_article, headers=auth_headers(access_token)
+        LOCALHOST + ENDPOINT,
+        json=long_article,
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
 
@@ -74,6 +83,7 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={**long_article, "preview": {"data": "п" * 33000}},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"][0]["pointer"] == "/preview"
@@ -81,39 +91,49 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
     # Проверка, что нельзя выставить статье одинаковые теги, в том числе отличающиеся
     # только регистром, и что статья при этом не создаётся.
     articles_before = len(
-        requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}).json()["pages"]["0"]
+        requests.get(
+            LOCALHOST + ENDPOINT, params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+        ).json()["pages"]["0"]
     )
     for tags in (["tag1", "tag1"], ["Tag1", "tag1"]):
         answer = requests.post(
             LOCALHOST + ENDPOINT,
             json={**article, "tags": tags},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Article tags must be unique")
         assert answer.json()["errors"] == [
             {"pointer": "/tags", "detail": "must not contain duplicates"}
         ]
     articles_after = len(
-        requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}).json()["pages"]["0"]
+        requests.get(
+            LOCALHOST + ENDPOINT, params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+        ).json()["pages"]["0"]
     )
     assert articles_after == articles_before
 
     # Проверка, что пустой тег отвергается, а статья при этом не создаётся.
     articles_before = len(
-        requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}).json()["pages"]["0"]
+        requests.get(
+            LOCALHOST + ENDPOINT, params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+        ).json()["pages"]["0"]
     )
     for tag in ("", " \t\n", "\u200b"):
         answer = requests.post(
             LOCALHOST + ENDPOINT,
             json={**article, "tags": ["tag1", tag]},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
             {"pointer": "/tags", "detail": "items must not be blank"}
         ]
     articles_after = len(
-        requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}).json()["pages"]["0"]
+        requests.get(
+            LOCALHOST + ENDPOINT, params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+        ).json()["pages"]["0"]
     )
     assert articles_after == articles_before
 
@@ -122,19 +142,22 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={**article, "tags": [1]},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
 
     # Проверка, что статья с пустым списком тегов публикуется без тегов.
     article_id = add_article(access_token, tags=[])
     assert (
-        requests.get(f"{LOCALHOST}/articles/{article_id}").json()["article"]["tags"]
+        requests.get(
+            f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+        ).json()["article"]["tags"]
         == []
     )
 
     # Проверка, что без токена статью не опубликовать.
     assert_error(
-        requests.post(LOCALHOST + ENDPOINT, json=article),
+        requests.post(LOCALHOST + ENDPOINT, json=article, timeout=REQUEST_TIMEOUT_S),
         "invalid-token",
         "Missing or invalid token",
     )
@@ -144,6 +167,7 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         data="{not json",
         headers={**auth_headers(access_token), "Content-Type": "application/json"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
@@ -157,6 +181,7 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
             "body": {"block1": "абзац 1\r\n\tабзац 2"},
         },
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
 
@@ -164,6 +189,7 @@ def test_articles_post(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + ENDPOINT,
         json={**article, "body": {"bad\x00key": "value"}},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [
@@ -198,7 +224,9 @@ def test_articles_get(
     # Проверка, что допустимые значения sort_column и sort_direction отдаются в OPTIONS.
     get_schema = {
         field["name"]: field
-        for field in requests.options(LOCALHOST + ENDPOINT).json()["get"]
+        for field in requests.options(
+            LOCALHOST + ENDPOINT, timeout=REQUEST_TIMEOUT_S
+        ).json()["get"]
     }
     assert get_schema["sort_column"]["allowed"] == ["creation_date", "rating"]
     assert get_schema["sort_direction"]["allowed"] == ["descending", "ascending"]
@@ -214,6 +242,7 @@ def test_articles_get(
             LOCALHOST + ENDPOINT,
             params={"indexes": bad_indexes},
             headers=auth_headers("bogus_token"),
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
@@ -226,6 +255,7 @@ def test_articles_get(
             LOCALHOST + ENDPOINT,
             params={"indexes": too_many_indexes},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
@@ -237,6 +267,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": list(range(10))},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert set(answer.json()["pages"].keys()) == {str(i) for i in range(10)}
@@ -245,6 +276,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": [0] * 10},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert set(answer.json()["pages"].keys()) == {"0"}
@@ -254,6 +286,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "sort_column": "bogus_column"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [
@@ -267,6 +300,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "sort_direction": "sideways"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [
@@ -287,6 +321,7 @@ def test_articles_get(
             LOCALHOST + ENDPOINT,
             params={"indexes": 0, **extra_params},
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
@@ -298,6 +333,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0},
         headers=auth_headers("bogus_token"),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -310,6 +346,7 @@ def test_articles_get(
             "sort_direction": "descending",
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_3, article_2, article_1]
     page = answer.json()["pages"]["0"]
@@ -335,11 +372,17 @@ def test_articles_get(
             "sort_direction": "ascending",
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_1, article_2, article_3]
 
     # sort by creation_date, descending (default)
-    answer = requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}, headers=headers)
+    answer = requests.get(
+        LOCALHOST + ENDPOINT,
+        params={"indexes": 0},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert _page_ids(answer) == [article_3, article_2, article_1]
 
     # sort by creation_date, ascending
@@ -351,6 +394,7 @@ def test_articles_get(
             "sort_direction": "ascending",
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_1, article_2, article_3]
 
@@ -359,6 +403,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "include_tags": ["tag1", "tag4"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_3]
 
@@ -367,6 +412,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "include_tags": ["Tag1", "tag1"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_3, article_1]
 
@@ -380,6 +426,7 @@ def test_articles_get(
             "exclude_tags": "tag4",
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_1, article_2]
 
@@ -388,6 +435,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "include_authors": username2},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == []
 
@@ -395,6 +443,7 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "exclude_authors": username},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == []
 
@@ -408,34 +457,49 @@ def test_articles_get(
             "lower_rating": 0,
         },
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_3, article_2]
 
     # blacklist: blocked authors are always excluded
     answer = requests.patch(
-        LOCALHOST + "/users/me", json={"blocked-users": [username2]}, headers=headers
+        LOCALHOST + "/users/me",
+        json={"blocked-users": [username2]},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     article_4 = add_article(
         access_token2, tags=["tag5"], preview={"type": "text", "data": "text4"}
     )
-    answer = requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0}, headers=headers)
+    answer = requests.get(
+        LOCALHOST + ENDPOINT,
+        params={"indexes": 0},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert article_4 not in _page_ids(answer)
 
     # subscriptions: include_nonsub=false restricts to subscribed tags/authors
     answer = requests.patch(
-        LOCALHOST + "/users/me", json={"sub-tags": ["tag4"]}, headers=headers
+        LOCALHOST + "/users/me",
+        json={"sub-tags": ["tag4"]},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     answer = requests.get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "include_nonsub": "false"},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [article_3]
 
     # unlogged users can browse pages too (запрос без заголовка Authorization)
-    answer = requests.get(LOCALHOST + ENDPOINT, params={"indexes": 0})
+    answer = requests.get(
+        LOCALHOST + ENDPOINT, params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
+    )
     assert article_4 in _page_ids(answer)
 
     # pagination across multiple indexes
@@ -457,6 +521,7 @@ def test_articles_get(
             "sort_column": "creation_date",
             "sort_direction": "ascending",
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer, "0") == paginated_ids[:5]
     assert _page_ids(answer, "1") == paginated_ids[5:]
@@ -470,6 +535,7 @@ def test_articles_get(
             "sort_column": "creation_date",
             "sort_direction": "ascending",
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer, "0") == paginated_ids[:5]
     assert _page_ids(answer, "1") == paginated_ids[5:]
@@ -482,5 +548,6 @@ def test_articles_get(
         LOCALHOST + ENDPOINT,
         params={"indexes": 0, "include_tags": ["ёж", "еж"]},
         headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert _page_ids(answer) == [yo_article]

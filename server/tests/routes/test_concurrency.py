@@ -14,7 +14,13 @@ import pytest
 import requests
 from sqlalchemy import Engine, text
 
-from tests.helpers import LOCALHOST, assert_ok, auth_headers, read_field
+from tests.helpers import (
+    LOCALHOST,
+    assert_ok,
+    auth_headers,
+    read_field,
+    REQUEST_TIMEOUT_S,
+)
 
 PARALLEL_REQUESTS = 8
 OPPOSITE_REACTION_ROUNDS = 5
@@ -59,6 +65,7 @@ def test_users_post_same_username() -> None:
                 "password": "tester_password",
                 "email": "racer@test.test",
             },
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что регистрацию выигрывает один запрос, а остальные получают конфликт
@@ -76,6 +83,7 @@ def test_users_me_email_put_same_email(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "racer@test.test"},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что email достаётся одному пользователю, а остальные получают конфликт
@@ -93,6 +101,7 @@ def test_users_me_patch_same_subscription(add_user: Callable) -> None:
             LOCALHOST + "/users/me",
             json={"sub-tags": ["tag"]},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что повтор PATCH не считается ошибкой и подписка остаётся одна
@@ -121,10 +130,17 @@ def test_reaction_put_same_user(
     comment_id = add_comment(author_token, article_id)
     path = f"/{resource}/{article_id if resource == 'articles' else comment_id}"
     headers = auth_headers(reader_token)
-    assert_ok(requests.put(f"{LOCALHOST}{path}/{opposite}", headers=headers), 204)
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}{path}/{opposite}", headers=headers, timeout=REQUEST_TIMEOUT_S
+        ),
+        204,
+    )
 
     def _react(_: int) -> requests.Response:
-        return requests.put(f"{LOCALHOST}{path}/{reaction}", headers=headers)
+        return requests.put(
+            f"{LOCALHOST}{path}/{reaction}", headers=headers, timeout=REQUEST_TIMEOUT_S
+        )
 
     # Проверка, что PUT идемпотентен и при одновременных повторах
     assert _send_together(_react) == [204] * PARALLEL_REQUESTS
@@ -152,14 +168,26 @@ def test_opposite_reactions_same_user(
 
     def _react(index: int) -> requests.Response:
         reaction = "like" if index else "dislike"
-        return requests.put(f"{LOCALHOST}{path}/{reaction}", headers=headers)
+        return requests.put(
+            f"{LOCALHOST}{path}/{reaction}", headers=headers, timeout=REQUEST_TIMEOUT_S
+        )
 
     # Проверка, что лайк и дизлайк одновременно оставляют одну реакцию. Запросов ровно
     # два и каждый раунд начинается без реакций: при большем числе запросов следующие
     # убирают лишнюю реакцию, и ошибка не видна в итоговом состоянии.
     for _ in range(OPPOSITE_REACTION_ROUNDS):
-        assert_ok(requests.delete(f"{LOCALHOST}{path}/like", headers=headers), 204)
-        assert_ok(requests.delete(f"{LOCALHOST}{path}/dislike", headers=headers), 204)
+        assert_ok(
+            requests.delete(
+                f"{LOCALHOST}{path}/like", headers=headers, timeout=REQUEST_TIMEOUT_S
+            ),
+            204,
+        )
+        assert_ok(
+            requests.delete(
+                f"{LOCALHOST}{path}/dislike", headers=headers, timeout=REQUEST_TIMEOUT_S
+            ),
+            204,
+        )
         assert _send_together(_react, count=2) == [204, 204]
         assert read_field(data_path, "likes") + read_field(data_path, "dislikes") == 1
 
@@ -175,6 +203,7 @@ def test_opposite_reactions_different_users(
         return requests.put(
             f"{LOCALHOST}/articles/{article_id}/{reaction}",
             headers=auth_headers(tokens[index]),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что очередь реакций не мешает разным пользователям и не даёт
@@ -224,7 +253,10 @@ def _send_revocation(
     headers = auth_headers(access_token)
     if revocation == "delete_user":
         return requests.delete(
-            LOCALHOST + "/users/me", json={"password": password}, headers=headers
+            LOCALHOST + "/users/me",
+            json={"password": password},
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
     if revocation == "change_password":
         return requests.put(
@@ -234,8 +266,11 @@ def _send_revocation(
                 "new_password": "new_password_123",
             },
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
-    return requests.post(LOCALHOST + "/auth/logout-all", headers=headers)
+    return requests.post(
+        LOCALHOST + "/auth/logout-all", headers=headers, timeout=REQUEST_TIMEOUT_S
+    )
 
 
 def test_auth_refresh_same_token(
@@ -246,7 +281,9 @@ def test_auth_refresh_same_token(
 
     def _refresh(_: int) -> requests.Response:
         return requests.post(
-            LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": refresh_token},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     assert _send_together(_refresh) == [200] + [401] * (PARALLEL_REQUESTS - 1)
@@ -268,7 +305,9 @@ def test_auth_refresh_vs_revocation(
 
     def _refresh() -> None:
         results["refresh"] = requests.post(
-            LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": refresh_token},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     def _revoke() -> None:
@@ -307,6 +346,7 @@ def test_auth_login_vs_revocation(
         results["login"] = requests.post(
             LOCALHOST + "/auth/login",
             json={login_by: identifier, "password": password},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     def _revoke() -> None:
@@ -337,11 +377,13 @@ def test_auth_operations_different_users(add_user: Callable) -> None:
             return requests.post(
                 LOCALHOST + "/auth/login",
                 json={"username": username, "password": password},
+                timeout=REQUEST_TIMEOUT_S,
             )
         if op == 1:
             return requests.post(
                 LOCALHOST + "/auth/refresh",
                 json={"refresh_token": refresh_token},
+                timeout=REQUEST_TIMEOUT_S,
             )
         if op == 2:
             return _send_revocation("logout_all", access_token, password)
@@ -370,7 +412,9 @@ def test_revocation_blocks_auth_refresh(
     def _refresh() -> None:
         time.sleep(0.15)
         results["refresh"] = requests.post(
-            LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": refresh_token},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     revoke_thread = threading.Thread(target=_revoke)
@@ -409,6 +453,7 @@ def test_revocation_blocks_auth_login(
         results["login"] = requests.post(
             LOCALHOST + "/auth/login",
             json={login_by: identifier, "password": password},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     revoke_thread = threading.Thread(target=_revoke)
@@ -437,6 +482,7 @@ def test_auth_login_by_email_vs_change_email(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "new_email@test.test"},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     def _login() -> None:
@@ -444,6 +490,7 @@ def test_auth_login_by_email_vs_change_email(
         results["login"] = requests.post(
             LOCALHOST + "/auth/login",
             json={"email": email, "password": password},
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     put_thread = threading.Thread(target=_change_email)
@@ -501,6 +548,7 @@ def test_logout_all_blocks_change_email(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "new@test.test"},
             headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     logout_thread = threading.Thread(target=_logout_all)
@@ -527,6 +575,7 @@ def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(
             LOCALHOST + "/users/me",
             json={"blocked-users": [username_b]},
             headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
@@ -542,6 +591,7 @@ def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(
             LOCALHOST + "/users/me",
             json={"sub-users": [username_b]},
             headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
         )
 
     delete_thread = threading.Thread(target=_delete_b)

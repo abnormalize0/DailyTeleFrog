@@ -12,6 +12,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -23,7 +24,11 @@ def test_auth_logout_post(add_user: Callable) -> None:
     _, _, _, _, _, other_refresh_token = add_user()
 
     # Проверка, что без токена нельзя разлогиниться.
-    answer = requests.post(LOCALHOST + endpoint, json={"refresh_token": refresh_token})
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что нельзя отозвать чужой refresh_token: метод возвращает 403,
@@ -32,16 +37,20 @@ def test_auth_logout_post(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"refresh_token": other_refresh_token},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "forbidden", "Cannot revoke another user's refresh token")
     profile_answer = requests.get(
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(profile_answer)
     other_refresh_answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": other_refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": other_refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(other_refresh_answer)
 
@@ -50,6 +59,7 @@ def test_auth_logout_post(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"refresh_token": refresh_token},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
 
@@ -58,12 +68,15 @@ def test_auth_logout_post(add_user: Callable) -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(profile_answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что refresh token тоже отозван.
     refresh_answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(refresh_answer, "invalid-token", "Missing or invalid token")
 
@@ -74,11 +87,13 @@ def test_auth_logout_post(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"refresh_token": refresh_token},
         headers=auth_headers(second_access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     profile_answer = requests.get(
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(second_access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(profile_answer, "invalid-token", "Missing or invalid token")

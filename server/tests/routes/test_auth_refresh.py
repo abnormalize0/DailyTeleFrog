@@ -14,6 +14,7 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_server_log,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -24,7 +25,11 @@ def test_auth_refresh_post(add_user: Callable) -> None:
     _, _, _, _, access_token, refresh_token = add_user()
 
     # happy path: получаем новую пару токенов
-    answer = requests.post(LOCALHOST + endpoint, json={"refresh_token": refresh_token})
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer)
     new_access_token = answer.json()["access_token"]
     new_refresh_token = answer.json()["refresh_token"]
@@ -36,11 +41,16 @@ def test_auth_refresh_post(add_user: Callable) -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(new_access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(profile_answer)
 
     # Проверка ротации: старый refresh token больше не работает.
-    answer = requests.post(LOCALHOST + endpoint, json={"refresh_token": refresh_token})
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
     # Проверка, что токены не попали в лог ни из запроса, ни из ответа.
@@ -49,7 +59,11 @@ def test_auth_refresh_post(add_user: Callable) -> None:
         assert token not in server_log
 
     # invalid refresh token
-    answer = requests.post(LOCALHOST + endpoint, json={"refresh_token": "bogus_token"})
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={"refresh_token": "bogus_token"},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
 
@@ -58,7 +72,9 @@ def test_auth_refresh_removes_expired_tokens(
 ) -> None:
     username, password, _, _, expired_access, expired_refresh = add_user()
     answer = requests.post(
-        LOCALHOST + "/auth/login", json={"username": username, "password": password}
+        LOCALHOST + "/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     # Срок меняется только у первой пары: второй токен нужен для самого запроса.
@@ -76,6 +92,7 @@ def test_auth_refresh_removes_expired_tokens(
     answer = requests.post(
         LOCALHOST + "/auth/refresh",
         json={"refresh_token": answer.json()["refresh_token"]},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     after = read_all_rows()

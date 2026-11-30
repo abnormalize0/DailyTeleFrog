@@ -10,7 +10,13 @@ from collections.abc import Callable
 import pytest
 import requests
 
-from tests.helpers import LOCALHOST, assert_error, assert_ok, auth_headers
+from tests.helpers import (
+    LOCALHOST,
+    assert_error,
+    assert_ok,
+    auth_headers,
+    REQUEST_TIMEOUT_S,
+)
 
 ARTICLE_BODY = {
     "title": "title",
@@ -46,7 +52,10 @@ def _patch_me(access_token: str, body: dict) -> requests.Response:
         Ответ сервера.
     """
     return requests.patch(
-        LOCALHOST + "/users/me", json=body, headers=auth_headers(access_token)
+        LOCALHOST + "/users/me",
+        json=body,
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
 
 
@@ -61,6 +70,7 @@ def test_articles_post_duplicate_tags_keeps_nothing(
         LOCALHOST + "/articles",
         json={**ARTICLE_BODY, "tags": ["tag", "tag"]},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Article tags must be unique")
     assert read_all_rows() == before
@@ -78,6 +88,7 @@ def test_articles_post_failed_write_keeps_nothing(
         LOCALHOST + "/articles",
         json=ARTICLE_BODY,
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -112,7 +123,9 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
         else f"/comments/{comment_id}"
     )
     answer = requests.put(
-        f"{LOCALHOST}{path}/{opposite}", headers=auth_headers(reader_token)
+        f"{LOCALHOST}{path}/{opposite}",
+        headers=auth_headers(reader_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     # Прежняя реакция снимается первой, поэтому вставка новой и есть поздняя запись.
@@ -121,7 +134,9 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
 
     # Проверка, что новая реакция и снятие прежней применяются только вместе
     answer = requests.put(
-        f"{LOCALHOST}{path}/{reaction}", headers=auth_headers(reader_token)
+        f"{LOCALHOST}{path}/{reaction}",
+        headers=auth_headers(reader_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -136,7 +151,9 @@ def test_auth_login_failed_write_keeps_nothing(
 
     # Проверка, что без refresh token не остаётся и выпущенного access token
     answer = requests.post(
-        LOCALHOST + "/auth/login", json={"username": username, "password": password}
+        LOCALHOST + "/auth/login",
+        json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -151,7 +168,9 @@ def test_auth_refresh_failed_write_keeps_old_token(
 
     # Проверка, что сбой ротации не лишает пользователя действующего refresh token
     answer = requests.post(
-        LOCALHOST + "/auth/refresh", json={"refresh_token": refresh_token}
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -169,6 +188,7 @@ def test_auth_logout_failed_write_keeps_session(
         LOCALHOST + "/auth/logout",
         json={"refresh_token": refresh_token},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -183,7 +203,9 @@ def test_auth_logout_all_failed_write_keeps_sessions(
 
     # Проверка, что access token не отзывается отдельно от refresh token
     answer = requests.post(
-        LOCALHOST + "/auth/logout-all", headers=auth_headers(access_token)
+        LOCALHOST + "/auth/logout-all",
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -282,6 +304,7 @@ def test_users_me_delete_failed_write_keeps_account(
         LOCALHOST + "/users/me",
         json={"password": password},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -299,6 +322,7 @@ def test_users_me_password_put_failed_write_keeps_password(
         LOCALHOST + "/users/me/password",
         json={"previous_password": password, "new_password": "new_password"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     _assert_unexpected_error(answer)
     assert read_all_rows() == before

@@ -11,6 +11,9 @@ from typing import Any
 import requests
 
 LOCALHOST = "http://127.0.0.1:5000"
+# Единый таймаут для HTTP-запросов e2e-тестов: с запасом покрывает искусственные
+# задержки SLEEP(0.6) в test_concurrency.py и не даёт тестам зависнуть при сбое сервера.
+REQUEST_TIMEOUT_S = 10
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 # При локальном запуске MVP_PATH обычно не задан, поэтому используется корень
 # server/; в Docker переменная задана через --env-file .env и указывает на /app.
@@ -167,7 +170,10 @@ def read_field(endpoint: str, field: str, access_token: str = None) -> Any:
     """
     headers = auth_headers(access_token) if access_token else None
     answer = requests.get(
-        LOCALHOST + endpoint, params={"requested_data": field}, headers=headers
+        LOCALHOST + endpoint,
+        params={"requested_data": field},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     return answer.json()[field]
@@ -192,6 +198,7 @@ def assert_preflight_allows(endpoint: str, method: str) -> None:
             "Access-Control-Request-Method": method,
             "Access-Control-Request-Headers": "Authorization",
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert method in answer.headers["Access-Control-Allow-Methods"], answer.headers
 
@@ -286,7 +293,10 @@ def _assert_rejected(
         None
     """
     answer = requests.request(
-        method, LOCALHOST + endpoint, **{key: params, **(extra or {})}
+        method,
+        LOCALHOST + endpoint,
+        timeout=REQUEST_TIMEOUT_S,
+        **{key: params, **(extra or {})},
     )
     assert_error(answer, "validation", STRUCTURE_ERROR)
     details = {error["pointer"]: error["detail"] for error in answer.json()["errors"]}
@@ -329,6 +339,7 @@ def _check_body_is_required(endpoint: str, method: str) -> None:
             LOCALHOST + endpoint,
             data=body,
             headers={"Content-Type": "application/json"},
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
     for headers in ({"Content-Type": "text/plain"}, None):
@@ -337,6 +348,7 @@ def _check_body_is_required(endpoint: str, method: str) -> None:
             LOCALHOST + endpoint,
             data='{"a": 1}',
             headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
@@ -354,7 +366,9 @@ def check_endpoint_structure(endpoint: str, method: str) -> None:
     Returns:
         None
     """
-    structure = requests.options(LOCALHOST + endpoint).json()[method]
+    structure = requests.options(
+        LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S
+    ).json()[method]
     if not structure:
         for key in ("params", "json"):
             _assert_rejected(

@@ -13,6 +13,7 @@ from tests.helpers import (
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -28,11 +29,13 @@ def test_users_me_password_put(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"previous_password": password + "wrong", "new_password": "new_password"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "forbidden", "Incorrect password")
     login_answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(login_answer)
 
@@ -41,11 +44,13 @@ def test_users_me_password_put(add_user: Callable) -> None:
         LOCALHOST + endpoint,
         json={"previous_password": password, "new_password": "new_password"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
     login_answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"username": username, "password": "new_password"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(login_answer)
 
@@ -54,6 +59,7 @@ def test_users_me_password_put(add_user: Callable) -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": "nickname"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -62,6 +68,7 @@ def test_users_me_password_put(add_user: Callable) -> None:
     answer = requests.put(
         LOCALHOST + endpoint,
         json={"previous_password": "new_password", "new_password": "short"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [
@@ -72,5 +79,6 @@ def test_users_me_password_put(add_user: Callable) -> None:
     answer = requests.put(
         LOCALHOST + endpoint,
         json={"previous_password": "new_password", "new_password": "other_password"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")

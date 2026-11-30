@@ -12,6 +12,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -34,6 +35,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + endpoint,
         params={"requested_data": request_data},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     data = answer.json()
@@ -42,7 +44,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
     assert sorted(data["tags"]) == ["tag1", "tag2"]
 
     # Проверка, что OPTIONS /articles/{id}/data включает "tags" в допустимые поля.
-    options_answer = requests.options(LOCALHOST + endpoint)
+    options_answer = requests.options(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
     assert_ok(options_answer)
     requested_data_schema = options_answer.json()["get"][0]
     assert {"name": "tags"} in requested_data_schema["structure"]
@@ -52,6 +54,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + endpoint,
         params={"requested_data": "tags"},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     body = answer.json()
@@ -59,7 +62,11 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
     assert sorted(body["tags"]) == ["tag1", "tag2"]
 
     # test unlogged users (запрос без заголовка Authorization)
-    answer = requests.get(LOCALHOST + endpoint, params={"requested_data": request_data})
+    answer = requests.get(
+        LOCALHOST + endpoint,
+        params={"requested_data": request_data},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer)
     data = answer.json()
     for field in request_data:
@@ -70,6 +77,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
         LOCALHOST + endpoint,
         params={"requested_data": request_data},
         headers=auth_headers("bogus_token"),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -77,6 +85,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
     answer = requests.get(
         f"{LOCALHOST}/articles/{article_id + 1}/data",
         params={"requested_data": request_data},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find article with id: 2")
 
@@ -85,6 +94,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
     answer = requests.get(
         f"{LOCALHOST}/articles/{article_id + 1}/data",
         params={"requested_data": "is_liked"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find article with id: 2")
 
@@ -93,6 +103,7 @@ def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
     answer = requests.get(
         f"{LOCALHOST}/articles/{article_id_no_tags}/data",
         params={"requested_data": "tags"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert answer.json() == {"tags": []}

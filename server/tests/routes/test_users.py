@@ -10,6 +10,7 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -33,6 +34,7 @@ def test_users_post() -> None:
             "password": password,
             "avatar": avatar,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     assert answer.json()["username"] == username
@@ -40,6 +42,7 @@ def test_users_post() -> None:
     login_answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"username": username, "password": password},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(login_answer)
     access_token = login_answer.json()["access_token"]
@@ -56,6 +59,7 @@ def test_users_post() -> None:
         LOCALHOST + "/users/me",
         params={"requested_data": requested_data},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert nickname == answer.json()["nickname"]
@@ -78,6 +82,7 @@ def test_users_post() -> None:
             "avatar": "a" * 4096,
             "description": "о" * 32767,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
 
@@ -94,6 +99,7 @@ def test_users_post() -> None:
             "avatar": "",
             "description": "строка 1\nстрока 2\r\n\tотступ",
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     answer = requests.post(
@@ -104,11 +110,13 @@ def test_users_post() -> None:
             "email": "unlogged@test.test",
             "password": "p" * 8,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     answer = requests.post(
         LOCALHOST + "/auth/login",
         json={"username": "unlogged_user", "password": "p" * 8},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
 
@@ -123,6 +131,7 @@ def test_users_post() -> None:
             "password": password,
             "description": "о" * 32768,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"][0]["pointer"] == "/description"
@@ -136,6 +145,7 @@ def test_users_post() -> None:
             "email": "other_email@test.test",
             "password": password,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "conflict", "User with username test_name_1 already exists")
 
@@ -148,6 +158,7 @@ def test_users_post() -> None:
             "email": email,
             "password": password,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "conflict", "User with email test@,test.test already exists")
 
@@ -160,6 +171,7 @@ def test_users_post() -> None:
             "email": "froguser@test.test",
             "password": password,
         },
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [

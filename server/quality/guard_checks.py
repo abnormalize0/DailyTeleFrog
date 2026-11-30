@@ -192,25 +192,49 @@ def check_diff_suppressions(
     return list(dict.fromkeys(violations))
 
 
-def _collect_aliases(tree: ast.AST, rel_path: str) -> tuple[set[str], set[str]]:
-    """Собирает алиасы внутренних модулей и импорты из `unittest.mock`."""
+DEFAULT_MOCK_MODULES = frozenset({"mock", "mocker", "unittest.mock"})
+
+
+def _handle_import_from(
+    node: ast.ImportFrom,
+    rel_path: str,
+    internal: set[str],
+    mocks: set[str],
+    mock_modules: set[str],
+) -> None:
+    """Обновляет множества алиасов для одного узла `ImportFrom`."""
+    if (node.level > 0 and rel_path.startswith("src/")) or (
+        node.module and node.module.split(".")[0] in INTERNAL_PREFIXES
+    ):
+        internal.update(a.asname or a.name for a in node.names)
+        return
+    if node.module in ("unittest.mock", "mock"):
+        mocks.update(
+            a.asname or a.name for a in node.names if a.name in MOCK_CALL_NAMES
+        )
+    elif node.module == "unittest":
+        mock_modules.update(a.asname or a.name for a in node.names if a.name == "mock")
+
+
+def _collect_aliases(
+    tree: ast.AST, rel_path: str
+) -> tuple[set[str], set[str], set[str]]:
+    """Собирает алиасы внутренних модулей, mock-функций и mock-модулей."""
     internal: set[str] = set()
     mocks: set[str] = set()
+    mock_modules: set[str] = set(DEFAULT_MOCK_MODULES)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] in INTERNAL_PREFIXES:
                     internal.add(alias.asname or alias.name.split(".")[0])
+                if alias.name in ("unittest.mock", "mock"):
+                    mock_modules.add(alias.asname or alias.name)
+                elif alias.name == "unittest":
+                    mock_modules.add(f"{alias.asname or alias.name}.mock")
         elif isinstance(node, ast.ImportFrom):
-            if (node.level > 0 and rel_path.startswith("src/")) or (
-                node.module and node.module.split(".")[0] in INTERNAL_PREFIXES
-            ):
-                internal.update(a.asname or a.name for a in node.names)
-            elif node.module in ("unittest.mock", "mock"):
-                mocks.update(
-                    a.asname or a.name for a in node.names if a.name in MOCK_CALL_NAMES
-                )
-    return internal, mocks
+            _handle_import_from(node, rel_path, internal, mocks, mock_modules)
+    return internal, mocks, mock_modules
 
 
 def _attr_chain(expr: ast.AST) -> str | None:
@@ -225,7 +249,9 @@ def _attr_chain(expr: ast.AST) -> str | None:
     return None
 
 
-def _is_mock_call(func: ast.AST, mock_aliases: set[str]) -> bool:
+def _is_mock_call(
+    func: ast.AST, mock_aliases: set[str], mock_modules: set[str]
+) -> bool:
     """Определяет, является ли вызов моком (`patch`, `monkeypatch.setattr`)."""
     chain = _attr_chain(func)
     if not chain:
@@ -233,6 +259,10 @@ def _is_mock_call(func: ast.AST, mock_aliases: set[str]) -> bool:
     parts = chain.split(".")
     if len(parts) == 2 and parts[0] == "monkeypatch":
         return parts[1] in MONKEYPATCH_MOCK_ATTRS
+    if parts[-1] == "patch" and len(parts) >= 2:
+        # Исключаем HTTP-методы вроде `requests.patch(...)`: считаем моком только
+        # вызов на известном mock-модуле или его импортированном алиасе.
+        return ".".join(parts[:-1]) in mock_modules
     all_mocks = MOCK_CALL_NAMES | mock_aliases
     if parts[-1] in all_mocks and parts[0] != "monkeypatch":
         return True
@@ -290,10 +320,10 @@ def check_mock_theater(
         except SyntaxError:
             continue
         lines = source.splitlines()
-        internal_aliases, mock_aliases = _collect_aliases(tree, rel_path)
+        internal_aliases, mock_aliases, mock_modules = _collect_aliases(tree, rel_path)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not _is_mock_call(
-                node.func, mock_aliases
+                node.func, mock_aliases, mock_modules
             ):
                 continue
             target = _extract_target_arg(node)

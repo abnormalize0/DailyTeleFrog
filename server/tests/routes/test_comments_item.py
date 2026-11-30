@@ -13,6 +13,7 @@ from tests.helpers import (
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -39,6 +40,7 @@ def test_comments_item_get(
         LOCALHOST + endpoint,
         params={"requested_data": request_data},
         headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     data = answer.json()
@@ -46,7 +48,11 @@ def test_comments_item_get(
         assert field in data
 
     # test unlogged users (запрос без заголовка Authorization)
-    answer = requests.get(LOCALHOST + endpoint, params={"requested_data": request_data})
+    answer = requests.get(
+        LOCALHOST + endpoint,
+        params={"requested_data": request_data},
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer)
     data = answer.json()
     for field in request_data:
@@ -57,6 +63,7 @@ def test_comments_item_get(
         LOCALHOST + endpoint,
         params={"requested_data": request_data},
         headers=auth_headers("bogus_token"),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
@@ -64,6 +71,7 @@ def test_comments_item_get(
     answer = requests.get(
         f"{LOCALHOST}/comments/{comment_id + 1}",
         params={"requested_data": request_data},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find comment with id: 2")
 
@@ -72,6 +80,7 @@ def test_comments_item_get(
     answer = requests.get(
         f"{LOCALHOST}/comments/{comment_id + 1}",
         params={"requested_data": "is_liked"},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find comment with id: 2")
 
@@ -87,6 +96,7 @@ def test_comments_item_delete(
         f"{LOCALHOST}/articles/{article_id}/comments",
         json={"text": "reply", "parent": comment_id},
         headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     reply_id = answer.json()["id"]
@@ -96,27 +106,39 @@ def test_comments_item_delete(
 
     # Проверка, что без токена комментарий не удалить.
     assert_error(
-        requests.delete(LOCALHOST + endpoint),
+        requests.delete(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
         "invalid-token",
         "Missing or invalid token",
     )
 
     # Проверка, что удалить комментарий может только автор.
-    answer = requests.delete(LOCALHOST + endpoint, headers=auth_headers(other_token))
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_error(answer, "forbidden", "User cannot delete someone else's comment")
 
     # Проверка, что несуществующий комментарий не удалить.
     answer = requests.delete(
-        f"{LOCALHOST}/comments/{reply_id + 1}", headers=auth_headers(author_token)
+        f"{LOCALHOST}/comments/{reply_id + 1}",
+        headers=auth_headers(author_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find comment with id: 3")
 
     # happy path
-    answer = requests.delete(LOCALHOST + endpoint, headers=auth_headers(author_token))
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer, 204)
 
     # Проверка, что в дереве осталась заглушка без автора и текста, а ответ на месте.
-    article = requests.get(f"{LOCALHOST}/articles/{article_id}").json()["article"]
+    article = requests.get(
+        f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+    ).json()["article"]
     stub = article["comments"][0]
     assert sorted(stub) == ["answers", "id", "is_deleted", "parent_id"]
     assert stub["is_deleted"] is True
@@ -130,23 +152,32 @@ def test_comments_item_delete(
 
     # Проверка, что по id отдаётся только статус удалённого комментария.
     answer = requests.get(
-        LOCALHOST + endpoint, params={"requested_data": ["likes", "creation_date"]}
+        LOCALHOST + endpoint,
+        params={"requested_data": ["likes", "creation_date"]},
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     assert answer.json() == {"is_deleted": True}
 
     # Проверка, что на удалённый комментарий нельзя отреагировать и ответить.
     answer = requests.put(
-        f"{LOCALHOST}{endpoint}/like", headers=auth_headers(other_token)
+        f"{LOCALHOST}{endpoint}/like",
+        headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find comment with id: 1")
     answer = requests.post(
         f"{LOCALHOST}/articles/{article_id}/comments",
         json={"text": "text", "parent": comment_id},
         headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Cannot find comment with id: 1")
 
     # Проверка идемпотентности.
-    answer = requests.delete(LOCALHOST + endpoint, headers=auth_headers(author_token))
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
     assert_ok(answer, 204)

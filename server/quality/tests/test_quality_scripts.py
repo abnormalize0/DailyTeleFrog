@@ -994,3 +994,38 @@ def test_guard_dot_paths_rename_bypass_and_baseline_zero_growth(
     assert ren_proc.returncode == 1
     assert "skip/xfail" in ren_proc.stderr
     assert "src.db.user.get_user" in ren_proc.stderr
+
+
+def test_guard_allows_requests_patch_and_blocks_mock_patch(tmp_path: Path) -> None:
+    """`requests.patch(...)` разрешён, а `*.patch` из mock-библиотек — запрещён."""
+    _init_git_repo(tmp_path)
+    tests_dir = tmp_path / "server" / "tests" / "routes"
+
+    (tests_dir / "test_http_patch.py").write_text(
+        "import requests\n"
+        "def test_ok() -> None:\n"
+        "    requests.patch('http://127.0.0.1:5000/users/me', json={}, timeout=10)\n",
+        encoding="utf-8",
+    )
+    (tests_dir / "test_mock_patch.py").write_text(
+        "import unittest.mock\n"
+        "import unittest.mock as um\n"
+        "import unittest as u\n"
+        "from unittest import mock\n"
+        "from unittest import mock as um_alias\n"
+        "import mock as m_alias\n"
+        "def test_bad(mocker) -> None:\n"
+        "    unittest.mock.patch('src.db.user.get_user')\n"
+        "    um.patch('requests.get')\n"
+        "    u.mock.patch('src.db.user.get_user')\n"
+        "    mock.patch('requests.post')\n"
+        "    um_alias.patch('requests.get')\n"
+        "    m_alias.patch('requests.put')\n"
+        "    mocker.patch('requests.delete')\n",
+        encoding="utf-8",
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert not any("test_http_patch.py" in v for v in violations), violations
+    mock_violations = [v for v in violations if "test_mock_patch.py" in v]
+    assert len(mock_violations) == 7, mock_violations

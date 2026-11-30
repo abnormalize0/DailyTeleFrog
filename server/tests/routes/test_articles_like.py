@@ -15,6 +15,7 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    REQUEST_TIMEOUT_S,
 )
 
 
@@ -30,12 +31,18 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
 
     # Проверка, что без токена нельзя поставить лайк.
     assert_error(
-        requests.put(LOCALHOST + endpoint), "invalid-token", "Missing or invalid token"
+        requests.put(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
+        "invalid-token",
+        "Missing or invalid token",
     )
 
     # Проверка, что нельзя поставить лайк на свою статью.
     assert_error(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token)),
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         "forbidden",
         "User cannot like or dislike their own article",
     )
@@ -45,6 +52,7 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
         requests.put(
             f"{LOCALHOST}/articles/{article_id + 1000}/like",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "not-found",
         "Cannot find article with id: 1001",
@@ -52,7 +60,12 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
 
     # Проверка, что лайк применился.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/articles/{article_id}/data", "likes") == 1
 
@@ -61,7 +74,12 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
 
     # Проверка идемпотентности: повторный PUT не отменяет лайк и не дублирует его.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/articles/{article_id}/data", "likes") == 1
 
@@ -70,11 +88,17 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
         requests.put(
             f"{LOCALHOST}/articles/{article_id}/dislike",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert read_field(f"/articles/{article_id}/data", "likes") == 1
     assert read_field(f"/articles/{article_id}/data", "dislikes") == 0
@@ -85,6 +109,7 @@ def test_articles_like_put(add_user: Callable, add_article: Callable) -> None:
         requests.put(
             f"{LOCALHOST}/articles/{other_article_id}/like",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         204,
     )
@@ -102,7 +127,7 @@ def test_articles_like_delete(add_user: Callable, add_article: Callable) -> None
 
     # Проверка, что без токена нельзя снять лайк.
     assert_error(
-        requests.delete(LOCALHOST + endpoint),
+        requests.delete(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S),
         "invalid-token",
         "Missing or invalid token",
     )
@@ -112,6 +137,7 @@ def test_articles_like_delete(add_user: Callable, add_article: Callable) -> None
         requests.delete(
             f"{LOCALHOST}/articles/{article_id + 1000}/like",
             headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "not-found",
         "Cannot find article with id: 1001",
@@ -119,16 +145,29 @@ def test_articles_like_delete(add_user: Callable, add_article: Callable) -> None
 
     # Проверка, что снятие отсутствующего лайка не является ошибкой.
     assert_ok(
-        requests.delete(LOCALHOST + endpoint, headers=auth_headers(access_token_2)),
+        requests.delete(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         204,
     )
 
     # Проверка, что лайк снимается и рейтинг автора возвращается к нулю.
     assert_ok(
-        requests.put(LOCALHOST + endpoint, headers=auth_headers(access_token_2)), 204
+        requests.put(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
     assert_ok(
-        requests.delete(LOCALHOST + endpoint, headers=auth_headers(access_token_2)),
+        requests.delete(
+            LOCALHOST + endpoint,
+            headers=auth_headers(access_token_2),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
         204,
     )
     assert read_field(f"/articles/{article_id}/data", "likes") == 0

@@ -9,7 +9,13 @@ from collections.abc import Callable
 
 import requests
 
-from tests.helpers import LOCALHOST, WORKDIR, assert_error, auth_headers
+from tests.helpers import (
+    LOCALHOST,
+    WORKDIR,
+    assert_error,
+    auth_headers,
+    REQUEST_TIMEOUT_S,
+)
 
 FLASK_NOT_FOUND = (
     "The requested URL was not found on the server. If you entered the URL manually "
@@ -39,13 +45,17 @@ def _assert_flask_problem(answer: requests.Response, code: int, detail: str) -> 
 
 def test_unknown_path() -> None:
     _assert_flask_problem(
-        requests.get(LOCALHOST + "/no-such-path"), 404, FLASK_NOT_FOUND
+        requests.get(LOCALHOST + "/no-such-path", timeout=REQUEST_TIMEOUT_S),
+        404,
+        FLASK_NOT_FOUND,
     )
 
 
 def test_path_with_wrong_id_type() -> None:
     _assert_flask_problem(
-        requests.get(LOCALHOST + "/articles/abc"), 404, FLASK_NOT_FOUND
+        requests.get(LOCALHOST + "/articles/abc", timeout=REQUEST_TIMEOUT_S),
+        404,
+        FLASK_NOT_FOUND,
     )
 
 
@@ -54,14 +64,14 @@ def test_id_larger_than_column() -> None:
     article_id = 10**30
 
     assert_error(
-        requests.get(f"{LOCALHOST}/articles/{article_id}"),
+        requests.get(f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S),
         "not-found",
         f"Cannot find article with id: {article_id}",
     )
 
 
 def test_wrong_method_lists_allowed_ones() -> None:
-    answer = requests.patch(LOCALHOST + "/articles")
+    answer = requests.patch(LOCALHOST + "/articles", timeout=REQUEST_TIMEOUT_S)
 
     _assert_flask_problem(
         answer, 405, "The method is not allowed for the requested URL."
@@ -85,6 +95,7 @@ def test_malformed_authorization_header(add_user: Callable) -> None:
             requests.post(
                 LOCALHOST + "/auth/logout-all",
                 headers={"Authorization": authorization},
+                timeout=REQUEST_TIMEOUT_S,
             ),
             "invalid-token",
             "Missing or invalid token",
@@ -92,7 +103,9 @@ def test_malformed_authorization_header(add_user: Callable) -> None:
 
     # Проверка, что неудачные попытки не задели настоящую сессию.
     answer = requests.post(
-        LOCALHOST + "/auth/logout-all", headers=auth_headers(access_token)
+        LOCALHOST + "/auth/logout-all",
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
     )
     assert answer.status_code == 204
 
@@ -102,7 +115,9 @@ def test_refresh_token_is_not_accepted_as_access_token(add_user: Callable) -> No
 
     assert_error(
         requests.post(
-            LOCALHOST + "/auth/logout-all", headers=auth_headers(refresh_token)
+            LOCALHOST + "/auth/logout-all",
+            headers=auth_headers(refresh_token),
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "invalid-token",
         "Missing or invalid token",
@@ -114,7 +129,9 @@ def test_access_token_is_not_accepted_as_refresh_token(add_user: Callable) -> No
 
     assert_error(
         requests.post(
-            LOCALHOST + "/auth/refresh", json={"refresh_token": access_token}
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": access_token},
+            timeout=REQUEST_TIMEOUT_S,
         ),
         "invalid-token",
         "Missing or invalid token",
