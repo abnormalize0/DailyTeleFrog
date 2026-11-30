@@ -3,6 +3,7 @@ id: 0010
 title: Unit-тесты в папках tests рядом с кодом, src/db на настоящей MySQL
 status: accepted
 implementation: done
+scope: [backend]
 areas: [tests, db]
 files: [server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/tests/helpers.py, server/Makefile, server/AGENTS.md]
 date: 2026-11-01

@@ -3,6 +3,7 @@ id: 0012
 title: Безопасность аккаунтов — защита logout, смена email по паролю и отложенные меры
 status: accepted
 implementation: done
+scope: [backend, frontend]
 areas: [api, auth, db, users]
 files: [server/src/db/auth.py, server/src/db/scheme/refresh_token.py, server/src/backend.py, server/src/api/api_info.py, server/src/api/routes/auth_logout.py, server/src/api/routes/users_me.py, server/src/api/routes/users_me_email.py]
 date: 2026-11-27

@@ -3,6 +3,7 @@ id: 0006
 title: Слой unit-тестов рядом с кодом, src/db на настоящей MySQL
 status: superseded
 implementation: n/a
+scope: [backend]
 areas: [tests, db]
 files: [server/src/test_*.py, server/src/api/test_*.py, server/src/db/test_*.py, server/src/conftest.py, server/tests/helpers.py, server/Makefile, server/AGENTS.md]
 date: 2026-11-01

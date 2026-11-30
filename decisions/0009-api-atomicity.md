@@ -3,6 +3,7 @@ id: 0009
 title: Атомарность API-методов. Определение, границы и проверка
 status: accepted
 implementation: done
+scope: [backend]
 areas: [api, tests]
 files: [server/src/api/routes/, server/src/api/shared.py, server/src/backend.py, server/src/db/, server/src/db/rows.py, server/src/api/tests/test_transactions.py, server/src/conftest.py, server/src/tests/helpers.py, server/tests/routes/test_atomicity.py, server/tests/routes/test_concurrency.py, server/tests/conftest.py, server/Makefile]
 date: 2026-11-01

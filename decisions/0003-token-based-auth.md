@@ -3,6 +3,7 @@ id: 0003
 title: Авторизация через access/refresh токены вместо username в запросе
 status: accepted
 implementation: done
+scope: [backend, frontend]
 areas: [api, auth, db]
 files: [server/src/db/scheme/, server/src/db/auth.py, server/src/backend.py, server/src/api/routes/, server/src/api/shared.py, server/src/api/api_info.py, server/tests/conftest.py, server/tests/routes/]
 date: 2026-09-27

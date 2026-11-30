@@ -3,6 +3,7 @@ id: 0001
 title: Устройство API-методов — структура, тесты, докстринг, атомарность, формат запроса и ответа
 status: superseded
 implementation: n/a
+scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/api.py, server/src/api/shared.py, server/src/api/routes/, server/src/api/api_info.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-09-27

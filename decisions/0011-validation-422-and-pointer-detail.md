@@ -3,6 +3,7 @@ id: 0011
 title: Разделение 400 и 422, единый формат errors (pointer/detail) и декларативные перечисления
 status: accepted
 implementation: done
+scope: [backend, frontend]
 areas: [api, articles, comments, users, tests]
 files: [server/src/request_status.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/api_info.py, server/src/api/routes/, server/src/db/, server/tests/helpers.py]
 date: 2026-11-24

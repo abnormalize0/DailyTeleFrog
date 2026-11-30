@@ -3,6 +3,7 @@ id: 0008
 title: Неавторизованный пользователь обозначается значением None
 status: accepted
 implementation: done
+scope: [backend]
 areas: [api, auth]
 files: [server/src/api/shared.py, server/src/backend.py, server/src/db/article.py, server/src/db/comment.py]
 date: 2026-11-01

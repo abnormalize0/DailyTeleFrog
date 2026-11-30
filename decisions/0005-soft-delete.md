@@ -3,10 +3,11 @@ id: 0005
 title: Мягкое удаление аккаунтов, статей и комментариев
 status: accepted
 implementation: done
+scope: [backend, frontend]
 areas: [api, db, articles, comments, users]
 files: [server/src/db/scheme/user.py, server/src/db/scheme/article.py, server/src/db/scheme/comment.py, server/src/db/user.py, server/src/db/article.py, server/src/db/comment.py, server/src/backend.py, server/src/api/routes/articles_item.py, server/src/api/routes/comments_item.py, server/src/api/routes/users_me.py]
 date: 2026-11-01
-updated: 2026-11-01
+updated: 2026-11-30
 superseded_by:
 supersedes:
 ---
@@ -47,6 +48,7 @@ supersedes:
 - Username и email удалённого аккаунта заняты навсегда, а email и хеш пароля остаются в базе. Пользователь подтвердил это поведение.
 - Реакции удалённого пользователя продолжают считаться.
 - `parent_id` объявлен с `ondelete="SET NULL"`, чтобы строку статьи можно было удалить вручную при любой глубине веток.
+- **Пересмотр прав на удаление комментариев:** решением `0016-comments-inline-and-author-bans.md` автору комментария запрещено удалять свой комментарий — удалять могут только автор статьи, модератор сообщества или админ (см. задачу `0046-comment-delete-permissions.md`). Сама механика мягкого удаления и обезличенная заглушка `deleted` из этого решения сохраняются.
 
 ## Условия пересмотра
 - Если понадобится скрывать статьи вместе с аккаунтом или удалять персональные данные.

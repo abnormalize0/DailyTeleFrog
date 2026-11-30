@@ -3,6 +3,7 @@ id: 0007
 title: Минимальные правила ввода для аккаунта и контента
 status: accepted
 implementation: done
+scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/api_info.py, server/src/api/shared.py, server/tests/helpers.py]
 date: 2026-11-01

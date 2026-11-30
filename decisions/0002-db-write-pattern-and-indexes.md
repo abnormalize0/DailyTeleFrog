@@ -3,6 +3,7 @@ id: 0002
 title: Схема БД — запись через отдельные строки вместо счётчиков, индексы, план кэша
 status: accepted
 implementation: partial
+scope: [backend]
 areas: [db]
 files: [server/src/db/scheme/, server/src/db/article.py, server/src/db/comment.py, server/src/db/user.py]
 date: 2026-09-27
