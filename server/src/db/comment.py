@@ -299,59 +299,63 @@ _CommentRow = Row[str, int, int | None, str, bool]
 
 
 def _tree_node(comment: _CommentRow, comments: list[_CommentRow]) -> dict[str, object]:
-    """Строит узел дерева комментариев вместе с его ответами.
+    """Строит узел дерева комментариев вместе с его ответами (итеративно).
 
     Args:
         comment: строка комментария из from_article.
         comments: плоский список всех комментариев статьи.
 
     Returns:
-        dict с id, parent_id, is_deleted и answers. Автор и текст есть только у
-        неудалённого комментария: заглушка лишь сохраняет ветку ответов.
+        dict с id, parent_id, is_deleted и answers (без автора/текста у удалённого).
     """
-    node: dict[str, object] = {
-        "id": comment.id,
-        # -1 наружу для комментария верхнего уровня — см. scheme.Comment.parent_id.
-        "parent_id": -1 if comment.parent_id is None else comment.parent_id,
-        "is_deleted": comment.is_deleted,
-        "answers": answers(comment.id, comments),
-    }
-    if not comment.is_deleted:
-        node["author_username"] = (
-            comment.author_username.lower()
-            if comment.author_username is not None
-            else None
-        )
-        node["text"] = comment.text
-    return node
+    rows = (
+        comments if any(c.id == comment.id for c in comments) else [comment, *comments]
+    )
+    return next(n for n in answers(comment.parent_id, rows) if n["id"] == comment.id)
 
 
-def answers(id: int, comments: list[_CommentRow]) -> list[dict[str, object]]:
-    """Рекурсивно строит дерево прямых и вложенных ответов на комментарий id.
+def answers(id: int | None, comments: list[_CommentRow]) -> list[dict[str, object]]:
+    """Итеративно за O(N) строит дерево ответов на id (при любом порядке строк).
+
+    Экстремальная глубина (5000+ уровней) осознанно не ограничивается на этапе
+    прототипа: на сервере сериализация итеративна, риск остаётся на клиенте.
 
     Args:
-        id: id комментария, для которого собираются ответы.
+        id: id родительского комментария (или None для верхнего уровня).
         comments: плоский список всех комментариев статьи.
 
     Returns:
-        Дерево ответов (list[dict]). Без `Status`: результат вкладывается прямо
-        в JSON-ответ, а ошибиться здесь нечему, данные уже прочитаны.
+        Дерево ответов (list[dict]).
     """
-    return [_tree_node(c, comments) for c in comments if c.parent_id == id]
+    children_by_parent: dict[int | None, list[dict[str, object]]] = {}
+    for item in comments:
+        children = children_by_parent.setdefault(item.id, [])
+        node: dict[str, object] = {
+            "id": item.id,
+            # -1 наружу для комментария верхнего уровня — см. scheme.Comment.parent_id.
+            "parent_id": -1 if item.parent_id is None else item.parent_id,
+            "is_deleted": item.is_deleted,
+            "answers": children,
+        }
+        if not item.is_deleted:
+            author = item.author_username
+            node["author_username"] = author.lower() if author is not None else None
+            node["text"] = item.text
+        children_by_parent.setdefault(item.parent_id, []).append(node)
+    return children_by_parent.get(id, [])
 
 
 def from_article(
     session: Session, article_id: int
 ) -> tuple[request_status.Status, list[dict[str, object]]]:
-    """Строит дерево комментариев статьи.
+    """Строит дерево комментариев статьи (итеративно за O(N)).
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
 
     Returns:
-        Кортеж (`Status`, list[dict]) — OK и список комментариев верхнего
-        уровня, каждый со вложенным списком ответов.
+        (`Status`, list[dict]) — OK и список корней (creation_date ASC, id ASC).
     """
     comments = (
         session.query(
@@ -362,14 +366,10 @@ def from_article(
             scheme.Comment.is_deleted,
         )
         .where(scheme.Comment.article_id == article_id)
+        .order_by(scheme.Comment.creation_date.asc(), scheme.Comment.id.asc())
         .all()
     )
-    sorted_comments = [
-        _tree_node(comment, comments)
-        for comment in comments
-        if comment.parent_id is None
-    ]
-    return request_status.Status.ok(), sorted_comments
+    return request_status.Status.ok(), answers(None, comments)
 
 
 def _count_likes(session: Session, comment_id: int) -> int:

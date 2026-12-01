@@ -61,7 +61,7 @@ supersedes:
 - Почему не выбран: противоречит принципу простоты и минимальности зависимостей.
 
 ## Последствия
-- **Бэкенд:** все новые и изменяемые эндпоинты обязаны объявлять Pydantic-схемы и обновлять `server/openapi.json` через `make openapi` (контролируется в `make verify` и `make test-unit`).
+- **Бэкенд:** все новые и изменяемые эндпоинты обязаны объявлять Pydantic-схемы и обновлять `server/openapi.json` через `make openapi` (контролируется в `make verify` и `make test-unit`). Исключение для рекурсивного дерева комментариев в `GET /articles/{id}` (`server/src/api/routes/articles_item.py`): каждый узел валидируется через `CommentTreeNodeResponse`, но итоговый JSON-массив собирается итеративно в `Response`, так как `pydantic_core` (~255 уровней) и `json.dumps` в Python 3.10 (~480 уровней) имеют встроенные лимиты глубины рекурсии.
 - **Клиент:** обратная совместимость HTTP-контракта и `OPTIONS` сохранена; клиент может переходить на генерацию TypeScript-типов из `server/openapi.json` (или `GET /openapi.json`).
 
 ## Что осталось сделать

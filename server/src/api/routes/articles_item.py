@@ -3,6 +3,9 @@
 о статье (GET) и её удаление автором (DELETE).
 """
 
+import json
+
+from flask import Response
 from flask.typing import ResponseReturnValue
 
 from ..decorators import log_request, safe_api
@@ -10,7 +13,7 @@ from ... import backend, config, log
 from ...db import article as article_db
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
-from ..schemas import ArticleItemResponse
+from ..schemas import ArticleItemResponse, CommentTreeNodeResponse
 from ..shared import (
     app,
     get_session,
@@ -48,6 +51,64 @@ register_contract(
 )
 
 
+def _push_comment_level(
+    stack: list[str | dict[str, object]], nodes: list[object]
+) -> None:
+    """Кладёт узлы одного уровня в стек в обратном порядке с разделителями `,`.
+
+    Args:
+        stack: рабочий стек итеративной JSON-сериализации.
+        nodes: список узлов комментариев текущего уровня.
+    """
+    for idx in range(len(nodes) - 1, -1, -1):
+        node = nodes[idx]
+        if not isinstance(node, dict):
+            raise TypeError("Comment node must be a dict")
+        if idx < len(nodes) - 1:
+            stack.append(",")
+        stack.append(node)
+
+
+def _dump_comment_tree_json(raw_roots: object) -> str:
+    """Итеративно валидирует узлы через `CommentTreeNodeResponse` и собирает JSON.
+
+    Ни `pydantic_core` (лимит ~255 уровней), ни `json.dumps` в Python 3.10
+    (лимит ~480 уровней при 2 фреймах на узел) не выдерживают глубокие ветки
+    комментариев. Поэтому каждый узел валидируется отдельно с `answers=[]`,
+    а итоговый JSON-массив собирается явным стеком без рекурсии.
+
+    Args:
+        raw_roots: список корневых узлов комментариев из `backend.get_article`.
+
+    Returns:
+        JSON-строка массива комментариев.
+    """
+    if not isinstance(raw_roots, list):
+        raise TypeError("Article comments must be a list")
+    parts: list[str] = ["["]
+    stack: list[str | dict[str, object]] = []
+    _push_comment_level(stack, raw_roots)
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            parts.append(item)
+            continue
+        raw_answers = item.get("answers")
+        if not isinstance(raw_answers, list):
+            raise TypeError("Comment node answers must be a list")
+        dumped = CommentTreeNodeResponse.model_validate(
+            {**item, "answers": []}
+        ).model_dump(mode="json", exclude_unset=True)
+        dumped.pop("answers")
+        # Убираем закрывающую `}` и дописываем `"answers":[` для детей из стека.
+        node_head = json.dumps(dumped, ensure_ascii=False)[:-1]
+        parts.append(f'{node_head},"answers":[')
+        stack.append("]}")
+        _push_comment_level(stack, raw_answers)
+    parts.append("]")
+    return "".join(parts)
+
+
 @app.route("/articles/<int:article_id>", methods=["GET"])
 @safe_api
 @log_request
@@ -75,9 +136,11 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             - preview (dict) — контент предпоказа (как было передано при публикации).
             - likes (int), dislikes (int), rating (int = likes - dislikes).
             - comments_count (int) — без удалённых комментариев.
-            - comments (list) — дерево комментариев статьи. Каждый узел: id, parent_id
-              (-1 у верхнего уровня), is_deleted, answers (вложенные ответы) и, только
-              у неудалённого комментария, author_username и text.
+            - comments (list) — дерево комментариев статьи (на каждом уровне
+              отсортированы от старых к новым: creation_date ASC, id ASC).
+              Каждый узел: id, parent_id (-1 у верхнего уровня), is_deleted,
+              answers (вложенные ответы) и, только у неудалённого комментария,
+              author_username и text.
             - is_liked (bool), is_disliked (bool) — лайкнул/дизлайкнул ли статью
               вызывающий.
             - tags (list[str]).
@@ -107,9 +170,15 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             raise RuntimeError("Unreachable")
 
         session.commit()
-        return ArticleItemResponse.model_validate({"article": article}).model_dump(
-            mode="json", exclude_unset=True
-        )
+        response_body = ArticleItemResponse.model_validate(
+            {"article": {**article, "comments": []}}
+        ).model_dump(mode="json", exclude_unset=True)
+        article_body = response_body["article"]
+        article_body.pop("comments")
+        comments_json = _dump_comment_tree_json(article["comments"])
+        article_head = json.dumps(article_body, ensure_ascii=False)[:-1]
+        payload_json = f'{{"article":{article_head},"comments":{comments_json}}}}}'
+        return Response(payload_json, status=200, content_type="application/json")
 
 
 @app.route("/articles/<int:article_id>", methods=["DELETE"])

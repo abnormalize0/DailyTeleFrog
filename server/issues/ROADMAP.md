@@ -53,7 +53,7 @@
 20. ~~[0006](done/0006-account-security.md) — усилить безопасность аккаунтов (защита refresh-токенов, отзыв чужого токена в `POST /auth/logout`, rate limiting).~~ *(выполнено)*
 21. ~~[0009](done/0009-subscription-blacklist-race.md) — исключить одновременную подписку и блокировку при параллельных запросах.~~ *(выполнено)*
 22. ~~[0019](done/0019-deleted-author-feed-filter-leak.md) — скрыть авторство удалённых аккаунтов в фильтрах ленты `GET /articles`.~~ *(выполнено)*
-23. [0013](0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.
+23. ~~[0013](done/0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.~~ *(выполнено)*
 24. [0044](0044-articles-filter-lists-max-items.md) — ограничить длину списочных фильтров в `GET /articles` (`max_items`), чтобы исключить `500` от лимита таблиц MySQL при большом числе `include_tags`.
 25. [0045](0045-auth-concurrency-tests-hardening.md) — добавить unit-тест `require_auth(lock_user=True)` и убрать зависимость от `time.sleep` в e2e-тестах гонок авторизации.
 
@@ -77,7 +77,7 @@
 
 33. [0056](0056-contract-first-openapi.md) — перевести REST API на подход Contract-First (Pydantic v2 + автогенерация `openapi.json`) *(первым пунктом этапа, чтобы дальнейшие изменения контракта сразу шли через схемы)*.
 34. ~~[0057](done/0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.~~ *(выполнено в рамках [0058](done/0058-escalate-open-reject-log-checks.md))*
-35. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
+35. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](done/0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
 36. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](0009-subscription-blacklist-race.md))*.
 37. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
 

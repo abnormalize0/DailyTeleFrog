@@ -2,8 +2,13 @@
 Этот файл служит для хранения тестов на API-методы пути /articles/{id}: GET и DELETE.
 """
 
-import requests
+import sys
 
+import requests
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from src.db import scheme
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
@@ -199,3 +204,101 @@ def test_articles_item_delete(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
+
+
+def test_articles_item_get_deep_comment_tree(
+    add_user: AddUser, add_article: AddArticle, db_engine: Engine
+) -> None:
+    author, _, _, _, author_token, _ = add_user()
+    article_id = add_article(author_token)
+    depth = 500
+    created_ids: list[int] = []
+
+    with Session(db_engine) as db_session:
+        parent_id: int | None = None
+        for idx in range(depth):
+            row = scheme.Comment(
+                article_id=article_id,
+                author_username=author,
+                text=f"reply_{idx}",
+                parent_id=parent_id,
+                creation_date=2_000_000 + idx,
+            )
+            db_session.add(row)
+            db_session.flush()
+            created_ids.append(row.id)
+            parent_id = row.id
+
+        # Второй корневой комментарий создан позже по id, но раньше по creation_date.
+        earlier_root = scheme.Comment(
+            article_id=article_id,
+            author_username=author,
+            text="earlier_root",
+            parent_id=None,
+            creation_date=1_000_000,
+        )
+        db_session.add(earlier_root)
+        db_session.flush()
+        earlier_root_id = earlier_root.id
+
+        # Два вложенных сиблинга с одинаковой creation_date (tie-breaker по id)
+        # и один удалённый комментарий (заглушка без текста и автора).
+        sibling_1 = scheme.Comment(
+            article_id=article_id,
+            author_username=author,
+            text="sibling_1",
+            parent_id=earlier_root_id,
+            creation_date=1_500_000,
+        )
+        sibling_2 = scheme.Comment(
+            article_id=article_id,
+            author_username=author,
+            text="sibling_2",
+            parent_id=earlier_root_id,
+            creation_date=1_500_000,
+        )
+        deleted_child = scheme.Comment(
+            article_id=article_id,
+            author_username=author,
+            text="deleted_child",
+            parent_id=earlier_root_id,
+            creation_date=1_600_000,
+            is_deleted=True,
+        )
+        db_session.add_all([sibling_1, sibling_2, deleted_child])
+        db_session.commit()
+        sibling_ids = [sibling_1.id, sibling_2.id, deleted_child.id]
+
+    answer = requests.get(
+        f"{LOCALHOST}/articles/{article_id}",
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer)
+    # Стандартный json.loads в Python 3.10 рекурсивен и тратит ~2 фрейма на
+    # уровень; повышаем лимит только на стороне тестового клиента для разбора.
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(2000)
+    try:
+        article_data = answer.json()["article"]
+    finally:
+        sys.setrecursionlimit(old_limit)
+    assert article_data["comments_count"] == depth + 3
+    comments = article_data["comments"]
+    assert [node["id"] for node in comments] == [earlier_root_id, created_ids[0]]
+
+    early_answers = comments[0]["answers"]
+    assert [node["id"] for node in early_answers] == sibling_ids
+    assert early_answers[2]["is_deleted"] is True
+    assert "text" not in early_answers[2]
+    assert "author_username" not in early_answers[2]
+
+    current = comments[1]
+    for level, expected_id in enumerate(created_ids):
+        assert current["id"] == expected_id
+        expected_parent = -1 if level == 0 else created_ids[level - 1]
+        assert current["parent_id"] == expected_parent
+        if level == depth - 1:
+            assert current["answers"] == []
+        else:
+            assert len(current["answers"]) == 1
+            current = current["answers"][0]

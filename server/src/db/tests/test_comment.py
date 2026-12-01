@@ -281,3 +281,162 @@ def test_username_case_insensitive_ownership(
     assert comment.is_disliked(session, comment_id, "reader")[1] is False
 
     assert not comment.delete(session, comment_id, "FROG").is_error
+
+
+def test_from_article_deep_branch_no_recursion_error(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    article_id = article.post(session, "t", {}, "author", {})
+    depth = 1100
+    parent_id: int | None = None
+    created_ids: list[int] = []
+
+    for idx in range(depth):
+        row = scheme.Comment(
+            article_id=article_id,
+            author_username="author",
+            text=f"c{idx}",
+            parent_id=parent_id,
+            creation_date=1000 + idx,
+        )
+        session.add(row)
+        session.flush()
+        created_ids.append(row.id)
+        parent_id = row.id
+
+    status, tree = comment.from_article(session, article_id)
+
+    assert not status.is_error
+    assert len(tree) == 1
+    current = tree[0]
+    for level, expected_id in enumerate(created_ids):
+        assert current["id"] == expected_id
+        expected_parent = -1 if level == 0 else created_ids[level - 1]
+        assert current["parent_id"] == expected_parent
+        answers_list = current["answers"]
+        assert isinstance(answers_list, list)
+        if level == depth - 1:
+            assert answers_list == []
+        else:
+            assert len(answers_list) == 1
+            current = answers_list[0]
+
+
+def test_from_article_orders_by_creation_date_then_id(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    article_id = article.post(session, "t", {}, "author", {})
+
+    # Создаём корни в порядке id, не совпадающем с creation_date,
+    # плюс два комментария с равной creation_date для проверки tie-breaker по id.
+    root_late = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="root_late",
+        parent_id=None,
+        creation_date=3000,
+    )
+    root_tie_1 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="root_tie_1",
+        parent_id=None,
+        creation_date=2000,
+    )
+    root_tie_2 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="root_tie_2",
+        parent_id=None,
+        creation_date=2000,
+    )
+    root_early = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="root_early",
+        parent_id=None,
+        creation_date=1000,
+    )
+    session.add_all([root_late, root_tie_1, root_tie_2, root_early])
+    session.flush()
+
+    ans_late = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="ans_late",
+        parent_id=root_early.id,
+        creation_date=5000,
+    )
+    ans_tie_1 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="ans_tie_1",
+        parent_id=root_early.id,
+        creation_date=4000,
+    )
+    ans_tie_2 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="ans_tie_2",
+        parent_id=root_early.id,
+        creation_date=4000,
+    )
+    ans_early = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="ans_early",
+        parent_id=root_early.id,
+        creation_date=3000,
+    )
+    session.add_all([ans_late, ans_tie_1, ans_tie_2, ans_early])
+    session.flush()
+
+    status, tree = comment.from_article(session, article_id)
+
+    assert not status.is_error
+    assert [node["id"] for node in tree] == [
+        root_early.id,
+        root_tie_1.id,
+        root_tie_2.id,
+        root_late.id,
+    ]
+    answers_list = tree[0]["answers"]
+    assert isinstance(answers_list, list)
+    assert [node["id"] for node in answers_list] == [
+        ans_early.id,
+        ans_tie_1.id,
+        ans_tie_2.id,
+        ans_late.id,
+    ]
+
+
+def test_from_article_empty_and_out_of_order_or_orphan_rows(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    empty_article_id = article.post(session, "empty", {}, "author", {})
+
+    status, empty_tree = comment.from_article(session, empty_article_id)
+    assert not status.is_error
+    assert empty_tree == []
+
+    # Дочерняя строка идёт раньше родительской;
+    # сирота (parent_id=999) не попадает в ветку.
+    rows = [
+        _row(3, parent_id=2),
+        _row(2, parent_id=1),
+        _row(1, parent_id=None),
+        _row(4, parent_id=999),
+    ]
+    answers_of_1 = comment.answers(1, rows)
+    assert [node["id"] for node in answers_of_1] == [2]
+    nested = answers_of_1[0]["answers"]
+    assert isinstance(nested, list)
+    assert [node["id"] for node in nested] == [3]
+
+    root_node = comment._tree_node(rows[2], rows)
+    root_answers = root_node["answers"]
+    assert isinstance(root_answers, list)
+    assert [node["id"] for node in root_answers] == [2]
