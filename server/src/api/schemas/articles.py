@@ -69,6 +69,16 @@ class ArticleCreateResponse(ApiResponseModel):
     article_id: int
 
 
+# Ограничение на число элементов в списочных фильтрах ленты GET /articles.
+# В MySQL 8 действует жёсткий лимит в 61 таблицу на join-блок (ER_TOO_MANY_TABLES,
+# код 1116), а каждый уникальный тег в include_tags добавляет отдельный
+# коррелированный EXISTS по article_tags
+# (см. src/db/article_feed.py::apply_include_filters).
+# Лимит 30 гарантированно укладывается в ограничение даже вместе с остальными
+# фильтрами, подписками и расчётом рейтинга.
+ARTICLE_FILTER_MAX_ITEMS = 30
+
+
 class ArticlesGetQuery(StrictQueryModel):
     """Query-параметры GET /articles."""
 
@@ -93,10 +103,22 @@ class ArticlesGetQuery(StrictQueryModel):
     lower_date: int | None = Field(default=None)
     upper_rating: int | None = Field(default=None)
     lower_rating: int | None = Field(default=None)
-    include_tags: list[str] = Field(default_factory=list)
-    exclude_tags: list[str] = Field(default_factory=list)
-    include_authors: list[str] = Field(default_factory=list)
-    exclude_authors: list[str] = Field(default_factory=list)
+    include_tags: list[str] = Field(
+        default_factory=list,
+        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+    )
+    exclude_tags: list[str] = Field(
+        default_factory=list,
+        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+    )
+    include_authors: list[str] = Field(
+        default_factory=list,
+        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+    )
+    exclude_authors: list[str] = Field(
+        default_factory=list,
+        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+    )
 
 
 class ArticlePreviewResponse(ApiResponseModel):

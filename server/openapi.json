@@ -334,6 +334,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 30,
             "title": "Exclude Authors",
             "type": "array"
           },
@@ -341,6 +342,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 30,
             "title": "Exclude Tags",
             "type": "array"
           },
@@ -348,6 +350,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 30,
             "title": "Include Authors",
             "type": "array"
           },
@@ -360,6 +363,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 30,
             "title": "Include Tags",
             "type": "array"
           },
@@ -1383,6 +1387,7 @@
               "items": {
                 "type": "string"
               },
+              "max_items": 30,
               "title": "Include Tags",
               "type": "array"
             },
@@ -1397,6 +1402,7 @@
               "items": {
                 "type": "string"
               },
+              "max_items": 30,
               "title": "Exclude Tags",
               "type": "array"
             },
@@ -1411,6 +1417,7 @@
               "items": {
                 "type": "string"
               },
+              "max_items": 30,
               "title": "Include Authors",
               "type": "array"
             },
@@ -1425,6 +1432,7 @@
               "items": {
                 "type": "string"
               },
+              "max_items": 30,
               "title": "Exclude Authors",
               "type": "array"
             },

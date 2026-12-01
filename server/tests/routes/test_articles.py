@@ -564,3 +564,74 @@ def test_articles_get_deleted_author_filters(
     )
     assert deleted_article in ids
     assert active_article not in ids
+
+
+def test_articles_get_filter_lists_max_items(
+    add_user: AddUser, add_article: AddArticle
+) -> None:
+    filter_fields = (
+        "include_tags",
+        "exclude_tags",
+        "include_authors",
+        "exclude_authors",
+    )
+
+    # Проверка, что ограничение max_items для фильтров отдаётся в OPTIONS.
+    get_schema = {
+        field["name"]: field
+        for field in requests.options(
+            LOCALHOST + ENDPOINT, timeout=REQUEST_TIMEOUT_S
+        ).json()["get"]
+    }
+    for field in filter_fields:
+        assert get_schema[field]["max_items"] == 30
+
+    # Проверка, что более 30 элементов (уникальных или с повторами) отклоняются с 422.
+    for field in filter_fields:
+        for values in ([f"v{i}" for i in range(31)], ["dup"] * 31):
+            answer = _get_articles({"indexes": 0, field: values})
+            assert_error(answer, "validation", "Wrong request parameters structure")
+            assert answer.json()["errors"] == [
+                {"pointer": f"/{field}", "detail": "must contain at most 30 items"}
+            ]
+
+    # Проверка, что ровно 30 уникальных тегов в include_tags находят статью в MySQL
+    # и не приводят к 500 (лимит таблиц MySQL в join-блоке).
+    author_username, _, _, _, author_token, _ = add_user()
+    _, _, _, _, reader_token, _ = add_user()
+    tags = [f"limit_tag_{i}" for i in range(30)]
+    article_id = add_article(author_token, tags=tags)
+
+    answer = _get_articles({"indexes": 0, "include_tags": tags})
+    assert article_id in _page_ids(answer)
+
+    # Проверка наихудшего по числу таблиц запроса: авторизованный пользователь с
+    # реальными подписками (чтобы MySQL не отсёк ветку как Impossible WHERE),
+    # сортировкой и границами по рейтингу, include_nonsub=false и 30 уникальными
+    # элементами в каждом из четырёх списочных фильтров.
+    sub_answer = requests.patch(
+        LOCALHOST + "/users/me",
+        json={"sub-tags": [tags[0]], "sub-users": [author_username]},
+        headers=auth_headers(reader_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(sub_answer, 204)
+
+    answer = _get_articles(
+        {
+            "indexes": 0,
+            "sort_column": "rating",
+            "upper_rating": 10,
+            "lower_rating": -10,
+            "include_nonsub": "false",
+            "include_tags": tags,
+            "exclude_tags": [f"ex_tag_{i}" for i in range(30)],
+            "include_authors": [
+                author_username,
+                *[f"in_author_{i}" for i in range(29)],
+            ],
+            "exclude_authors": [f"ex_author_{i}" for i in range(30)],
+        },
+        headers=auth_headers(reader_token),
+    )
+    assert article_id in _page_ids(answer)

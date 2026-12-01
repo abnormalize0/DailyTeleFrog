@@ -1104,3 +1104,36 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
 
     assert response is None
     assert data == {"indexes": [0, 1], "sort_column": "rating"}
+
+
+def test_parse_query_articles_filter_lists_max_items() -> None:
+    from src.api import schemas
+
+    filter_fields = (
+        "include_tags",
+        "exclude_tags",
+        "include_authors",
+        "exclude_authors",
+    )
+    options_by_name = {str(item["name"]): item for item in api_info.articles_get}
+    for field in filter_fields:
+        assert options_by_name[field].get("max_items") == 30
+
+    for field in filter_fields:
+        for values in ([f"v{i}" for i in range(31)], ["dup"] * 31):
+            query_str = "&".join(["indexes=0", *(f"{field}={v}" for v in values)])
+            with shared.app.test_request_context(f"/?{query_str}"):
+                parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+            assert parsed is None
+            assert response is not None
+            assert response.status_code == 422
+            assert response.get_json(force=True)["errors"] == [
+                {"pointer": f"/{field}", "detail": "must contain at most 30 items"}
+            ]
+
+        ok_query_str = "&".join(["indexes=0", *(f"{field}=v{i}" for i in range(30))])
+        with shared.app.test_request_context(f"/?{ok_query_str}"):
+            parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+        assert response is None
+        assert parsed is not None
+        assert len(getattr(parsed, field)) == 30
