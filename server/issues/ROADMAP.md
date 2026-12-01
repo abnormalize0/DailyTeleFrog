@@ -1,6 +1,6 @@
 # Порядок решения задач бэкенда
 
-Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0057`).
+Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0058`).
 
 **Принцип сортировки:** сначала ускорение тестов, расчистка мёртвого кода и базовые контракты слоёв и ошибок, чтобы не переписывать код и тесты дважды; затем валидация входных данных в уже едином формате; далее критичные баги корректности, гонок и безопасности; затем схема БД и производительность; после этого — улучшения API-контракта (требующие синхронизации с клиентом), продакшн-инфраструктура и в конце — новые продуктовые фичи.
 
@@ -76,7 +76,7 @@
 ## Этап 5. Улучшение API-контракта (требует синхронизации с клиентом)
 
 33. [0056](0056-contract-first-openapi.md) — перевести REST API на подход Contract-First (Pydantic v2 + автогенерация `openapi.json`) *(первым пунктом этапа, чтобы дальнейшие изменения контракта сразу шли через схемы)*.
-34. [0057](0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.
+34. ~~[0057](done/0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.~~ *(выполнено в рамках [0058](done/0058-escalate-open-reject-log-checks.md))*
 35. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
 36. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](0009-subscription-blacklist-race.md))*.
 37. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
@@ -120,5 +120,6 @@
 - ~~[0053](done/0053-remove-legacy-lint-suppressions.md) — Убрать legacy-подавления `# noqa` и `# type: ignore` (`8` директив).~~ *(выполнено)*
 - [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - ~~[0055](done/0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.~~ *(выполнено)*
+- ~~[0058](done/0058-escalate-open-reject-log-checks.md) — Эскалировать открытые записи `REJECT_LOG.md` в детерминированные проверки (включая [0057](done/0057-escalate-contract-schema-mismatch.md)) и зафиксировать неформализуемые записи.~~ *(выполнено)*
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

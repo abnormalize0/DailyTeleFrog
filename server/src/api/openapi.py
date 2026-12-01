@@ -48,13 +48,23 @@ def _flask_path_to_openapi(flask_path: str) -> tuple[str, list[dict[str, object]
     return _PATH_PARAM_RE.sub(_replace, flask_path), params
 
 
-def _rewrite_defs_refs(node: object, components: dict[str, object]) -> object:
+def _rewrite_defs_refs(
+    node: object,
+    components: dict[str, object],
+    *,
+    is_input: bool = False,
+) -> object:
     """Переносит `$defs` в `components/schemas` и переписывает `$ref` на него."""
     if isinstance(node, dict):
         defs = node.pop("$defs", None)
         if isinstance(defs, dict):
             for def_name, def_schema in defs.items():
-                components[def_name] = _rewrite_defs_refs(def_schema, components)
+                rewritten = _rewrite_defs_refs(
+                    def_schema, components, is_input=is_input
+                )
+                if isinstance(rewritten, dict):
+                    _normalize_schema_properties(rewritten, is_input=is_input)
+                components[def_name] = rewritten
         updated: dict[str, object] = {}
         for key, value in node.items():
             if (
@@ -65,10 +75,12 @@ def _rewrite_defs_refs(node: object, components: dict[str, object]) -> object:
                 ref_name = value[len("#/$defs/") :]
                 updated[key] = f"#/components/schemas/{ref_name}"
             else:
-                updated[key] = _rewrite_defs_refs(value, components)
+                updated[key] = _rewrite_defs_refs(value, components, is_input=is_input)
         return updated
     if isinstance(node, list):
-        return [_rewrite_defs_refs(item, components) for item in node]
+        return [
+            _rewrite_defs_refs(item, components, is_input=is_input) for item in node
+        ]
     return node
 
 
@@ -128,6 +140,21 @@ def _normalize_response_property(prop: dict[str, object]) -> dict[str, object]:
     return prop
 
 
+def _normalize_schema_properties(
+    schema: dict[str, object],
+    *,
+    is_input: bool = False,
+) -> None:
+    """Нормализует свойства JSON Schema для входных данных или ответа."""
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return
+    normalizer = _normalize_input_property if is_input else _normalize_response_property
+    schema["properties"] = {
+        k: normalizer(v) if isinstance(v, dict) else v for k, v in props.items()
+    }
+
+
 def _register_model_schema(
     model_cls: type[BaseModel],
     components: dict[str, object],
@@ -137,16 +164,9 @@ def _register_model_schema(
     """Добавляет JSON Schema модели в `components/schemas` и возвращает имя схемы."""
     schema_name = model_cls.__name__
     raw = model_cls.model_json_schema(ref_template="#/components/schemas/{model}")
-    cleaned = _rewrite_defs_refs(raw, components)
+    cleaned = _rewrite_defs_refs(raw, components, is_input=is_input)
     if isinstance(cleaned, dict):
-        if isinstance(cleaned.get("properties"), dict):
-            normalizer = (
-                _normalize_input_property if is_input else _normalize_response_property
-            )
-            cleaned["properties"] = {
-                k: normalizer(v) if isinstance(v, dict) else v
-                for k, v in cleaned["properties"].items()
-            }
+        _normalize_schema_properties(cleaned, is_input=is_input)
         components[schema_name] = cleaned
     return schema_name
 
@@ -181,6 +201,11 @@ def _build_query_parameters(
     return params
 
 
+def _format_error_titles(types: list[ErrorType]) -> str:
+    """Формирует детерминированно отсортированный список заголовков ошибок."""
+    return ", ".join(ERROR_HTTP_MAP[t][1] for t in sorted(types, key=lambda t: t.name))
+
+
 def _build_error_responses(contract: RouteContract) -> dict[str, dict[str, object]]:
     """Собирает словарь ответов с ошибками RFC 9457 для операции."""
     error_set = set(contract.error_types)
@@ -204,9 +229,7 @@ def _build_error_responses(contract: RouteContract) -> dict[str, dict[str, objec
             if ErrorType.InvalidParameters in types
             else "#/components/schemas/ProblemDetails"
         )
-        titles = ", ".join(
-            ERROR_HTTP_MAP[t][1] for t in sorted(types, key=lambda t: t.name)
-        )
+        titles = _format_error_titles(types)
         responses[str(http_code)] = {
             "description": titles,
             "content": {

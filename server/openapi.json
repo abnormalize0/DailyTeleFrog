@@ -680,16 +680,8 @@
             "type": "array"
           },
           "author_username": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Author Username"
+            "title": "Author Username",
+            "type": "string"
           },
           "id": {
             "title": "Id",
@@ -704,16 +696,8 @@
             "type": "integer"
           },
           "text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Text"
+            "title": "Text",
+            "type": "string"
           }
         },
         "required": [
