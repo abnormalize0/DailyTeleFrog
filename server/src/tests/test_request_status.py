@@ -7,7 +7,7 @@
 import subprocess
 import sys
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
 import pytest
 
@@ -50,22 +50,22 @@ def test_status_is_error() -> None:
 )
 def test_status_init_rejects_non_status_type(bad_status_type: object) -> None:
     with pytest.raises(TypeError, match="StatusType"):
-        Status(bad_status_type)  # type: ignore[arg-type]
+        Status(cast(StatusType, bad_status_type))
 
 
 def test_status_init_requires_error_type_for_error() -> None:
     with pytest.raises(TypeError, match="ErrorType"):
         Status(StatusType.ERROR, msg="Missing")
     with pytest.raises(TypeError, match="ErrorType"):
-        Status(StatusType.ERROR, "not-found", msg="Missing")  # type: ignore[arg-type]
+        Status(StatusType.ERROR, cast(ErrorType, "not-found"), msg="Missing")
     with pytest.raises(TypeError, match="ErrorType"):
-        Status.error("not-found", "Missing")  # type: ignore[arg-type]
+        Status.error(cast(ErrorType, "not-found"), "Missing")
 
 
 @pytest.mark.parametrize("bad_msg", [None, 123])
 def test_status_error_rejects_non_str_msg(bad_msg: object) -> None:
     with pytest.raises(TypeError, match="msg must be a str"):
-        Status.error(ErrorType.NotFound, bad_msg)  # type: ignore[arg-type]
+        Status.error(ErrorType.NotFound, cast(str, bad_msg))
 
 
 @pytest.mark.parametrize("blank_msg", ["", "   ", "\n\t"])
@@ -79,7 +79,7 @@ def test_status_error_rejects_non_list_errors() -> None:
         Status.error(
             ErrorType.InvalidParameters,
             "Bad",
-            errors="oops",  # type: ignore[arg-type]
+            errors=cast(list[dict[str, str]], "oops"),
         )
 
 
@@ -105,7 +105,7 @@ def test_status_invalid_parameters_requires_valid_errors(bad_errors: object) -> 
         Status.error(
             ErrorType.InvalidParameters,
             "Bad",
-            errors=bad_errors,  # type: ignore[arg-type]
+            errors=cast(list[dict[str, str]], bad_errors),
         )
 
 

@@ -36,8 +36,11 @@ request_status.py).
 
 import os
 
-from . import api_info, shared
-from . import routes  # noqa: F401  (импорт триггерит регистрацию @app.route)
+from . import api_info, routes, shared
+
+# Явный реэкспорт `routes` сохраняет side-effect импорт маршрутов видимым для
+# статических AST-проверок (`cycle_check.py`, `import-linter`) без директив подавления.
+__all__ = ["routes", "run_server"]
 
 api_info.register_options_routes(shared.app)
 

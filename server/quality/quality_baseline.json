@@ -12,16 +12,6 @@
       "BLE001": 1
     }
   },
-  "suppressions": {
-    "src/api/api.py": {
-      "noqa": 1
-    },
-    "src/api/tests/test_api_info.py": {
-      "noqa": 1
-    },
-    "src/tests/test_request_status.py": {
-      "type-ignore": 6
-    }
-  },
+  "suppressions": {},
   "vulture": {}
 }

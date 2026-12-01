@@ -3,11 +3,13 @@
 обработчиков `OPTIONS` в `src/api/api_info.py`, а также формата ответов `OPTIONS`.
 """
 
+import importlib
 import re
 
-# Импорт `src.api.api` регистрирует все маршруты из `src/api/routes/` на `shared.app`.
-import src.api.api  # noqa: F401
 from src.api import shared
+
+# Импорт `src.api.api` регистрирует все маршруты из `src/api/routes/` на `shared.app`.
+importlib.import_module("src.api.api")
 
 
 def test_routes_and_options_are_in_sync() -> None:
