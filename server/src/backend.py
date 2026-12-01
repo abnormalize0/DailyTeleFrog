@@ -2,6 +2,7 @@
 Этот файл хранит логику выполнения запросов, не связанную с изменениями в БД.
 """
 
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import json
 
 from sqlalchemy.orm import Session
@@ -10,10 +11,27 @@ from .db import user, article, comment, auth, rows
 from . import config
 from . import request_status
 
+_Accessor = Callable[[], tuple[request_status.Status, object]]
+_StatusDict = tuple[request_status.Status, dict[str, object] | None]
+_FilterMap = Mapping[str, Sequence[str]]
 
-def get_article(
-    session: Session, article_id: int, username: str | None
-) -> tuple[request_status.Status, dict | None]:
+
+def _collect_fields(
+    accessors: Mapping[str, _Accessor],
+    keys: Iterable[str],
+    data: dict[str, object],
+) -> _StatusDict:
+    """Вызывает аксессоры для выбранных ключей и возвращает (Status, data)."""
+    for key in keys:
+        if key not in accessors:
+            continue
+        status, data[key] = accessors[key]()
+        if status.is_error:
+            return status, None
+    return request_status.Status.ok(), data
+
+
+def get_article(session: Session, article_id: int, username: str | None) -> _StatusDict:
     """Собирает полную информацию о статье для страницы статьи.
 
     Args:
@@ -28,15 +46,15 @@ def get_article(
             - ERROR и `None` — если статья или связанные данные не найдены.
     """
     status, article_info = article.get(session, article_id)
-    if status.is_error:
+    if status.is_error or article_info is None:
         return status, None
 
-    data = {
+    data: dict[str, object] = {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
         "body": json.loads(article_info.body),
     }
-    accessors = {
+    accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
         "preview": lambda: article.preview(session, article_id),
         "likes": lambda: article.likes_count(session, article_id),
@@ -48,20 +66,15 @@ def get_article(
         "is_disliked": lambda: article.is_disliked(session, article_id, username),
         "tags": lambda: article.tags(session, article_id),
     }
-    for key, accessor in accessors.items():
-        status, data[key] = accessor()
-        if status.is_error:
-            return status, None
-
-    return request_status.Status.ok(), data
+    return _collect_fields(accessors, accessors, data)
 
 
 def post_article(
     session: Session,
     author: str,
     title: str,
-    body: dict,
-    preview: dict,
+    body: Mapping[str, object],
+    preview: Mapping[str, object],
     tags: list[str],
 ) -> tuple[request_status.Status, int | None]:
     """Публикует новую статью и создает её теги.
@@ -89,7 +102,7 @@ def post_article(
 
 
 def update_user_info(
-    session: Session, username: str, data: dict
+    session: Session, username: str, data: Mapping[str, str | list[str]]
 ) -> request_status.Status:
     """Обновляет только те поля пользователя, что переданы в data.
 
@@ -115,14 +128,18 @@ def update_user_info(
         "sub-users": user.sub_user,
         "blocked-users": user.block_user,
     }
-    for key in data:
+    for key, raw_value in data.items():
         if key in single_value_updaters:
-            status = single_value_updaters[key](session, username, data[key])
+            if not isinstance(raw_value, str):
+                raise TypeError(f"Expected str for {key}")
+            status = single_value_updaters[key](session, username, raw_value)
             if status.is_error:
                 return status
         elif key in list_value_updaters:
+            if not isinstance(raw_value, list):
+                raise TypeError(f"Expected list for {key}")
             updater = list_value_updaters[key]
-            for value in data[key]:
+            for value in raw_value:
                 status = updater(session, username, value)
                 if status.is_error:
                     return status
@@ -175,8 +192,8 @@ def delete_user(
 
 
 def login(
-    session: Session, parameters: dict
-) -> tuple[request_status.Status, dict | None]:
+    session: Session, parameters: Mapping[str, str]
+) -> tuple[request_status.Status, dict[str, str] | None]:
     """Проверяет пароль пользователя и выпускает пару токенов авторизации.
 
     Args:
@@ -217,7 +234,7 @@ def login(
 
 def refresh_session(
     session: Session, refresh_token: str
-) -> tuple[request_status.Status, dict | None]:
+) -> tuple[request_status.Status, dict[str, str] | None]:
     """Выпускает новую пару токенов взамен действующего refresh token (ротация).
 
     Args:
@@ -231,14 +248,14 @@ def refresh_session(
             - InvalidToken и `None` — если refresh_token не найден или истёк.
     """
     status, username = auth.resolve_refresh_token(session, refresh_token)
-    if status.is_error:
+    if status.is_error or username is None:
         return status, None
     # Блокируем строку пользователя и перепроверяем токен уже под блокировкой:
     # при READ COMMITTED повторное чтение видит коммиты параллельных refresh,
     # logout-all, смены пароля и удаления аккаунта, которые завершились до нас.
     rows.lock_user(session, username)
     status, username = auth.resolve_refresh_token(session, refresh_token)
-    if status.is_error:
+    if status.is_error or username is None:
         return status, None
     auth.delete_expired_tokens(session, username)
     auth.revoke_refresh_token(session, refresh_token)
@@ -364,7 +381,7 @@ def add_comment(
 
 def get_comment_data(
     session: Session, comment_id: int, username: str | None, requested_data: list[str]
-) -> tuple[request_status.Status, dict | None]:
+) -> _StatusDict:
     """Собирает выбранные поля данных о комментарии.
 
     Args:
@@ -388,7 +405,7 @@ def get_comment_data(
     # False, и без неё GET только этих полей вернул бы 200 вместо 404.
     if comment.is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
-    accessors = {
+    accessors: dict[str, _Accessor] = {
         "likes": lambda: comment.likes_count(session, comment_id),
         "dislikes": lambda: comment.dislikes_count(session, comment_id),
         "rating": lambda: comment.rating(session, comment_id),
@@ -396,19 +413,13 @@ def get_comment_data(
         "is_liked": lambda: comment.is_liked(session, comment_id, username),
         "is_disliked": lambda: comment.is_disliked(session, comment_id, username),
     }
-    data = {}
-    for key in requested_data:
-        if key not in accessors:
-            continue
-        status, data[key] = accessors[key]()
-        if status.is_error:
-            return status, None
-    return request_status.Status.ok(), data
+    data: dict[str, object] = {}
+    return _collect_fields(accessors, requested_data, data)
 
 
 def get_article_data(
     session: Session, article_id: int, username: str | None, requested_data: list[str]
-) -> tuple[request_status.Status, dict | None]:
+) -> _StatusDict:
     """Собирает выбранные поля данных о статье.
 
     Args:
@@ -438,11 +449,11 @@ def get_article_data(
             Кортеж (`Status`, int): OK и дата создания, либо NotFound и `None`.
         """
         status, article_info = article.get(session, article_id)
-        if status.is_error:
+        if status.is_error or article_info is None:
             return status, None
         return status, article_info.creation_date
 
-    accessors = {
+    accessors: dict[str, _Accessor] = {
         "likes": lambda: article.likes_count(session, article_id),
         "dislikes": lambda: article.dislikes_count(session, article_id),
         "rating": lambda: article.rating(session, article_id),
@@ -452,19 +463,13 @@ def get_article_data(
         "is_liked": lambda: article.is_liked(session, article_id, username),
         "is_disliked": lambda: article.is_disliked(session, article_id, username),
     }
-    data = {}
-    for key in requested_data:
-        if key not in accessors:
-            continue
-        status, data[key] = accessors[key]()
-        if status.is_error:
-            return status, None
-    return request_status.Status.ok(), data
+    data: dict[str, object] = {}
+    return _collect_fields(accessors, requested_data, data)
 
 
 def get_user_data(
     session: Session, username: str, requested_data: list[str]
-) -> tuple[request_status.Status, dict | None]:
+) -> _StatusDict:
     """Собирает выбранные поля данных о пользователе.
 
     Args:
@@ -477,7 +482,7 @@ def get_user_data(
     Returns:
         Кортеж (`Status`, dict) — OK и словарь с запрошенными полями.
     """
-    accessors = {
+    accessors: dict[str, _Accessor] = {
         "avatar": lambda: user.get_avatar(session, username),
         "name_history": lambda: user.get_name_history(session, username),
         "sub_tags": lambda: user.get_sub_tag(session, username),
@@ -490,19 +495,13 @@ def get_user_data(
         "creation_date": lambda: user.get_creation_date(session, username),
         "rating": lambda: user.get_rating(session, username),
     }
-    data = {}
-    for key in requested_data:
-        if key not in accessors:
-            continue
-        status, data[key] = accessors[key]()
-        if status.is_error:
-            return status, None
-    return request_status.Status.ok(), data
+    data: dict[str, object] = {}
+    return _collect_fields(accessors, requested_data, data)
 
 
 def get_article_preview(
     session: Session, article_id: int, username: str | None
-) -> tuple[request_status.Status, dict | None]:
+) -> _StatusDict:
     """Собирает превью статьи для ленты.
 
     Args:
@@ -517,15 +516,15 @@ def get_article_preview(
         comments_count, tags, is_liked, is_disliked).
     """
     status, article_info = article.get(session, article_id)
-    if status.is_error:
+    if status.is_error or article_info is None:
         return status, None
 
-    data = {
+    data: dict[str, object] = {
         "id": article_id,
         "title": article_info.title,
         "creation_date": article_info.creation_date,
     }
-    accessors = {
+    accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
         "preview_content": lambda: article.preview(session, article_id),
         "likes": lambda: article.likes_count(session, article_id),
@@ -536,12 +535,7 @@ def get_article_preview(
         "is_liked": lambda: article.is_liked(session, article_id, username),
         "is_disliked": lambda: article.is_disliked(session, article_id, username),
     }
-    for key, accessor in accessors.items():
-        status, data[key] = accessor()
-        if status.is_error:
-            return status, None
-
-    return request_status.Status.ok(), data
+    return _collect_fields(accessors, accessors, data)
 
 
 def pages_get(
@@ -551,10 +545,10 @@ def pages_get(
     include_nonsub: bool,
     sort_column: str,
     sort_direction: str,
-    include: dict,
-    exclude: dict,
-    bounds: dict,
-) -> tuple[request_status.Status, dict | None]:
+    include: _FilterMap,
+    exclude: _FilterMap,
+    bounds: Mapping[str, int | float | None],
+) -> tuple[request_status.Status, dict[int, list[dict[str, object]]] | None]:
     """Собирает страницы ленты статей с превью каждой статьи.
 
     Args:
@@ -583,16 +577,16 @@ def pages_get(
         bounds,
     )
 
-    pages = {}
+    pages: dict[int, list[dict[str, object]]] = {}
     # Дедупликация сохраняет порядок первого появления, чтобы повторные индексы
     # не вызывали лишние SQL-запросы для одной и той же страницы.
     for index in dict.fromkeys(indexes):
         start = index * config.articles_per_page
         end = start + config.articles_per_page
-        previews = []
+        previews: list[dict[str, object]] = []
         for article_id in article_ids[start:end]:
             status, preview = get_article_preview(session, article_id, username)
-            if status.is_error:
+            if status.is_error or preview is None:
                 return status, None
             previews.append(preview)
         pages[index] = previews

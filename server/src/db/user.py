@@ -7,13 +7,15 @@ from . import scheme
 from .rows import add_if_missing
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
-from typing import Any
+from typing import TypeVar
 import hashlib
 import hmac
 import os
 import time
 
 from .. import request_status
+
+_T = TypeVar("_T")
 
 # PBKDF2-HMAC-SHA256 — хеш пароля из стандартной библиотеки (hashlib), без
 # сторонней зависимости (bcrypt/argon2 не в stdlib). 600 000 итераций — текущая
@@ -241,9 +243,8 @@ def get_username_by_email(session: Session, email: str) -> str | None:
     Returns:
         username (str), либо `None`, если пользователь с таким email не найден.
     """
-    return (
-        session.query(scheme.User.username).where(scheme.User.email == email).scalar()
-    )
+    row = session.query(scheme.User.username).where(scheme.User.email == email).first()
+    return None if row is None else row[0]
 
 
 def authenticate(
@@ -287,12 +288,12 @@ def authenticate(
     """
     if bool(username) == bool(email):
         raise ValueError("Specify exactly one of username or email")
-    row = None
-    email_matches = False
+    auth_username: str | None = None
+    stored_hash = _DUMMY_PASSWORD_HASH
     if username:
         target_username = username.lower()
         if not is_user_not_exist(session=session, username=target_username):
-            row = (
+            user_row = (
                 session.query(scheme.User.username, scheme.User.password)
                 .where(
                     scheme.User.username == target_username,
@@ -301,7 +302,8 @@ def authenticate(
                 .with_for_update(read=not for_update)
                 .first()
             )
-            email_matches = True
+            if user_row is not None:
+                auth_username, stored_hash = user_row.username, user_row.password
     else:
         # Сначала находим username без блокировки, а блокируем строго по PRIMARY KEY
         # без email в WHERE: иначе оптимизатор пошёл бы по индексу email (email ->
@@ -312,7 +314,7 @@ def authenticate(
             .scalar()
         )
         if found_username is not None:
-            row = (
+            email_row = (
                 session.query(
                     scheme.User.username,
                     scheme.User.password,
@@ -325,16 +327,15 @@ def authenticate(
                 .with_for_update(read=not for_update)
                 .first()
             )
-            email_matches = bool(row is not None and row.email_matches)
+            if email_row is not None and email_row.email_matches:
+                auth_username = email_row.username
+                stored_hash = email_row.password
     # Запускаем PBKDF2 даже при отсутствии пользователя или его удалении, чтобы
     # время ответа не раскрывало существование аккаунта (timing-атака).
-    stored_hash = (
-        row.password if row is not None and email_matches else _DUMMY_PASSWORD_HASH
-    )
     password_ok = _verify_password(password, stored_hash)
-    if row is None or not email_matches or not password_ok:
+    if auth_username is None or not password_ok:
         return request_status.Status.ok(), None
-    return request_status.Status.ok(), row.username.lower()
+    return request_status.Status.ok(), auth_username.lower()
 
 
 def check_password(
@@ -716,16 +717,15 @@ def get_rating(
     username = username.lower()
     if is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
-    user_articles = (
-        session.query(scheme.Article.id)
+    user_articles = [
+        row[0]
+        for row in session.query(scheme.Article.id)
         .where(
             scheme.Article.author_username == username,
             scheme.Article.is_deleted.is_(False),
         )
         .all()
-    )
-    user_articles = [row[0] for row in user_articles]
-
+    ]
     article_likes = (
         session.query(scheme.ArticleLike)
         .where(scheme.ArticleLike.article_id.in_(user_articles))
@@ -736,8 +736,9 @@ def get_rating(
         .where(scheme.ArticleDislike.article_id.in_(user_articles))
         .count()
     )
-    user_comments = (
-        session.query(scheme.Comment.id)
+    user_comments = [
+        row[0]
+        for row in session.query(scheme.Comment.id)
         .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
         .where(
             scheme.Comment.author_username == username,
@@ -745,8 +746,7 @@ def get_rating(
             scheme.Article.is_deleted.is_(False),
         )
         .all()
-    )
-    user_comments = [row[0] for row in user_comments]
+    ]
     comment_likes = (
         session.query(scheme.CommentLike)
         .where(scheme.CommentLike.comment_id.in_(user_comments))
@@ -764,8 +764,8 @@ def get_rating(
 
 
 def _get_user_field(
-    session: Session, username: str, column: InstrumentedAttribute
-) -> tuple[request_status.Status, Any]:
+    session: Session, username: str, column: InstrumentedAttribute[_T]
+) -> tuple[request_status.Status, _T | None]:
     """Возвращает значение одной колонки пользователя.
 
     Args:
@@ -781,16 +781,16 @@ def _get_user_field(
     username = username.lower()
     if is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
-    value = session.query(column).where(scheme.User.username == username).scalar()
-    return request_status.Status.ok(), value
+    row = session.query(column).where(scheme.User.username == username).first()
+    return request_status.Status.ok(), (None if row is None else row[0])
 
 
 def _get_user_list_field(
     session: Session,
     username: str,
-    column: InstrumentedAttribute,
-    where_column: InstrumentedAttribute,
-) -> tuple[request_status.Status, list | None]:
+    column: InstrumentedAttribute[_T],
+    where_column: InstrumentedAttribute[str],
+) -> tuple[request_status.Status, list[_T] | None]:
     """Возвращает список значений одной колонки таблицы, связанной с пользователем.
 
     Args:
@@ -922,7 +922,7 @@ def get_sub_user(
         scheme.UserSubscription.subscribed_user,
         scheme.UserSubscription.username,
     )
-    if status.is_error:
+    if status.is_error or users is None:
         return status, None
     return status, [name.lower() for name in users]
 
@@ -947,7 +947,7 @@ def get_blacklist_user(
         scheme.UserBlacklist.blocked_user,
         scheme.UserBlacklist.username,
     )
-    if status.is_error:
+    if status.is_error or users is None:
         return status, None
     return status, [name.lower() for name in users]
 
@@ -1015,7 +1015,7 @@ def get_creation_date(
 
 def preview(
     session: Session, username: str
-) -> tuple[request_status.Status, dict | None]:
+) -> tuple[request_status.Status, dict[str, object] | None]:
     """Собирает краткое превью пользователя (avatar, nickname, description, username).
 
     Args:
@@ -1046,7 +1046,7 @@ def preview(
     if row.is_deleted:
         return request_status.Status.ok(), {"is_deleted": True}
 
-    user_preview = {
+    user_preview: dict[str, object] = {
         "avatar": row.avatar,
         "nickname": row.nickname,
         "description": row.description,

@@ -295,7 +295,10 @@ def remove_dislike(
     return request_status.Status.ok()
 
 
-def _tree_node(comment: Row, comments: list) -> dict:
+_CommentRow = Row[str, int, int | None, str, bool]
+
+
+def _tree_node(comment: _CommentRow, comments: list[_CommentRow]) -> dict[str, object]:
     """Строит узел дерева комментариев вместе с его ответами.
 
     Args:
@@ -306,7 +309,7 @@ def _tree_node(comment: Row, comments: list) -> dict:
         dict с id, parent_id, is_deleted и answers. Автор и текст есть только у
         неудалённого комментария: заглушка лишь сохраняет ветку ответов.
     """
-    node = {
+    node: dict[str, object] = {
         "id": comment.id,
         # -1 наружу для комментария верхнего уровня — см. scheme.Comment.parent_id.
         "parent_id": -1 if comment.parent_id is None else comment.parent_id,
@@ -323,7 +326,7 @@ def _tree_node(comment: Row, comments: list) -> dict:
     return node
 
 
-def answers(id: int, comments: list) -> list:
+def answers(id: int, comments: list[_CommentRow]) -> list[dict[str, object]]:
     """Рекурсивно строит дерево прямых и вложенных ответов на комментарий id.
 
     Args:
@@ -334,14 +337,12 @@ def answers(id: int, comments: list) -> list:
         Дерево ответов (list[dict]). Без `Status`: результат вкладывается прямо
         в JSON-ответ, а ошибиться здесь нечему, данные уже прочитаны.
     """
-    return [
-        _tree_node(comment, comments) for comment in comments if comment.parent_id == id
-    ]
+    return [_tree_node(c, comments) for c in comments if c.parent_id == id]
 
 
 def from_article(
     session: Session, article_id: int
-) -> tuple[request_status.Status, list]:
+) -> tuple[request_status.Status, list[dict[str, object]]]:
     """Строит дерево комментариев статьи.
 
     Args:
@@ -368,7 +369,6 @@ def from_article(
         for comment in comments
         if comment.parent_id is None
     ]
-
     return request_status.Status.ok(), sorted_comments
 
 

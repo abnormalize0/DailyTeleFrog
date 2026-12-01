@@ -12,7 +12,7 @@
 | Циклические импорты `src/` | 0 | 0 | Строго (без baseline) |
 | `vulture` (мёртвый код, `>= 60%`) | 0 | 0 | Сравнение с baseline (Flask-декораторы и `cors` в whitelist) |
 | `ruff` (линтер + `C901 <= 10`) | 1 | 1 | Рост в файле запрещён |
-| `mypy --strict` | 390 | 56 | Рост в файле запрещён |
+| `mypy --strict` | 273 | 31 | Рост в файле запрещён |
 | Размер файлов (`> 400` строк) | 4 файла | 4 | Рост сверх baseline запрещён |
 | Директивы подавления (`# noqa`, `# type: ignore`) | 8 | 3 | Новые директивы запрещены |
 
@@ -23,7 +23,7 @@
 ### 1. Файлы сверх лимита `400` строк (`4` файла в `src/`)
 - `src/db/user.py`: **1056** строк
 - `src/db/article.py`: **579** строк
-- `src/backend.py`: **599** строк
+- `src/backend.py`: **593** строк
 - `src/db/comment.py`: **555** строк
 
 ### 2. Сложность и заметные предупреждения `ruff` (`1` всего)
@@ -32,15 +32,14 @@
 Оставшиеся точки внимания:
 - **Широкий `except Exception` (`BLE001`, `1`):** `src/log.py` (верхнеуровневая граница `@safe_api`).
 
-### 3. Строгая типизация `mypy --strict` (`390` всего)
+### 3. Строгая типизация `mypy --strict` (`273` всего, только в тестах)
 Основные категории:
-- `type-arg`: 227 (непараметризованные `dict`, `list`, `tuple`, `Status` и т.п.)
-- `arg-type`: 67
-- `no-any-return`: 28
-- `union-attr`: 27
-- `explicit-any` (`disallow_any_explicit`): 11 (`src/log.py` — 4, `tests/helpers.py` — 4, `src/db/user.py` — 1, `src/conftest.py` — 1, `tests/conftest.py` — 1)
-- `attr-defined`: 8 (обращения к полям/атрибутам без явных типов)
-- Остальные (`assignment`, `no-untyped-call`, `operator`, `index`, `var-annotated`, `misc`, `call-overload`, `return-value`): 22
+- `type-arg`: 184 (непараметризованные `dict`, `list`, `Callable` и т.п.)
+- `arg-type`: 51
+- `union-attr`: 17
+- `explicit-any` (`disallow_any_explicit`): 6 (`tests/helpers.py` — 4, `src/conftest.py` — 1, `tests/conftest.py` — 1)
+- `attr-defined`: 4
+- Остальные (`operator`, `index`, `no-any-return`, `var-annotated`): 11
 
 ### 4. Существующие директивы подавления (`8` штук в `3` файлах)
 - `src/tests/test_request_status.py`: `6` × `# type: ignore[arg-type]` (намеренная передача невалидных типов в негативных unit-тестах)

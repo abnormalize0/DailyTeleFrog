@@ -113,7 +113,9 @@ def resolve_refresh_token(
 
 
 def _resolve_token(
-    session: Session, model: type, token: str
+    session: Session,
+    model: type[scheme.AccessToken | scheme.RefreshToken],
+    token: str,
 ) -> tuple[request_status.Status, str | None]:
     """Общая проверка для AccessToken/RefreshToken: токен найден, не истёк, а
     аккаунт владельца не помечен удалённым.

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from . import scheme
 
 
-def add_if_missing(session: Session, model: type, **columns: str) -> None:
+def add_if_missing(session: Session, model: type, **columns: str | int) -> None:
     """Добавляет строку таблицы со связью или историей, если её ещё нет.
 
     Для клиента повтор не ошибка: PUT и PATCH описывают нужное состояние, и оно уже

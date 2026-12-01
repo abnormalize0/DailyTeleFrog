@@ -6,10 +6,15 @@
 from . import article_feed, scheme
 from .rows import add_if_missing, lock_user_reactions
 from .. import request_status
+from collections.abc import Mapping, Sequence
 import json
 import time
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+
+_JsonMap = Mapping[str, object]
+_FilterMap = Mapping[str, Sequence[str]]
+_StatusInt = tuple[request_status.Status, int | None]
 
 
 def is_article_not_exist(session: Session, article_id: int) -> bool:
@@ -32,7 +37,9 @@ def is_article_not_exist(session: Session, article_id: int) -> bool:
     return article is None
 
 
-def post(session: Session, title: str, body: dict, author: str, preview: dict) -> int:
+def post(
+    session: Session, title: str, body: _JsonMap, author: str, preview: _JsonMap
+) -> int:
     """Создает статью и её предпоказ.
 
     Args:
@@ -56,11 +63,12 @@ def post(session: Session, title: str, body: dict, author: str, preview: dict) -
     )
     session.add(article)
     session.flush()
-    article_preview = scheme.ArticlePreview(
-        article_id=article.id,
-        preview_content=json.dumps(preview, ensure_ascii=False),
+    session.add(
+        scheme.ArticlePreview(
+            article_id=article.id,
+            preview_content=json.dumps(preview, ensure_ascii=False),
+        )
     )
-    session.add(article_preview)
     session.flush()
     return article.id
 
@@ -150,9 +158,7 @@ def is_liked(
             - OK и `True`/`False` — лайкнул ли username статью.
             - OK и `False` — если статья не существует.
     """
-    if is_article_not_exist(session, article_id):
-        return request_status.Status.ok(), False
-    if username is None:
+    if username is None or is_article_not_exist(session, article_id):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -182,9 +188,7 @@ def is_disliked(
             - OK и `True`/`False` — дизлайкнул ли username статью.
             - OK и `False` — если статья не существует.
     """
-    if is_article_not_exist(session, article_id):
-        return request_status.Status.ok(), False
-    if username is None:
+    if username is None or is_article_not_exist(session, article_id):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -233,9 +237,7 @@ def _count_dislikes(session: Session, article_id: int) -> int:
     )
 
 
-def likes_count(
-    session: Session, article_id: int
-) -> tuple[request_status.Status, int | None]:
+def likes_count(session: Session, article_id: int) -> _StatusInt:
     """Считает количество лайков статьи.
 
     Args:
@@ -252,9 +254,7 @@ def likes_count(
     return request_status.Status.ok(), _count_likes(session, article_id)
 
 
-def dislikes_count(
-    session: Session, article_id: int
-) -> tuple[request_status.Status, int | None]:
+def dislikes_count(session: Session, article_id: int) -> _StatusInt:
     """Считает количество дизлайков статьи.
 
     Args:
@@ -271,9 +271,7 @@ def dislikes_count(
     return request_status.Status.ok(), _count_dislikes(session, article_id)
 
 
-def rating(
-    session: Session, article_id: int
-) -> tuple[request_status.Status, int | None]:
+def rating(session: Session, article_id: int) -> _StatusInt:
     """Вычисляет рейтинг статьи (лайки минус дизлайки).
 
     Args:
@@ -293,9 +291,7 @@ def rating(
     return request_status.Status.ok(), rating_value
 
 
-def comments_count(
-    session: Session, article_id: int
-) -> tuple[request_status.Status, int | None]:
+def comments_count(session: Session, article_id: int) -> _StatusInt:
     """Считает количество комментариев статьи, не считая удалённые: заглушка
     нужна только для сохранения ветки ответов.
 
@@ -345,7 +341,7 @@ def get(
 
 def preview(
     session: Session, article_id: int
-) -> tuple[request_status.Status, dict | None]:
+) -> tuple[request_status.Status, dict[str, object] | None]:
     """Возвращает содержимое предпоказа статьи.
 
     Args:
@@ -359,12 +355,16 @@ def preview(
     """
     if is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
-    preview = (
+    preview_raw = (
         session.query(scheme.ArticlePreview.preview_content)
         .where(scheme.ArticlePreview.article_id == article_id)
         .scalar()
     )
-    return request_status.Status.ok(), json.loads(preview)
+    if preview_raw is None:
+        return request_status.not_found("article with id", article_id), None
+    if not isinstance(loaded := json.loads(preview_raw), dict):
+        raise TypeError("Article preview must be a JSON object")
+    return request_status.Status.ok(), loaded
 
 
 def tags(
@@ -542,9 +542,9 @@ def pages_get(
     include_nonsub: bool,
     sort_column: str,
     sort_direction: str,
-    include: dict,
-    exclude: dict,
-    bounds: dict,
+    include: _FilterMap,
+    exclude: _FilterMap,
+    bounds: Mapping[str, int | float | None],
 ) -> list[int]:
     """Строит отсортированный и отфильтрованный список id статей для ленты.
 

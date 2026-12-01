@@ -29,7 +29,7 @@ ERROR_HTTP_MAP: dict[ErrorType, tuple[str, str, int]] = {
 }
 
 
-def problem_details(status: Status) -> dict:
+def problem_details(status: Status) -> dict[str, object]:
     """Собирает тело ответа с ошибкой в формате Problem Details (RFC 9457).
 
     Args:
@@ -43,7 +43,7 @@ def problem_details(status: Status) -> dict:
     if status.error_type is None:
         raise ValueError("OK status does not have Problem Details")
     slug, title, http_code = ERROR_HTTP_MAP[status.error_type]
-    problem = {
+    problem: dict[str, object] = {
         "type": f"/errors/{slug}",
         "title": title,
         "status": http_code,
@@ -64,8 +64,11 @@ def problem_response(status: Status) -> Response:
         Flask-`Response` с типом application/problem+json и кодом ошибки.
     """
     body = problem_details(status)
+    if status.error_type is None:
+        raise ValueError("OK status does not have Problem Details")
+    _, _, http_code = ERROR_HTTP_MAP[status.error_type]
     return Response(
         json.dumps(body),
-        status=body["status"],
+        status=http_code,
         mimetype="application/problem+json",
     )

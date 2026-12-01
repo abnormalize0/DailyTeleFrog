@@ -1,66 +1,12 @@
 {
   "file_sizes": {
-    "src/backend.py": 599,
+    "src/backend.py": 593,
     "src/db/article.py": 579,
     "src/db/comment.py": 555,
     "src/db/user.py": 1056
   },
   "max_file_lines": 400,
   "mypy": {
-    "src/api/api.py": {
-      "assignment": 2
-    },
-    "src/api/errors.py": {
-      "type-arg": 1
-    },
-    "src/api/routes/articles.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/articles_comments.py": {
-      "no-any-return": 1
-    },
-    "src/api/routes/articles_data.py": {
-      "no-any-return": 1
-    },
-    "src/api/routes/articles_dislike.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/articles_item.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/articles_like.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/auth_logout.py": {
-      "no-any-return": 1
-    },
-    "src/api/routes/auth_logout_all.py": {
-      "no-any-return": 1
-    },
-    "src/api/routes/comments_dislike.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/comments_item.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/comments_like.py": {
-      "no-any-return": 2
-    },
-    "src/api/routes/users_me.py": {
-      "no-any-return": 3
-    },
-    "src/api/routes/users_me_email.py": {
-      "no-any-return": 1
-    },
-    "src/api/routes/users_me_password.py": {
-      "no-any-return": 1
-    },
-    "src/api/shared.py": {
-      "arg-type": 2,
-      "call-overload": 1,
-      "return-value": 1,
-      "type-arg": 4
-    },
     "src/api/tests/test_api_info.py": {
       "operator": 1
     },
@@ -68,31 +14,12 @@
       "operator": 3,
       "type-arg": 10
     },
-    "src/backend.py": {
-      "arg-type": 4,
-      "no-untyped-call": 5,
-      "type-arg": 15,
-      "union-attr": 8
-    },
     "src/conftest.py": {
       "explicit-any": 1
     },
-    "src/db/article.py": {
-      "arg-type": 2,
-      "type-arg": 5
-    },
-    "src/db/auth.py": {
-      "attr-defined": 4
-    },
-    "src/db/comment.py": {
-      "arg-type": 2,
-      "type-arg": 5
-    },
     "src/db/tests/test_article.py": {
-      "arg-type": 4,
       "type-arg": 21,
-      "union-attr": 3,
-      "var-annotated": 1
+      "union-attr": 3
     },
     "src/db/tests/test_auth.py": {
       "attr-defined": 3,
@@ -101,7 +28,7 @@
       "var-annotated": 1
     },
     "src/db/tests/test_comment.py": {
-      "arg-type": 31,
+      "arg-type": 29,
       "attr-defined": 1,
       "type-arg": 10,
       "union-attr": 1
@@ -115,30 +42,11 @@
       "type-arg": 15,
       "union-attr": 1
     },
-    "src/db/user.py": {
-      "assignment": 1,
-      "explicit-any": 1,
-      "misc": 2,
-      "no-any-return": 1,
-      "type-arg": 5,
-      "union-attr": 2
-    },
-    "src/log.py": {
-      "explicit-any": 4,
-      "no-any-return": 1,
-      "type-arg": 5
-    },
-    "src/request_status.py": {
-      "type-arg": 3
-    },
     "src/tests/test_backend.py": {
       "arg-type": 2,
       "index": 4,
       "type-arg": 10,
       "union-attr": 3
-    },
-    "src/tests/test_log.py": {
-      "no-any-return": 1
     },
     "src/tests/test_request_status.py": {
       "type-arg": 1

@@ -106,7 +106,7 @@ class Status:
         status_type: StatusType,
         error_type: ErrorType | None = None,
         msg: str | None = None,
-        errors: list | None = None,
+        errors: list[dict[str, str]] | None = None,
     ) -> None:
         """Инициализирует объект статуса операции и проверяет его инварианты.
 
@@ -153,7 +153,7 @@ class Status:
         cls,
         error_type: ErrorType,
         msg: str,
-        errors: list | None = None,
+        errors: list[dict[str, str]] | None = None,
     ) -> "Status":
         """Создаёт статус ошибки с обязательными типом и сообщением.
 
@@ -206,7 +206,7 @@ class Status:
         return self._msg
 
     @property
-    def errors(self) -> list | None:
+    def errors(self) -> list[dict[str, str]] | None:
         """Возвращает список ошибок полей или `None`.
 
         Args:

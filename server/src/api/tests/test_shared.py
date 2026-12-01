@@ -61,6 +61,7 @@ def test_require_auth_rejects_missing_and_unknown_token(session: Session) -> Non
             username, response = shared.require_auth(session)
 
         assert username is None
+        assert response is not None
         assert response.status_code == 401
         assert response.get_json(force=True)["detail"] == "Missing or invalid token"
 
@@ -71,6 +72,7 @@ def test_optional_auth_rejects_unknown_token(session: Session) -> None:
         username, response = shared.optional_auth(session)
 
     assert username is None
+    assert response is not None
     assert response.status_code == 401
 
 
@@ -487,6 +489,7 @@ def test_read_query_rejects_nul_bytes() -> None:
         data, response = shared.read_query([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/name", "detail": "must be valid Unicode text"}
@@ -499,6 +502,7 @@ def test_read_query_rejects_nul_bytes() -> None:
         data, response = shared.read_query(tags_pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/tags", "detail": "must be valid Unicode text"}
@@ -600,6 +604,7 @@ def test_read_body_invalid_unicode_is_422() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["detail"] == "Wrong request parameters structure"
@@ -647,6 +652,7 @@ def test_read_body_broken_or_non_object_json_is_400(
         data, response = shared.read_body(pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 400
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/bad-request"
@@ -684,6 +690,7 @@ def test_read_query_rejects_wrong_type() -> None:
         data, response = shared.read_query(pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/page", "detail": "must be int"}
@@ -695,6 +702,7 @@ def test_read_body_rejects_unknown_fields() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/validation"
@@ -706,6 +714,7 @@ def test_read_body_rejects_unknown_fields() -> None:
         data, response = shared.read_body(optional_pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/nikname", "detail": "unknown field"}
@@ -719,6 +728,7 @@ def test_read_query_rejects_unknown_fields() -> None:
         data, response = shared.read_query(pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/validation"
@@ -729,6 +739,7 @@ def test_read_query_rejects_unknown_fields() -> None:
         data, response = shared.read_query(pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/foo", "detail": "unknown field"},
@@ -742,6 +753,7 @@ def test_read_body_rejects_query_params() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/validation"
@@ -753,6 +765,7 @@ def test_read_body_rejects_query_params() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/name", "detail": "unknown field"}
@@ -763,6 +776,7 @@ def test_read_body_rejects_query_params() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/name", "detail": "is required"},
@@ -777,6 +791,7 @@ def test_read_query_rejects_body() -> None:
         data, response = shared.read_query(pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/validation"
@@ -795,6 +810,7 @@ def test_read_query_rejects_body() -> None:
             data, response = shared.read_query(pattern)
 
         assert data is None
+        assert response is not None
         assert response.status_code == 422
         assert response.get_json(force=True)["errors"] == [
             {"pointer": "", "detail": "request body is not allowed"}
@@ -863,6 +879,7 @@ def test_unknown_field_with_invalid_unicode_key() -> None:
         data, response = shared.read_body([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == expected
 
@@ -983,6 +1000,7 @@ def test_read_query_articles_indexes_validation() -> None:
             data, response = shared.read_query(api_info.articles_get)
 
         assert data is None
+        assert response is not None
         assert response.status_code == 422
         assert response.get_json(force=True)["errors"] == [
             {"pointer": "/indexes", "detail": expected_detail}
@@ -995,6 +1013,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
         data, response = shared.read_query(required_int)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     problem = response.get_json(force=True)
     assert problem["type"] == "/errors/validation"
@@ -1013,6 +1032,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
             data, response = shared.read_query(api_info.articles_get)
 
         assert data is None
+        assert response is not None
         assert response.status_code == 422
         assert response.get_json(force=True)["errors"] == [
             {"pointer": pointer, "detail": "must not be repeated"}
@@ -1022,6 +1042,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
         data, response = shared.read_query([NAME_FIELD])
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/name", "detail": "must not be repeated"}
@@ -1036,6 +1057,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
         data, response = shared.read_query(combined_pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/page", "detail": "must not be repeated"},
@@ -1049,6 +1071,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
         data, response = shared.read_query(api_info.articles_get)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/upper_date", "detail": "must be int"},
@@ -1063,6 +1086,7 @@ def test_read_query_rejects_duplicate_scalar_params() -> None:
         data, response = shared.read_query(combined_pattern)
 
     assert data is None
+    assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
         {"pointer": "/page", "detail": "is required"},

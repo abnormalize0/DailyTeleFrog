@@ -7,7 +7,7 @@ import logging
 import traceback
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import ParamSpec, TypeVar
 
 from flask import Response, make_response, request
 from werkzeug.datastructures import Headers
@@ -26,7 +26,11 @@ _SENSITIVE_BODY_FIELDS = {
 _REDACTED = "***"
 
 
-def _redact_body(body: Any) -> Any:
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _redact_body(body: object) -> object:
     """Маскирует чувствительные поля тела запроса перед логированием.
 
     Args:
@@ -44,7 +48,7 @@ def _redact_body(body: Any) -> Any:
     }
 
 
-def _redact_headers(headers: Headers) -> dict:
+def _redact_headers(headers: Headers) -> dict[str, str]:
     """Маскирует заголовок Authorization (токен) перед логированием.
 
     Args:
@@ -59,7 +63,9 @@ def _redact_headers(headers: Headers) -> dict:
     return redacted
 
 
-def timer(log_file: config.DynamicPath) -> Callable:
+def timer(
+    log_file: config.DynamicPath,
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """Строит декоратор, логирующий время выполнения обернутой функции.
 
     Args:
@@ -69,8 +75,10 @@ def timer(log_file: config.DynamicPath) -> Callable:
         Декоратор для функции.
     """
 
-    def decorator(func: Callable) -> Callable:
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
+    def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
+        func_name = str(getattr(func, "__name__", ""))
+
+        def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             logger = logging.getLogger(log_file.path)
             start = datetime.now()
 
@@ -79,18 +87,18 @@ def timer(log_file: config.DynamicPath) -> Callable:
             end = datetime.now()
             exec_time = end - start
             exec_time_str = str(exec_time)
-            logger.info(f"Processed request in {exec_time_str}: {func.__name__}")
+            logger.info(f"Processed request in {exec_time_str}: {func_name}")
             return result
 
         # timer used in server/api.py
         # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
-        wrapper.__name__ = func.__name__
+        wrapper.__name__ = func_name
         return wrapper
 
     return decorator
 
 
-def log_request(func: Callable) -> Callable:
+def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
     """Оборачивает func логированием тела, заголовков запроса и результата.
 
     Args:
@@ -99,10 +107,11 @@ def log_request(func: Callable) -> Callable:
     Returns:
         Обертка над func.
     """
+    func_name = str(getattr(func, "__name__", ""))
 
-    def wrapper(*args: Any, **kwargs: Any) -> Response:
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> Response:
         logger = logging.getLogger(config.log_server_api.path)
-        logger.info(f"Got request {func.__name__}")
+        logger.info(f"Got request {func_name}")
         # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
         # shared.read_body клиент получит 500 от safe_api.
         body = request.get_json(silent=True)
@@ -120,11 +129,11 @@ def log_request(func: Callable) -> Callable:
         return result
 
     # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
-    wrapper.__name__ = func.__name__
+    wrapper.__name__ = func_name
     return wrapper
 
 
-def safe_api(func: Callable) -> Callable:
+def safe_api(func: Callable[_P, _R]) -> Callable[_P, _R | Response]:
     """Оборачивает func перехватом исключений вместо падения запроса.
 
     Args:
@@ -134,8 +143,9 @@ def safe_api(func: Callable) -> Callable:
         Обертка над func: при исключении логирует traceback и возвращает
         ответ 500 в формате Problem Details вместо повторного выброса исключения.
     """
+    func_name = str(getattr(func, "__name__", ""))
 
-    def wrapper(*args: Any, **kwargs: Any) -> Response:
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R | Response:
         try:
             result = func(*args, **kwargs)
             return result
@@ -149,5 +159,5 @@ def safe_api(func: Callable) -> Callable:
                 )
             )
 
-    wrapper.__name__ = func.__name__
+    wrapper.__name__ = func_name
     return wrapper

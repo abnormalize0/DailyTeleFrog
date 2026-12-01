@@ -3,7 +3,7 @@
 реакций, мягкого удаления, тегов и фильтров ленты.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 
 import pytest
 from sqlalchemy.orm import Session
@@ -30,26 +30,42 @@ def _post(session: Session, author: str, creation_date: int = 0) -> int:
     return article_id
 
 
-def _feed(session: Session, **overrides: object) -> list[int]:
+def _feed(
+    session: Session,
+    *,
+    username: str | None = None,
+    include_nonsub: bool = True,
+    sort_column: str = "creation_date",
+    sort_direction: str = "ascending",
+    include: Mapping[str, Sequence[str]] | None = None,
+    exclude: Mapping[str, Sequence[str]] | None = None,
+    bounds: Mapping[str, int | float | None] | None = None,
+) -> list[int]:
     """Запрашивает ленту, задавая только важные для теста параметры.
 
     Args:
         session: сессия SQLAlchemy.
-        **overrides: параметры article.pages_get, отличные от значений по умолчанию.
+        username: имя пользователя для фильтрации по подпискам/ЧС.
+        include_nonsub: включать ли статьи без подписок.
+        sort_column: поле сортировки.
+        sort_direction: направление сортировки.
+        include: включающие фильтры.
+        exclude: исключающие фильтры.
+        bounds: границы сортируемого поля.
 
     Returns:
         Список id статей.
     """
-    params = {
-        "username": None,
-        "include_nonsub": True,
-        "sort_column": "creation_date",
-        "sort_direction": "ascending",
-        "include": {},
-        "exclude": {},
-        "bounds": {},
-    }
-    return article.pages_get(session, **{**params, **overrides})
+    return article.pages_get(
+        session,
+        username=username,
+        include_nonsub=include_nonsub,
+        sort_column=sort_column,
+        sort_direction=sort_direction,
+        include={} if include is None else include,
+        exclude={} if exclude is None else exclude,
+        bounds={} if bounds is None else bounds,
+    )
 
 
 def test_post_stores_cyrillic_without_escaping(

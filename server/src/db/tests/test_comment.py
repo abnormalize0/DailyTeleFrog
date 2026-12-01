@@ -5,6 +5,7 @@
 
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ from src.tests.helpers import assert_error_status
 
 def _row(
     id: int, parent_id: int | None = None, is_deleted: bool = False
-) -> SimpleNamespace:
+) -> comment._CommentRow:
     """Строит заменитель строки из comment.from_article: дереву нужны только поля.
 
     Args:
@@ -27,12 +28,15 @@ def _row(
     Returns:
         Объект с теми же атрибутами, что и строка запроса.
     """
-    return SimpleNamespace(
-        id=id,
-        parent_id=parent_id,
-        is_deleted=is_deleted,
-        author_username="frog",
-        text=f"text {id}",
+    return cast(
+        comment._CommentRow,
+        SimpleNamespace(
+            id=id,
+            parent_id=parent_id,
+            is_deleted=is_deleted,
+            author_username="frog",
+            text=f"text {id}",
+        ),
     )
 
 
@@ -54,7 +58,9 @@ def test_tree_node_deleted_is_stub_with_answers() -> None:
 
     assert "text" not in node
     assert "author_username" not in node
-    assert [answer["id"] for answer in node["answers"]] == [2]
+    answers_list = node["answers"]
+    assert isinstance(answers_list, list)
+    assert [answer["id"] for answer in answers_list] == [2]
 
 
 def test_answers_are_nested() -> None:
@@ -63,7 +69,9 @@ def test_answers_are_nested() -> None:
     tree = comment.answers(1, rows)
 
     assert [node["id"] for node in tree] == [2, 4]
-    assert [node["id"] for node in tree[0]["answers"]] == [3]
+    answers_list = tree[0]["answers"]
+    assert isinstance(answers_list, list)
+    assert [node["id"] for node in answers_list] == [3]
     assert tree[1]["answers"] == []
 
 
@@ -80,7 +88,9 @@ def test_from_article_returns_only_this_article(
     _, tree = comment.from_article(session, article_id)
 
     assert [node["id"] for node in tree] == [parent]
-    assert [node["id"] for node in tree[0]["answers"]] == [answer]
+    answers_list = tree[0]["answers"]
+    assert isinstance(answers_list, list)
+    assert [node["id"] for node in answers_list] == [answer]
 
 
 def test_add_rejects_parent_from_other_article(

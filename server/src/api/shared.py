@@ -11,9 +11,10 @@ import json
 
 from flask import Flask, Response, request
 from flask_cors import CORS
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 from werkzeug.exceptions import HTTPException
+from werkzeug.wrappers import Response as WerkzeugResponse
 
 from ..db import auth, rows
 from . import api_info, legacy_schema, text_rules, validation
@@ -29,12 +30,12 @@ app = Flask(__name__)
 cors = CORS(app)
 
 # Устанавливается run_server() (см. api.py) перед запуском сервера.
-db_url = None
-_engine = None
+db_url: str | None = None
+_engine: Engine | None = None
 
 
 @app.errorhandler(HTTPException)
-def handle_http_exception(error: HTTPException) -> Response:
+def handle_http_exception(error: HTTPException) -> WerkzeugResponse:
     """Отдаёт ошибки Flask (404, 405 и т.д.) в формате Problem Details."""
     response = error.get_response()
     response.data = json.dumps(
@@ -53,6 +54,8 @@ def get_session() -> Session:
     """Открывает сессию SQLAlchemy, переиспользуя общий Engine между запросами."""
     global _engine
     if _engine is None:
+        if db_url is None:
+            raise RuntimeError("db_url is not configured")
         # READ COMMITTED вместо REPEATABLE READ: см. decisions/0009-api-atomicity.md.
         _engine = create_engine(db_url, isolation_level="READ COMMITTED")
     return Session(_engine)
@@ -67,25 +70,29 @@ def get_bearer_token() -> str:
     return auth_header[len(prefix) :]
 
 
-def require_auth(session: Session, lock_user: bool = False) -> tuple:
+def require_auth(
+    session: Session, lock_user: bool = False
+) -> tuple[str | None, Response | None]:
     """Резолвит access token текущего запроса в username (обязательная авторизация)."""
     token = get_bearer_token()
     status, username = auth.resolve_access_token(session, token)
-    if status.is_error:
+    if status.is_error or username is None:
         return None, problem_response(status)
     if lock_user:
         rows.lock_user(session, username)
         status, username = auth.resolve_access_token(session, token)
-        if status.is_error:
+        if status.is_error or username is None:
             return None, problem_response(status)
     return username, None
 
 
-def optional_auth(session: Session | None) -> tuple:
+def optional_auth(session: Session | None) -> tuple[str | None, Response | None]:
     """Резолвит access token текущего запроса в username (опциональная авторизация)."""
     token = get_bearer_token()
     if not token:
         return None, None
+    if session is None:
+        raise RuntimeError("Database session is required when token is provided")
     status, username = auth.resolve_access_token(session, token)
     if status.is_error:
         return None, problem_response(status)
@@ -118,7 +125,7 @@ def check_structure(
 
 def read_body(
     pattern: Sequence[Mapping[str, object]],
-) -> tuple:
+) -> tuple[dict[str, object] | None, Response | None]:
     """Читает и валидирует JSON-тело по legacy-схеме через Pydantic."""
     model_cls = legacy_schema.model_from_pattern(pattern)
     parsed, err = parse_body(model_cls)
@@ -129,7 +136,7 @@ def read_body(
 
 def read_query(
     pattern: Sequence[Mapping[str, object]],
-) -> tuple:
+) -> tuple[dict[str, object] | None, Response | None]:
     """Читает и валидирует query-строку по legacy-схеме через Pydantic."""
     model_cls = legacy_schema.model_from_pattern(pattern)
     parsed, err = parse_query(model_cls)
