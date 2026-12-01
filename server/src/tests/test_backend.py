@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from src import backend
 from src.db import article, auth, comment, scheme, user
-from src.request_status import ErrorType
+from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
 
 PASSWORD = "password"
@@ -31,7 +31,7 @@ def registered_username(session: Session) -> str:
     return "frog"
 
 
-def _credentials(**overrides: str) -> dict:
+def _credentials(**overrides: str) -> dict[str, str]:
     """Строит параметры входа, как их собирает API-метод через fill_default.
 
     Args:
@@ -53,6 +53,7 @@ def test_login_by_username_and_email(
         status, tokens = backend.login(session, credentials)
 
         assert not status.is_error
+        assert tokens is not None
         assert (
             auth.resolve_access_token(session, tokens["access_token"])[1]
             == registered_username
@@ -69,7 +70,7 @@ def test_login_by_username_and_email(
     ],
 )
 def test_login_failures_look_the_same(
-    session: Session, registered_username: str, credentials: dict
+    session: Session, registered_username: str, credentials: dict[str, str]
 ) -> None:
     # Одинаковый ответ для неверного пароля и неизвестного логина: иначе по
     # сообщению можно было бы перебирать существующие аккаунты.
@@ -98,6 +99,7 @@ def test_refresh_rotates_token(session: Session, registered_username: str) -> No
     status, tokens = backend.refresh_session(session, old_token)
 
     assert not status.is_error
+    assert tokens is not None
     assert tokens["refresh_token"] != old_token
     status, tokens = backend.refresh_session(session, old_token)
     assert_error_status(status, ErrorType.InvalidToken, "Missing or invalid token")
@@ -108,7 +110,9 @@ def test_refresh_removes_expired_tokens(
     session: Session, registered_username: str
 ) -> None:
     expired = auth.create_refresh_token(session, registered_username)
-    session.get(scheme.RefreshToken, expired).expires_at = 1
+    expired_row = session.get(scheme.RefreshToken, expired)
+    assert expired_row is not None
+    expired_row.expires_at = 1
     session.flush()
     token = auth.create_refresh_token(session, registered_username)
 
@@ -164,7 +168,7 @@ def test_change_password_revokes_tokens(
 
 
 def test_update_user_info_stops_at_first_error(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
 
@@ -182,7 +186,7 @@ def test_update_user_info_stops_at_first_error(
 
 
 def test_post_article_rejects_duplicate_tags(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
 
@@ -199,7 +203,9 @@ def test_post_article_rejects_duplicate_tags(
     assert article_id is None
 
 
-def test_add_comment_to_unknown_article(session: Session, add_user: Callable) -> None:
+def test_add_comment_to_unknown_article(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
 
     status, comment_id = backend.add_comment(session, 0, -1, "text", "frog")
@@ -216,7 +222,9 @@ def test_add_comment_to_unknown_article(session: Session, add_user: Callable) ->
         lambda session: backend.get_article_preview(session, 0, "frog"),
     ],
 )
-def test_reads_of_unknown_article(session: Session, call: Callable) -> None:
+def test_reads_of_unknown_article(
+    session: Session, call: Callable[[Session], tuple[Status, object]]
+) -> None:
     status, data = call(session)
 
     assert_error_status(status, ErrorType.NotFound, "Cannot find article with id: 0")
@@ -232,11 +240,12 @@ def test_comment_data_of_unknown_comment(session: Session) -> None:
 
 
 def test_comment_data_of_deleted_comment_is_stub(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
     article_id = article.post(session, "t", {}, "frog", {})
     _, comment_id = comment.add(session, article_id, -1, "text", "frog")
+    assert comment_id is not None
     comment.delete(session, comment_id, "frog")
 
     status, data = backend.get_comment_data(session, comment_id, "frog", ["likes"])
@@ -254,7 +263,9 @@ def test_user_data_of_unknown_user(session: Session) -> None:
     assert data is None
 
 
-def test_pages_get_deduplicates_indexes(session: Session, add_user: Callable) -> None:
+def test_pages_get_deduplicates_indexes(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
     article.post(session, "t1", {}, "frog", {})
     article.post(session, "t2", {}, "frog", {})
@@ -300,6 +311,7 @@ def test_pages_get_deduplicates_indexes(session: Session, add_user: Callable) ->
         session, None, [1, 0, 1], True, "creation_date", "descending", {}, {}, bounds
     )
     assert not status_order.is_error
+    assert pages_order is not None
     assert list(pages_order.keys()) == [1, 0]
 
 
@@ -311,6 +323,7 @@ def test_login_uppercase_username_normalizes_token(
     )
 
     assert not status.is_error
+    assert tokens is not None
     assert (
         auth.resolve_access_token(session, tokens["access_token"])[1]
         == registered_username
@@ -322,14 +335,16 @@ def test_login_uppercase_username_normalizes_token(
 
 
 def test_logout_checks_refresh_token_owner(
-    session: Session, add_user: Callable, registered_username: str
+    session: Session, add_user: Callable[[str], str], registered_username: str
 ) -> None:
     add_user("toad")
     frog_access = auth.create_access_token(session, registered_username)
     frog_refresh = auth.create_refresh_token(session, registered_username)
     toad_refresh = auth.create_refresh_token(session, "toad")
     toad_expired_refresh = auth.create_refresh_token(session, "toad")
-    session.get(scheme.RefreshToken, toad_expired_refresh).expires_at = 1
+    toad_expired_row = session.get(scheme.RefreshToken, toad_expired_refresh)
+    assert toad_expired_row is not None
+    toad_expired_row.expires_at = 1
     session.flush()
 
     # Чужой refresh_token (как действующий, так и просроченный) отклоняется с 403,
@@ -360,7 +375,7 @@ def test_logout_checks_refresh_token_owner(
 
 
 def test_change_email(
-    session: Session, add_user: Callable, registered_username: str
+    session: Session, add_user: Callable[[str], str], registered_username: str
 ) -> None:
     add_user("toad")
     access = auth.create_access_token(session, registered_username)

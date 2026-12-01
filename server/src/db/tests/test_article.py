@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from src.db import article, scheme, user
-from src.request_status import ErrorType
+from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
 
 
@@ -25,7 +25,9 @@ def _post(session: Session, author: str, creation_date: int = 0) -> int:
         id созданной статьи.
     """
     article_id = article.post(session, "title", {}, author, {})
-    session.get(scheme.Article, article_id).creation_date = creation_date
+    article_row = session.get(scheme.Article, article_id)
+    assert article_row is not None
+    article_row.creation_date = creation_date
     session.flush()
     return article_id
 
@@ -69,17 +71,19 @@ def _feed(
 
 
 def test_post_stores_cyrillic_without_escaping(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
 
     article_id = article.post(session, "t", {"block": "жаба"}, "author", {})
 
-    assert "жаба" in session.get(scheme.Article, article_id).body
+    article_row = session.get(scheme.Article, article_id)
+    assert article_row is not None
+    assert "жаба" in article_row.body
 
 
 def test_like_replaces_dislike_and_is_idempotent(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     add_user("reader")
@@ -93,7 +97,9 @@ def test_like_replaces_dislike_and_is_idempotent(
     assert article.rating(session, article_id)[1] == 1
 
 
-def test_dislike_replaces_like(session: Session, add_user: Callable) -> None:
+def test_dislike_replaces_like(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     add_user("reader")
     article_id = _post(session, "author")
@@ -105,7 +111,7 @@ def test_dislike_replaces_like(session: Session, add_user: Callable) -> None:
     assert article.dislikes_count(session, article_id)[1] == 1
 
 
-def test_like_errors(session: Session, add_user: Callable) -> None:
+def test_like_errors(session: Session, add_user: Callable[[str], str]) -> None:
     add_user("author")
     add_user("reader")
     article_id = _post(session, "author")
@@ -147,7 +153,9 @@ def test_delete_unknown_article(session: Session) -> None:
         article.tags,
     ],
 )
-def test_reads_of_unknown_article(session: Session, getter: Callable) -> None:
+def test_reads_of_unknown_article(
+    session: Session, getter: Callable[[Session, int], tuple[Status, object]]
+) -> None:
     status, value = getter(session, 0)
 
     assert_error_status(status, ErrorType.NotFound, "Cannot find article with id: 0")
@@ -155,7 +163,7 @@ def test_reads_of_unknown_article(session: Session, getter: Callable) -> None:
 
 
 def test_delete_hides_article_from_strangers(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     add_user("reader")
@@ -181,7 +189,7 @@ def test_delete_hides_article_from_strangers(
 
 
 def test_add_tags_rejects_duplicates_ignoring_case(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = _post(session, "author")
@@ -196,7 +204,7 @@ def test_add_tags_rejects_duplicates_ignoring_case(
     ]
 
 
-def test_feed_skips_deleted(session: Session, add_user: Callable) -> None:
+def test_feed_skips_deleted(session: Session, add_user: Callable[[str], str]) -> None:
     add_user("author")
     kept = _post(session, "author")
     deleted = _post(session, "author")
@@ -205,7 +213,7 @@ def test_feed_skips_deleted(session: Session, add_user: Callable) -> None:
     assert _feed(session) == [kept]
 
 
-def test_feed_sorts_by_date(session: Session, add_user: Callable) -> None:
+def test_feed_sorts_by_date(session: Session, add_user: Callable[[str], str]) -> None:
     add_user("author")
     old = _post(session, "author", creation_date=1)
     new = _post(session, "author", creation_date=2)
@@ -214,7 +222,7 @@ def test_feed_sorts_by_date(session: Session, add_user: Callable) -> None:
     assert _feed(session, sort_direction="descending") == [new, old]
 
 
-def test_feed_sorts_by_rating(session: Session, add_user: Callable) -> None:
+def test_feed_sorts_by_rating(session: Session, add_user: Callable[[str], str]) -> None:
     add_user("author")
     add_user("reader")
     disliked = _post(session, "author")
@@ -226,14 +234,18 @@ def test_feed_sorts_by_rating(session: Session, add_user: Callable) -> None:
     assert _feed(session, sort_column="rating") == [disliked, neutral, liked]
 
 
-def test_feed_bounds_are_exclusive(session: Session, add_user: Callable) -> None:
+def test_feed_bounds_are_exclusive(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     articles = [_post(session, "author", creation_date=date) for date in (1, 2, 3)]
 
     assert _feed(session, bounds={"lower": 1, "upper": 3}) == [articles[1]]
 
 
-def test_feed_include_tags_requires_all(session: Session, add_user: Callable) -> None:
+def test_feed_include_tags_requires_all(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     both = _post(session, "author")
     one = _post(session, "author")
@@ -243,7 +255,7 @@ def test_feed_include_tags_requires_all(session: Session, add_user: Callable) ->
     assert _feed(session, include={"tags": ["a", "b"]}) == [both]
 
 
-def test_feed_exclude(session: Session, add_user: Callable) -> None:
+def test_feed_exclude(session: Session, add_user: Callable[[str], str]) -> None:
     add_user("author")
     add_user("other")
     tagged = _post(session, "author")
@@ -255,7 +267,9 @@ def test_feed_exclude(session: Session, add_user: Callable) -> None:
     assert _feed(session, exclude={"authors": ["author"]}) == [by_other]
 
 
-def test_feed_applies_personal_blacklists(session: Session, add_user: Callable) -> None:
+def test_feed_applies_personal_blacklists(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("reader")
     add_user("blocked")
     add_user("author")
@@ -270,7 +284,7 @@ def test_feed_applies_personal_blacklists(session: Session, add_user: Callable) 
 
 
 def test_feed_user_named_unlogged_user_is_regular_user(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     # Анонимный запрос обозначается None, поэтому такое имя не отключает личные
     # фильтры, как было бы при сравнении со служебной строкой.
@@ -282,7 +296,9 @@ def test_feed_user_named_unlogged_user_is_regular_user(
     assert _feed(session, username="unlogged_user") == []
 
 
-def test_is_liked_for_anonymous_is_false(session: Session, add_user: Callable) -> None:
+def test_is_liked_for_anonymous_is_false(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     add_user("reader")
     article_id = _post(session, "author")
@@ -297,7 +313,9 @@ def test_is_liked_of_unknown_article_is_false(session: Session) -> None:
     assert article.is_disliked(session, 0, "reader")[1] is False
 
 
-def test_feed_subscriptions_only(session: Session, add_user: Callable) -> None:
+def test_feed_subscriptions_only(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("reader")
     add_user("followed")
     add_user("other")
@@ -315,7 +333,7 @@ def test_feed_subscriptions_only(session: Session, add_user: Callable) -> None:
 
 
 def test_feed_without_subscriptions_is_empty(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("reader")
     add_user("author")
@@ -325,7 +343,7 @@ def test_feed_without_subscriptions_is_empty(
 
 
 def test_feed_anonymous_ignores_subscriptions_filter(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = _post(session, "author")
@@ -334,13 +352,15 @@ def test_feed_anonymous_ignores_subscriptions_filter(
 
 
 def test_username_case_insensitive_ownership(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
     add_user("reader")
     article_id = article.post(session, "t", {}, "FROG", {})
 
-    assert session.get(scheme.Article, article_id).author_username == "frog"
+    article_row = session.get(scheme.Article, article_id)
+    assert article_row is not None
+    assert article_row.author_username == "frog"
     for react in (article.like, article.dislike):
         assert_error_status(
             react(session, article_id, "FROG"),
@@ -364,7 +384,7 @@ def test_username_case_insensitive_ownership(
 
 
 def test_feed_include_tags_ignores_case_and_diacritics(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = _post(session, "author")

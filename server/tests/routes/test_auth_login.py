@@ -3,23 +3,24 @@
 """
 
 import time
-from collections.abc import Callable
 
 import requests
 from sqlalchemy import Engine, text
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddUser,
+    ReadAllRows,
     assert_error,
     assert_ok,
     auth_headers,
     check_endpoint_structure,
     read_server_log,
-    REQUEST_TIMEOUT_S,
 )
 
 
-def test_auth_login_post(add_user: Callable) -> None:
+def test_auth_login_post(add_user: AddUser) -> None:
     endpoint = "/auth/login"
     check_endpoint_structure(endpoint, "post")
 
@@ -111,7 +112,7 @@ def test_auth_login_post(add_user: Callable) -> None:
 
 
 def test_auth_login_removes_expired_tokens(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     username, password, _, _, access_token, refresh_token = add_user()
     # По HTTP срок жизни не изменить, а удаление важно проверить после настоящего
@@ -154,7 +155,7 @@ def test_auth_login_removes_expired_tokens(
 
 
 def test_auth_login_uppercase_username_normalizes_session(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     username, password, _, email, _, _ = add_user()
 
@@ -277,7 +278,7 @@ def test_auth_login_uppercase_username_normalizes_session(
     assert new_refresh_owner == username
 
 
-def test_auth_login_timing_equalized(add_user: Callable) -> None:
+def test_auth_login_timing_equalized(add_user: AddUser) -> None:
     endpoint = "/auth/login"
     username, password, _, _, _, _ = add_user()
     deleted_username, deleted_password, _, deleted_email, deleted_token, _ = add_user()

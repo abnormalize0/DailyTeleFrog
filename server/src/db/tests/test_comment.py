@@ -10,8 +10,8 @@ from typing import cast
 import pytest
 from sqlalchemy.orm import Session
 
-from src.db import article, comment
-from src.request_status import ErrorType
+from src.db import article, comment, scheme
+from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
 
 
@@ -76,12 +76,13 @@ def test_answers_are_nested() -> None:
 
 
 def test_from_article_returns_only_this_article(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = article.post(session, "t", {}, "author", {})
     other_id = article.post(session, "t", {}, "author", {})
     _, parent = comment.add(session, article_id, -1, "parent", "author")
+    assert parent is not None
     _, answer = comment.add(session, article_id, parent, "answer", "author")
     comment.add(session, other_id, -1, "other", "author")
 
@@ -94,12 +95,13 @@ def test_from_article_returns_only_this_article(
 
 
 def test_add_rejects_parent_from_other_article(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = article.post(session, "t", {}, "author", {})
     other_id = article.post(session, "t", {}, "author", {})
     _, foreign_parent = comment.add(session, other_id, -1, "text", "author")
+    assert foreign_parent is not None
 
     status, comment_id = comment.add(
         session, article_id, foreign_parent, "text", "author"
@@ -119,10 +121,13 @@ def test_add_rejects_parent_from_other_article(
     assert comment_id is None
 
 
-def test_add_rejects_deleted_parent(session: Session, add_user: Callable) -> None:
+def test_add_rejects_deleted_parent(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     article_id = article.post(session, "t", {}, "author", {})
     _, parent = comment.add(session, article_id, -1, "text", "author")
+    assert parent is not None
     comment.delete(session, parent, "author")
 
     status, _ = comment.add(session, article_id, parent, "text", "author")
@@ -135,11 +140,14 @@ def test_add_rejects_deleted_parent(session: Session, add_user: Callable) -> Non
     ]
 
 
-def test_delete_errors_and_idempotency(session: Session, add_user: Callable) -> None:
+def test_delete_errors_and_idempotency(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     add_user("reader")
     article_id = article.post(session, "t", {}, "author", {})
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
+    assert comment_id is not None
 
     assert_error_status(
         comment.delete(session, comment_id, "reader"),
@@ -152,11 +160,12 @@ def test_delete_errors_and_idempotency(session: Session, add_user: Callable) -> 
 
 
 def test_comment_of_deleted_article_is_hidden_not_stub(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = article.post(session, "t", {}, "author", {})
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
+    assert comment_id is not None
 
     article.delete(session, article_id, "author")
 
@@ -169,11 +178,14 @@ def test_comment_of_deleted_article_is_hidden_not_stub(
     )
 
 
-def test_like_replaces_dislike(session: Session, add_user: Callable) -> None:
+def test_like_replaces_dislike(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     add_user("reader")
     article_id = article.post(session, "t", {}, "author", {})
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
+    assert comment_id is not None
 
     comment.dislike(session, comment_id, "reader")
     assert comment.rating(session, comment_id)[1] == -1
@@ -188,11 +200,12 @@ def test_is_liked_of_unknown_comment_is_false(session: Session) -> None:
 
 
 def test_own_comment_reactions_are_forbidden(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     article_id = article.post(session, "t", {}, "author", {})
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
+    assert comment_id is not None
 
     for react in (comment.like, comment.dislike):
         assert_error_status(
@@ -207,7 +220,9 @@ def test_own_comment_reactions_are_forbidden(
     "react",
     [comment.like, comment.dislike, comment.remove_like, comment.remove_dislike],
 )
-def test_reactions_on_unknown_comment(session: Session, react: Callable) -> None:
+def test_reactions_on_unknown_comment(
+    session: Session, react: Callable[[Session, int, str], Status]
+) -> None:
     assert_error_status(
         react(session, 0, "reader"),
         ErrorType.NotFound,
@@ -224,7 +239,9 @@ def test_reactions_on_unknown_comment(session: Session, react: Callable) -> None
         comment.creation_date,
     ],
 )
-def test_reads_of_unknown_comment(session: Session, getter: Callable) -> None:
+def test_reads_of_unknown_comment(
+    session: Session, getter: Callable[[Session, int], tuple[Status, object]]
+) -> None:
     status, value = getter(session, 0)
 
     assert_error_status(status, ErrorType.NotFound, "Cannot find comment with id: 0")
@@ -232,15 +249,18 @@ def test_reads_of_unknown_comment(session: Session, getter: Callable) -> None:
 
 
 def test_username_case_insensitive_ownership(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
     add_user("reader")
     article_id = article.post(session, "t", {}, "frog", {})
     status, comment_id = comment.add(session, article_id, -1, "text", "FROG")
     assert not status.is_error
+    assert comment_id is not None
 
-    assert session.get(comment.scheme.Comment, comment_id).author_username == "frog"
+    comment_row = session.get(scheme.Comment, comment_id)
+    assert comment_row is not None
+    assert comment_row.author_username == "frog"
     assert comment.is_liked(session, comment_id, None)[1] is False
     assert comment.is_disliked(session, comment_id, None)[1] is False
 

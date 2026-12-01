@@ -2,23 +2,25 @@
 Этот файл служит для хранения тестов на API-методы пути /articles/{id}: GET и DELETE.
 """
 
-from collections.abc import Callable
-
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddArticle,
+    AddComment,
+    AddUser,
+    LikeArticle,
     assert_error,
     assert_ok,
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
     read_field,
-    REQUEST_TIMEOUT_S,
 )
 
 
-def test_articles_item_get(add_user: Callable, add_article: Callable) -> None:
+def test_articles_item_get(add_user: AddUser, add_article: AddArticle) -> None:
     _, _, _, _, access_token, _ = add_user()
     author, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)
@@ -83,10 +85,10 @@ def test_articles_item_get(add_user: Callable, add_article: Callable) -> None:
 
 
 def test_articles_item_delete(
-    add_user: Callable,
-    add_article: Callable,
-    add_comment: Callable,
-    like_article: Callable,
+    add_user: AddUser,
+    add_article: AddArticle,
+    add_comment: AddComment,
+    like_article: LikeArticle,
 ) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()

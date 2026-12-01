@@ -10,8 +10,9 @@ from collections.abc import Callable
 import pytest
 from sqlalchemy.orm import Session
 
+from src.conftest import CommitRows
 from src.db import article, comment, scheme, user
-from src.request_status import ErrorType
+from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status, open_snapshot, user_row
 
 
@@ -73,7 +74,9 @@ def test_check_password(session: Session) -> None:
     assert not user.check_password(session, "password", username="nobody")[1]
 
 
-def test_add_user_conflicts_ignore_case(session: Session, add_user: Callable) -> None:
+def test_add_user_conflicts_ignore_case(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     # Без учёта регистра строки сравнивает MySQL (см. scheme/base.py), и такое
     # поведение нельзя проверить без настоящей базы.
     add_user("frog")
@@ -90,14 +93,16 @@ def test_add_user_conflicts_ignore_case(session: Session, add_user: Callable) ->
 
 
 def test_delete_is_soft_and_keeps_names_taken(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
 
     assert not user.delete(session, "frog").is_error
 
     assert user.is_user_not_exist(session, username="frog")
-    assert session.get(scheme.User, "frog").is_deleted
+    frog_row = session.get(scheme.User, "frog")
+    assert frog_row is not None
+    assert frog_row.is_deleted
     assert_error_status(
         user.add_user(session, "frog", "n", "p", "new@test.test"),
         ErrorType.Conflict,
@@ -115,7 +120,7 @@ def test_delete_is_soft_and_keeps_names_taken(
     [("frog", "other@test.test"), ("other", "frog@test.test")],
 )
 def test_add_user_lost_race(
-    session: Session, commit_rows: Callable, username: str, email: str
+    session: Session, commit_rows: CommitRows, username: str, email: str
 ) -> None:
     open_snapshot(session)
     commit_rows(user_row("frog"))
@@ -127,7 +132,7 @@ def test_add_user_lost_race(
     )
 
 
-def test_update_email_lost_race(session: Session, commit_rows: Callable) -> None:
+def test_update_email_lost_race(session: Session, commit_rows: CommitRows) -> None:
     commit_rows(user_row("frog"))
     open_snapshot(session)
     commit_rows(user_row("toad"))
@@ -139,7 +144,9 @@ def test_update_email_lost_race(session: Session, commit_rows: Callable) -> None
     )
 
 
-def test_delete_removes_relations_to_user(session: Session, add_user: Callable) -> None:
+def test_delete_removes_relations_to_user(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
     add_user("follower")
     add_user("blocker")
@@ -154,7 +161,9 @@ def test_delete_removes_relations_to_user(session: Session, add_user: Callable) 
     assert [row.username for row in session.query(scheme.UserSubscription)] == ["frog"]
 
 
-def test_update_nickname_history(session: Session, add_user: Callable) -> None:
+def test_update_nickname_history(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
 
     # Смена, повтор того же значения, возврат к старому и вторая смена: возврат
@@ -163,10 +172,13 @@ def test_update_nickname_history(session: Session, add_user: Callable) -> None:
         assert not user.update_nickname(session, "frog", nickname).is_error
 
     _, history = user.get_name_history(session, "frog")
+    assert history is not None
     assert sorted(history) == ["frog_nickname", "second"]
 
 
-def test_sub_user_replaces_block(session: Session, add_user: Callable) -> None:
+def test_sub_user_replaces_block(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
     add_user("toad")
     user.block_user(session, "frog", "toad")
@@ -179,7 +191,9 @@ def test_sub_user_replaces_block(session: Session, add_user: Callable) -> None:
     assert session.query(scheme.UserSubscription).count() == 1
 
 
-def test_user_relations_errors(session: Session, add_user: Callable) -> None:
+def test_user_relations_errors(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
 
     for action, pointer in (
@@ -203,7 +217,9 @@ def test_user_relations_errors(session: Session, add_user: Callable) -> None:
             assert status.errors == [{"pointer": pointer, "detail": detail}]
 
 
-def test_get_rating_skips_deleted_content(session: Session, add_user: Callable) -> None:
+def test_get_rating_skips_deleted_content(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("author")
     add_user("fan")
     add_user("hater")
@@ -211,6 +227,8 @@ def test_get_rating_skips_deleted_content(session: Session, add_user: Callable) 
     deleted = article.post(session, "deleted", {}, "author", {})
     _, kept_comment = comment.add(session, kept, -1, "text", "author")
     _, deleted_comment = comment.add(session, kept, -1, "text", "author")
+    assert kept_comment is not None
+    assert deleted_comment is not None
 
     article.like(session, kept, "fan")
     article.dislike(session, kept, "hater")
@@ -226,7 +244,9 @@ def test_get_rating_skips_deleted_content(session: Session, add_user: Callable) 
     assert user.get_rating(session, "author")[1] == 0
 
 
-def test_cannot_subscribe_to_deleted_user(session: Session, add_user: Callable) -> None:
+def test_cannot_subscribe_to_deleted_user(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
     add_user("frog")
     add_user("toad")
     user.delete(session, "toad")
@@ -243,7 +263,7 @@ def test_cannot_subscribe_to_deleted_user(session: Session, add_user: Callable) 
 
 
 def test_update_email_conflict_keeps_old_value(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
     add_user("toad")
@@ -270,7 +290,9 @@ def test_update_email_conflict_keeps_old_value(
         lambda session: user.block_tag(session, "nobody", "tag"),
     ],
 )
-def test_changes_of_unknown_user(session: Session, call: Callable) -> None:
+def test_changes_of_unknown_user(
+    session: Session, call: Callable[[Session], Status]
+) -> None:
     assert_error_status(
         call(session), ErrorType.NotFound, "Cannot find user with username: nobody"
     )
@@ -293,7 +315,9 @@ def test_changes_of_unknown_user(session: Session, call: Callable) -> None:
         user.preview,
     ],
 )
-def test_reads_of_unknown_user(session: Session, getter: Callable) -> None:
+def test_reads_of_unknown_user(
+    session: Session, getter: Callable[[Session, str], tuple[Status, object]]
+) -> None:
     status, value = getter(session, "nobody")
 
     assert_error_status(
@@ -303,7 +327,7 @@ def test_reads_of_unknown_user(session: Session, getter: Callable) -> None:
 
 
 def test_username_is_normalized_to_lowercase(
-    session: Session, add_user: Callable
+    session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("toad")
     status = user.add_user(session, "Frog", "Frog", "password", "frog@test.test")
@@ -342,7 +366,10 @@ def test_username_is_normalized_to_lowercase(
     ],
 )
 def test_is_user_not_exist_requires_single_identifier(
-    session: Session, add_user: Callable, username: str | None, email: str | None
+    session: Session,
+    add_user: Callable[[str], str],
+    username: str | None,
+    email: str | None,
 ) -> None:
     add_user("frog")
     add_user("toad")
@@ -443,21 +470,25 @@ def test_authenticate_and_check_password_run_pbkdf2_for_missing_and_deleted_user
     baseline = min(baseline_runs)
     assert baseline > 0.02
 
-    for kwargs in (
-        {"username": "nobody"},
-        {"email": "nobody@test.test"},
-        {"username": "deleted"},
-        {"email": "deleted@test.test"},
+    for username, email in (
+        ("nobody", None),
+        (None, "nobody@test.test"),
+        ("deleted", None),
+        (None, "deleted@test.test"),
     ):
         started = time.process_time()
-        status, result = user.authenticate(session, "password", **kwargs)
+        status, result = user.authenticate(
+            session, "password", username=username, email=email
+        )
         elapsed = time.process_time() - started
         assert not status.is_error
         assert result is None
         assert elapsed >= baseline * 0.4
 
         started = time.process_time()
-        status, ok = user.check_password(session, "password", **kwargs)
+        status, ok = user.check_password(
+            session, "password", username=username, email=email
+        )
         elapsed = time.process_time() - started
         assert not status.is_error
         assert not ok

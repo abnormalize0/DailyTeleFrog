@@ -5,10 +5,37 @@
 """
 
 import os
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import requests
+
+UserTuple = tuple[str, str, str, str, str, str]
+AddUser = Callable[[], UserTuple]
+
+
+class AddArticle(Protocol):
+    """Протокол фикстуры публикации тестовой статьи."""
+
+    def __call__(
+        self,
+        access_token: str,
+        tags: list[str] | None = None,
+        preview: dict[str, object] | None = None,
+    ) -> int: ...
+
+
+class TableRow(Protocol):
+    """Протокол строки таблицы БД, возвращаемой read_all_rows."""
+
+    def __getattr__(self, name: str) -> object: ...
+
+
+AddComment = Callable[[str, int], int]
+LikeArticle = Callable[[int, str], None]
+FailWrite = Callable[[str, str], None]
+ReadAllRows = Callable[[], dict[str, Sequence[TableRow]]]
 
 LOCALHOST = "http://127.0.0.1:5000"
 # Единый таймаут для HTTP-запросов e2e-тестов: с запасом покрывает искусственные
@@ -130,7 +157,7 @@ def assert_error(answer: requests.Response, error: str, detail: str) -> None:
         assert "errors" not in problem, problem
 
 
-def auth_headers(access_token: str) -> dict:
+def auth_headers(access_token: str) -> dict[str, str]:
     """Строит заголовок Authorization: Bearer <access_token> для запроса.
 
     Args:
@@ -156,7 +183,7 @@ def read_server_log() -> str:
         return log_file.read()
 
 
-def read_field(endpoint: str, field: str, access_token: str | None = None) -> Any:
+def read_field(endpoint: str, field: str, access_token: str | None = None) -> object:
     """Читает одно поле через GET-метод с параметром requested_data — так тесты
     проверяют состояние после изменяющего запроса.
 
@@ -203,7 +230,7 @@ def assert_preflight_allows(endpoint: str, method: str) -> None:
     assert method in answer.headers["Access-Control-Allow-Methods"], answer.headers
 
 
-def _valid_value(field: dict) -> Any:
+def _valid_value(field: dict[str, object]) -> object:
     """Строит корректное значение для параметра.
 
     Args:
@@ -212,26 +239,28 @@ def _valid_value(field: dict) -> Any:
     Returns:
         Значение, проходящее проверку структуры.
     """
-    if field.get("allowed"):
-        return field["allowed"][0]
-    if field.get("structure"):
-        return [field["structure"][0]["name"]]
+    allowed = field.get("allowed")
+    if isinstance(allowed, list) and allowed:
+        return allowed[0]
+    structure = field.get("structure")
+    if isinstance(structure, list) and structure:
+        first = structure[0]
+        if isinstance(first, dict):
+            return [first["name"]]
     if field.get("item_type") == "int":
         item_min = field.get("item_min")
-        val = (
-            max(DEFAULT_VALUES["int"], item_min)
-            if item_min is not None
-            else DEFAULT_VALUES["int"]
-        )
+        default_int = DEFAULT_VALUES["int"]
+        assert isinstance(default_int, int)
+        val = max(default_int, item_min) if isinstance(item_min, int) else default_int
         return [val]
     # requests сериализует bool в query-строку как "True"/"False", а сервер ждёт
     # строчный JSON-формат "true"/"false" (_parse_query_value).
     if field.get("container") == "query" and field["type"] == "bool":
         return "true"
-    return DEFAULT_VALUES[field["type"]]
+    return DEFAULT_VALUES[str(field["type"])]
 
 
-def _wrong_query_value(field: dict) -> Any:
+def _wrong_query_value(field: dict[str, object]) -> object:
     """Строит значение query-параметра, которое сервер обязан отвергнуть.
 
     Args:
@@ -245,10 +274,10 @@ def _wrong_query_value(field: dict) -> Any:
         return ["bogus_field"]
     if field.get("item_type") == "int":
         return ["f"]
-    return WRONG_QUERY_VALUES.get(field["type"])
+    return WRONG_QUERY_VALUES.get(str(field["type"]))
 
 
-def _too_long_value(field: dict) -> Any:
+def _too_long_value(field: dict[str, object]) -> object:
     """Строит значение, превышающее ограничение из описания параметра.
 
     Args:
@@ -257,24 +286,41 @@ def _too_long_value(field: dict) -> Any:
     Returns:
         Слишком длинное значение; `None`, если ограничения размера у параметра нет.
     """
-    if "max_length" in field:
-        return "x" * (field["max_length"] + 1)
-    if "item_max_length" in field:
-        return ["x" * (field["item_max_length"] + 1)]
-    if "max_bytes" in field:
-        text = "x" * (field["max_bytes"] + 1)
+    max_length = field.get("max_length")
+    if isinstance(max_length, int):
+        return "x" * (max_length + 1)
+    item_max_length = field.get("item_max_length")
+    if isinstance(item_max_length, int):
+        return ["x" * (item_max_length + 1)]
+    max_bytes = field.get("max_bytes")
+    if isinstance(max_bytes, int):
+        text = "x" * (max_bytes + 1)
         return {"key": text} if field["type"] == "dict" else text
     return None
+
+
+def _to_query_params(
+    raw: dict[str, object],
+) -> dict[str, str | int | float | list[str | int | float] | None]:
+    result: dict[str, str | int | float | list[str | int | float] | None] = {}
+    for k, v in raw.items():
+        if v is None or isinstance(v, (str, int, float)):
+            result[k] = v
+        elif isinstance(v, list):
+            result[k] = [x if isinstance(x, (str, int, float)) else str(x) for x in v]
+        else:
+            result[k] = str(v)
+    return result
 
 
 def _assert_rejected(
     endpoint: str,
     method: str,
     key: str,
-    params: dict,
+    params: dict[str, object],
     name: str,
     reason: str,
-    extra: dict | None = None,
+    extra: dict[str, dict[str, object]] | None = None,
 ) -> None:
     """Отправляет запрос и проверяет, что сервер отверг параметр name с кодом 422 и
     объяснил причину.
@@ -292,18 +338,26 @@ def _assert_rejected(
     Returns:
         None
     """
+    assert key in ("params", "json"), f"Unexpected key: {key}"
+    assert extra is None or set(extra.keys()) <= {
+        "params",
+        "json",
+    }, f"Unexpected extra keys: {extra}"
+    raw_query = params if key == "params" else (extra.get("params") if extra else None)
+    json_body = params if key == "json" else (extra.get("json") if extra else None)
     answer = requests.request(
         method,
         LOCALHOST + endpoint,
+        params=_to_query_params(raw_query) if raw_query is not None else None,
+        json=json_body,
         timeout=REQUEST_TIMEOUT_S,
-        **{key: params, **(extra or {})},
     )
     assert_error(answer, "validation", STRUCTURE_ERROR)
     details = {error["pointer"]: error["detail"] for error in answer.json()["errors"]}
     assert details.get(f"/{name}", "").startswith(reason), answer.text
 
 
-def _wrong_value_reason(field: dict, is_query: bool) -> str:
+def _wrong_value_reason(field: dict[str, object], is_query: bool) -> str:
     """Определяет, как сервер объясняет значение, неверное по типу.
 
     Args:
@@ -453,11 +507,13 @@ def _check_field_patterns_and_items(
         )
     max_items = field.get("max_items")
     if isinstance(max_items, int):
+        valid_val = _valid_value(field)
+        assert isinstance(valid_val, list) and valid_val
         _assert_rejected(
             endpoint,
             method,
             key,
-            {**valid, name: [_valid_value(field)[0]] * (max_items + 1)},
+            {**valid, name: [valid_val[0]] * (max_items + 1)},
             name,
             f"must contain at most {max_items} items",
         )

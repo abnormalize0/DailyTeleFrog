@@ -5,17 +5,20 @@
 способ проверки описаны в decisions/0009-api-atomicity.md.
 """
 
-from collections.abc import Callable
-
 import pytest
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddArticle,
+    AddComment,
+    AddUser,
+    FailWrite,
+    ReadAllRows,
     assert_error,
     assert_ok,
     auth_headers,
-    REQUEST_TIMEOUT_S,
 )
 
 ARTICLE_BODY = {
@@ -41,7 +44,7 @@ def _assert_unexpected_error(answer: requests.Response) -> None:
     assert_error(answer, "internal-error", "Unexpected error")
 
 
-def _patch_me(access_token: str, body: dict) -> requests.Response:
+def _patch_me(access_token: str, body: dict[str, object]) -> requests.Response:
     """Отправляет PATCH /users/me.
 
     Args:
@@ -60,7 +63,7 @@ def _patch_me(access_token: str, body: dict) -> requests.Response:
 
 
 def test_articles_post_duplicate_tags_keeps_nothing(
-    add_user: Callable, read_all_rows: Callable
+    add_user: AddUser, read_all_rows: ReadAllRows
 ) -> None:
     access_token = add_user()[4]
     before = read_all_rows()
@@ -77,7 +80,7 @@ def test_articles_post_duplicate_tags_keeps_nothing(
 
 
 def test_articles_post_failed_write_keeps_nothing(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     access_token = add_user()[4]
     fail_write("INSERT", "article_tags")
@@ -104,11 +107,11 @@ def test_articles_post_failed_write_keeps_nothing(
     ],
 )
 def test_reaction_put_failed_write_keeps_previous_reaction(
-    add_user: Callable,
-    add_article: Callable,
-    add_comment: Callable,
-    fail_write: Callable,
-    read_all_rows: Callable,
+    add_user: AddUser,
+    add_article: AddArticle,
+    add_comment: AddComment,
+    fail_write: FailWrite,
+    read_all_rows: ReadAllRows,
     resource: str,
     reaction: str,
     opposite: str,
@@ -143,7 +146,7 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
 
 
 def test_auth_login_failed_write_keeps_nothing(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     username, password, *_ = add_user()
     fail_write("INSERT", "refresh_tokens")
@@ -160,7 +163,7 @@ def test_auth_login_failed_write_keeps_nothing(
 
 
 def test_auth_refresh_failed_write_keeps_old_token(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     refresh_token = add_user()[5]
     fail_write("INSERT", "refresh_tokens")
@@ -177,7 +180,7 @@ def test_auth_refresh_failed_write_keeps_old_token(
 
 
 def test_auth_logout_failed_write_keeps_session(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     access_token, refresh_token = add_user()[4:6]
     fail_write("DELETE", "refresh_tokens")
@@ -195,7 +198,7 @@ def test_auth_logout_failed_write_keeps_session(
 
 
 def test_auth_logout_all_failed_write_keeps_sessions(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     access_token = add_user()[4]
     fail_write("DELETE", "refresh_tokens")
@@ -211,7 +214,7 @@ def test_auth_logout_all_failed_write_keeps_sessions(
     assert read_all_rows() == before
 
 
-def _prepare_profile(add_user: Callable) -> tuple:
+def _prepare_profile(add_user: AddUser) -> tuple[str, str, str]:
     """Создаёт пользователя, у которого есть что менять во всех полях PATCH /users/me.
 
     Args:
@@ -237,7 +240,7 @@ def _prepare_profile(add_user: Callable) -> tuple:
     return access_token, subscribed, blocked
 
 
-def _full_patch_body(blocked: str) -> dict:
+def _full_patch_body(blocked: str) -> dict[str, object]:
     """Строит тело PATCH /users/me, которое меняет все поля и все связи пользователя.
 
     Порядок ключей важен: backend.update_user_info применяет поля в порядке тела,
@@ -260,7 +263,7 @@ def _full_patch_body(blocked: str) -> dict:
 
 
 def test_users_me_patch_error_in_last_field_keeps_profile(
-    add_user: Callable, read_all_rows: Callable
+    add_user: AddUser, read_all_rows: ReadAllRows
 ) -> None:
     access_token, subscribed, blocked = _prepare_profile(add_user)
     before = read_all_rows()
@@ -274,7 +277,7 @@ def test_users_me_patch_error_in_last_field_keeps_profile(
 
 
 def test_users_me_patch_failed_write_keeps_profile(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     access_token, subscribed, blocked = _prepare_profile(add_user)
     fail_write("INSERT", "user_blacklist")
@@ -289,7 +292,7 @@ def test_users_me_patch_failed_write_keeps_profile(
 
 
 def test_users_me_delete_failed_write_keeps_account(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     username, password, _, _, access_token, _ = add_user()
     follower_token = add_user()[4]
@@ -311,7 +314,7 @@ def test_users_me_delete_failed_write_keeps_account(
 
 
 def test_users_me_password_put_failed_write_keeps_password(
-    add_user: Callable, fail_write: Callable, read_all_rows: Callable
+    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
     fail_write("DELETE", "refresh_tokens")

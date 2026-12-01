@@ -3,24 +3,25 @@
 и снятие (DELETE) дизлайка комментария.
 """
 
-from collections.abc import Callable
-
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddArticle,
+    AddComment,
+    AddUser,
     assert_error,
     assert_ok,
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
     read_field,
-    REQUEST_TIMEOUT_S,
 )
 
 
 def test_comments_dislike_put(
-    add_user: Callable, add_article: Callable, add_comment: Callable
+    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
 ) -> None:
     method = "put"
     _, _, _, _, access_token, _ = add_user()
@@ -108,7 +109,7 @@ def test_comments_dislike_put(
 
 
 def test_comments_dislike_delete(
-    add_user: Callable, add_article: Callable, add_comment: Callable
+    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
 ) -> None:
     method = "delete"
     _, _, _, _, access_token, _ = add_user()

@@ -2,23 +2,23 @@
 Этот файл служит для хранения теста на API-метод POST /auth/refresh.
 """
 
-from collections.abc import Callable
-
 import requests
 from sqlalchemy import Engine, text
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddUser,
+    ReadAllRows,
     assert_error,
     assert_ok,
     auth_headers,
     check_endpoint_structure,
     read_server_log,
-    REQUEST_TIMEOUT_S,
 )
 
 
-def test_auth_refresh_post(add_user: Callable) -> None:
+def test_auth_refresh_post(add_user: AddUser) -> None:
     endpoint = "/auth/refresh"
     check_endpoint_structure(endpoint, "post")
 
@@ -68,7 +68,7 @@ def test_auth_refresh_post(add_user: Callable) -> None:
 
 
 def test_auth_refresh_removes_expired_tokens(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     username, password, _, _, expired_access, expired_refresh = add_user()
     answer = requests.post(

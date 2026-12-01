@@ -5,16 +5,16 @@
 """
 
 import os
-from collections.abc import Callable
 
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
     WORKDIR,
+    AddUser,
     assert_error,
     auth_headers,
-    REQUEST_TIMEOUT_S,
 )
 
 FLASK_NOT_FOUND = (
@@ -79,7 +79,7 @@ def test_wrong_method_lists_allowed_ones() -> None:
     assert "GET" in answer.headers["Allow"]
 
 
-def test_malformed_authorization_header(add_user: Callable) -> None:
+def test_malformed_authorization_header(add_user: AddUser) -> None:
     _, _, _, _, access_token, _ = add_user()
 
     for authorization in (
@@ -110,7 +110,7 @@ def test_malformed_authorization_header(add_user: Callable) -> None:
     assert answer.status_code == 204
 
 
-def test_refresh_token_is_not_accepted_as_access_token(add_user: Callable) -> None:
+def test_refresh_token_is_not_accepted_as_access_token(add_user: AddUser) -> None:
     _, _, _, _, _, refresh_token = add_user()
 
     assert_error(
@@ -124,7 +124,7 @@ def test_refresh_token_is_not_accepted_as_access_token(add_user: Callable) -> No
     )
 
 
-def test_access_token_is_not_accepted_as_refresh_token(add_user: Callable) -> None:
+def test_access_token_is_not_accepted_as_refresh_token(add_user: AddUser) -> None:
     _, _, _, _, access_token, _ = add_user()
 
     assert_error(

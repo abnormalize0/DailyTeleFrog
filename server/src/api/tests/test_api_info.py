@@ -22,6 +22,7 @@ def test_routes_and_options_are_in_sync() -> None:
             assert rule.rule not in options_rules, rule.rule
             options_rules.add(rule.rule)
         else:
+            assert rule.methods is not None
             methods = {m.lower() for m in (rule.methods - {"HEAD", "OPTIONS"})}
             assert methods, rule.rule
             route_methods.setdefault(rule.rule, set()).update(methods)

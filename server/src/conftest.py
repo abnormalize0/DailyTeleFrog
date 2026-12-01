@@ -10,6 +10,7 @@ decisions/0010-unit-tests.md).
 import os
 from collections.abc import Callable, Generator
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 from dotenv import load_dotenv
@@ -79,10 +80,16 @@ def add_user(session: Session) -> Callable[[str], str]:
     return _add_user
 
 
+class CommitRows(Protocol):
+    """Протокол функции вставки произвольного числа ORM-строк в отдельной сессии."""
+
+    def __call__(self, *rows: scheme.Base) -> None: ...
+
+
 @pytest.fixture
 def commit_rows(
     session: Session, db_engine: Engine
-) -> Generator[Callable[..., None], None, None]:
+) -> Generator[CommitRows, None, None]:
     """Даёт функцию, которая коммитит строки из отдельной транзакции, как параллельный
     запрос. Закоммиченные данные откатить нельзя, поэтому после теста таблицы
     пересоздаются: это дороже отката, зато нужно только тестам на гонки.
@@ -93,7 +100,7 @@ def commit_rows(
         db_engine: fixture engine тестовой БД.
 
     Returns:
-        Generator[Callable[..., None]]: функция (*rows).
+        Generator[CommitRows, None, None]: функция (*rows).
     """
 
     def _commit_rows(*rows: scheme.Base) -> None:

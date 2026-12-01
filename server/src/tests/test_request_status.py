@@ -7,6 +7,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 
@@ -118,6 +119,12 @@ def test_status_non_validation_error_rejects_errors() -> None:
             )
 
 
+class _StatusErrorFields(TypedDict, total=False):
+    error_type: ErrorType | None
+    msg: str | None
+    errors: list[dict[str, str]] | None
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -129,7 +136,7 @@ def test_status_non_validation_error_rejects_errors() -> None:
         {"error_type": ErrorType.NotFound, "msg": "ignored", "errors": [{}]},
     ],
 )
-def test_status_ok_rejects_error_fields(kwargs: dict) -> None:
+def test_status_ok_rejects_error_fields(kwargs: _StatusErrorFields) -> None:
     with pytest.raises(ValueError, match="OK status"):
         Status(StatusType.OK, **kwargs)
 

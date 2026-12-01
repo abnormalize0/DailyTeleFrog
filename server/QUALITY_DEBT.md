@@ -12,7 +12,7 @@
 | Циклические импорты `src/` | 0 | 0 | Строго (без baseline) |
 | `vulture` (мёртвый код, `>= 60%`) | 0 | 0 | Сравнение с baseline (Flask-декораторы и `cors` в whitelist) |
 | `ruff` (линтер + `C901 <= 10`) | 1 | 1 | Рост в файле запрещён |
-| `mypy --strict` | 273 | 31 | Рост в файле запрещён |
+| `mypy --strict` | 0 | 0 | Рост в файле запрещён |
 | Размер файлов (`> 400` строк) | 4 файла | 4 | Рост сверх baseline запрещён |
 | Директивы подавления (`# noqa`, `# type: ignore`) | 8 | 3 | Новые директивы запрещены |
 
@@ -32,14 +32,8 @@
 Оставшиеся точки внимания:
 - **Широкий `except Exception` (`BLE001`, `1`):** `src/log.py` (верхнеуровневая граница `@safe_api`).
 
-### 3. Строгая типизация `mypy --strict` (`273` всего, только в тестах)
-Основные категории:
-- `type-arg`: 184 (непараметризованные `dict`, `list`, `Callable` и т.п.)
-- `arg-type`: 51
-- `union-attr`: 17
-- `explicit-any` (`disallow_any_explicit`): 6 (`tests/helpers.py` — 4, `src/conftest.py` — 1, `tests/conftest.py` — 1)
-- `attr-defined`: 4
-- Остальные (`operator`, `index`, `no-any-return`, `var-annotated`): 11
+### 3. Строгая типизация `mypy --strict` (`0` всего)
+Все ошибки строгой типизации в `src/` и тестах (`src/**/tests/`, `src/conftest.py`, `tests/`) устранены (`0` нарушений в `quality/quality_baseline.json`).
 
 ### 4. Существующие директивы подавления (`8` штук в `3` файлах)
 - `src/tests/test_request_status.py`: `6` × `# type: ignore[arg-type]` (намеренная передача невалидных типов в негативных unit-тестах)

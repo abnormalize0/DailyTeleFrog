@@ -2,21 +2,21 @@
 Этот файл служит для хранения теста на API-метод GET /articles/{id}/data.
 """
 
-from collections.abc import Callable
-
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddArticle,
+    AddUser,
     assert_error,
     assert_ok,
     auth_headers,
     check_endpoint_structure,
-    REQUEST_TIMEOUT_S,
 )
 
 
-def test_articles_data_get(add_user: Callable, add_article: Callable) -> None:
+def test_articles_data_get(add_user: AddUser, add_article: AddArticle) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
     endpoint = f"/articles/{article_id}/data"

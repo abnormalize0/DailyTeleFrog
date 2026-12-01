@@ -2,21 +2,20 @@
 Этот файл служит для хранения теста на API-метод POST /auth/logout.
 """
 
-from collections.abc import Callable
-
 import requests
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddUser,
     assert_error,
     assert_ok,
     auth_headers,
     check_endpoint_structure,
-    REQUEST_TIMEOUT_S,
 )
 
 
-def test_auth_logout_post(add_user: Callable) -> None:
+def test_auth_logout_post(add_user: AddUser) -> None:
     endpoint = "/auth/logout"
     check_endpoint_structure(endpoint, "post")
 

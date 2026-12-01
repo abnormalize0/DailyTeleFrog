@@ -87,11 +87,14 @@ def test_stored_size_of_dict_matches_stored_json() -> None:
 
 def test_check_limits() -> None:
     assert shared._check_limits("ab", {"max_length": 2}) is None
-    assert "2 characters" in shared._check_limits("abc", {"max_length": 2})
+    msg = shared._check_limits("abc", {"max_length": 2})
+    assert msg is not None and "2 characters" in msg
     assert shared._check_limits("яя", {"max_bytes": 4}) is None
-    assert "3 bytes" in shared._check_limits("яя", {"max_bytes": 3})
+    msg = shared._check_limits("яя", {"max_bytes": 3})
+    assert msg is not None and "3 bytes" in msg
     assert shared._check_limits(["ab"], {"item_max_length": 2}) is None
-    assert "items" in shared._check_limits(["abc"], {"item_max_length": 2})
+    msg = shared._check_limits(["abc"], {"item_max_length": 2})
+    assert msg is not None and "items" in msg
 
 
 def test_check_limits_min_length() -> None:
@@ -121,7 +124,7 @@ def test_check_limits_min_length() -> None:
         {},
     ],
 )
-def test_check_limits_blank(value: str | dict) -> None:
+def test_check_limits_blank(value: str | dict[str, object]) -> None:
     assert shared._check_limits(value, {"not_blank": True}) == "must not be blank"
 
 
@@ -139,7 +142,7 @@ def test_check_limits_blank(value: str | dict) -> None:
         {"block": "text"},
     ],
 )
-def test_check_limits_not_blank(value: str | dict) -> None:
+def test_check_limits_not_blank(value: str | dict[str, object]) -> None:
     assert shared._check_limits(value, {"not_blank": True}) is None
 
 
@@ -199,7 +202,7 @@ def test_check_limits_reports_item_length_and_blank_before_item_pattern() -> Non
     )
 
 
-def _field(pattern: list, name: str) -> dict:
+def _field(pattern: list[dict[str, object]], name: str) -> dict[str, object]:
     """Находит описание поля в схеме api_info.
 
     Args:
@@ -295,7 +298,7 @@ def test_nickname_rules_reject(value: str, reason: str) -> None:
         (api_info.users_me_password_put, "new_password"),
     ],
 )
-def test_password_rules(pattern: list, name: str) -> None:
+def test_password_rules(pattern: list[dict[str, object]], name: str) -> None:
     field = _field(pattern, name)
 
     assert shared._check_limits("p" * 8, field) is None
@@ -336,7 +339,7 @@ def test_article_title_rejects_control_chars() -> None:
     "pattern",
     [api_info.users_post, api_info.users_me_patch],
 )
-def test_avatar_rules(pattern: list) -> None:
+def test_avatar_rules(pattern: list[dict[str, object]]) -> None:
     field = _field(pattern, "avatar")
 
     # Пустая строка допустима: позволяет сбросить аватар.
@@ -354,7 +357,7 @@ def test_avatar_rules(pattern: list) -> None:
         (api_info.users_me_patch, "blocked-tags"),
     ],
 )
-def test_tags_reject_control_chars(pattern: list, name: str) -> None:
+def test_tags_reject_control_chars(pattern: list[dict[str, object]], name: str) -> None:
     field = _field(pattern, name)
 
     assert "item_pattern" in field
@@ -392,7 +395,7 @@ def test_multiline_fields_allow_newlines_and_tabs() -> None:
         (api_info.articles_comments_post, "text"),
     ],
 )
-def test_content_must_not_be_blank(pattern: list, name: str) -> None:
+def test_content_must_not_be_blank(pattern: list[dict[str, object]], name: str) -> None:
     assert _field(pattern, name)["not_blank"]
 
 
@@ -404,7 +407,7 @@ def test_content_must_not_be_blank(pattern: list, name: str) -> None:
         (api_info.users_me_patch, "blocked-tags"),
     ],
 )
-def test_tags_must_not_be_blank(pattern: list, name: str) -> None:
+def test_tags_must_not_be_blank(pattern: list[dict[str, object]], name: str) -> None:
     assert _field(pattern, name)["item_not_blank"]
 
 
@@ -646,7 +649,7 @@ def test_read_body_accepts_empty_object_for_optional_schema() -> None:
     ],
 )
 def test_read_body_broken_or_non_object_json_is_400(
-    pattern: list, body: str, content_type: str | None
+    pattern: list[dict[str, object]], body: str, content_type: str | None
 ) -> None:
     with shared.app.test_request_context(data=body, content_type=content_type):
         data, response = shared.read_body(pattern)

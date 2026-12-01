@@ -116,7 +116,7 @@
 - ~~[0049](done/0049-cleanup-ruff-style-and-security-debt.md) — Устранить оставшиеся `88` legacy-предупреждений стиля и безопасности `ruff` (`E501`, `SIM*`, `UP*`, `RUF013`, `E714`/`E721`, `S*`).~~ *(выполнено)*
 - ~~[0050](done/0050-reduce-cyclomatic-complexity.md) — Снизить цикломатическую сложность `5` функций (`ruff C901 > 10` в `src/api/shared.py`, `src/db/article.py`, `src/request_status.py`, `tests/helpers.py`).~~ *(выполнено)*
 - ~~[0051](done/0051-strict-mypy-typing-src.md) — Привести производственный код `src/` к `mypy --strict` *(после [0047](done/0047-explicit-all-exports-scheme-and-routes.md))*.~~ *(выполнено)*
-- [0052](0052-strict-mypy-typing-tests.md) — Привести unit- и e2e-тесты к `mypy --strict` (`334` ошибки, с согласованием правки существующих тестов).
+- ~~[0052](done/0052-strict-mypy-typing-tests.md) — Привести unit- и e2e-тесты к `mypy --strict` (`334` ошибки, с согласованием правки существующих тестов).~~ *(выполнено)*
 - [0053](0053-remove-legacy-lint-suppressions.md) — Убрать legacy-подавления `# noqa` и `# type: ignore` (`8` директив).
 - [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - [0055](0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.

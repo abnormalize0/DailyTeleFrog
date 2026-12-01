@@ -16,10 +16,14 @@ from sqlalchemy import Engine, text
 
 from tests.helpers import (
     LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    AddArticle,
+    AddComment,
+    AddUser,
+    ReadAllRows,
     assert_ok,
     auth_headers,
     read_field,
-    REQUEST_TIMEOUT_S,
 )
 
 PARALLEL_REQUESTS = 8
@@ -73,7 +77,7 @@ def test_users_post_same_username() -> None:
 
 
 def test_users_me_email_put_same_email(
-    add_user: Callable, read_all_rows: Callable
+    add_user: AddUser, read_all_rows: ReadAllRows
 ) -> None:
     users = [add_user() for _ in range(PARALLEL_REQUESTS)]
 
@@ -93,7 +97,7 @@ def test_users_me_email_put_same_email(
     assert emails.count("racer@test.test") == 1
 
 
-def test_users_me_patch_same_subscription(add_user: Callable) -> None:
+def test_users_me_patch_same_subscription(add_user: AddUser) -> None:
     access_token = add_user()[4]
 
     def _subscribe(_: int) -> requests.Response:
@@ -116,9 +120,9 @@ def test_users_me_patch_same_subscription(add_user: Callable) -> None:
     [("like", "dislike", "likes"), ("dislike", "like", "dislikes")],
 )
 def test_reaction_put_same_user(
-    add_user: Callable,
-    add_article: Callable,
-    add_comment: Callable,
+    add_user: AddUser,
+    add_article: AddArticle,
+    add_comment: AddComment,
     resource: str,
     reaction: str,
     opposite: str,
@@ -152,9 +156,9 @@ def test_reaction_put_same_user(
 
 @pytest.mark.parametrize("resource", ["articles", "comments"])
 def test_opposite_reactions_same_user(
-    add_user: Callable,
-    add_article: Callable,
-    add_comment: Callable,
+    add_user: AddUser,
+    add_article: AddArticle,
+    add_comment: AddComment,
     resource: str,
 ) -> None:
     author_token = add_user()[4]
@@ -189,11 +193,14 @@ def test_opposite_reactions_same_user(
             204,
         )
         assert _send_together(_react, count=2) == [204, 204]
-        assert read_field(data_path, "likes") + read_field(data_path, "dislikes") == 1
+        likes = read_field(data_path, "likes")
+        dislikes = read_field(data_path, "dislikes")
+        assert isinstance(likes, int) and isinstance(dislikes, int)
+        assert likes + dislikes == 1
 
 
 def test_opposite_reactions_different_users(
-    add_user: Callable, add_article: Callable
+    add_user: AddUser, add_article: AddArticle
 ) -> None:
     article_id = add_article(add_user()[4])
     tokens = [add_user()[4] for _ in range(PARALLEL_REQUESTS)]
@@ -274,7 +281,7 @@ def _send_revocation(
 
 
 def test_auth_refresh_same_token(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, _, _, _, _, refresh_token = add_user()
     _delay_write(db_engine, "DELETE", "refresh_tokens", 0.2)
@@ -294,9 +301,9 @@ def test_auth_refresh_same_token(
 
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_auth_refresh_vs_revocation(
-    add_user: Callable,
+    add_user: AddUser,
     db_engine: Engine,
-    read_all_rows: Callable,
+    read_all_rows: ReadAllRows,
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
@@ -331,9 +338,9 @@ def test_auth_refresh_vs_revocation(
 @pytest.mark.parametrize("login_by", ["username", "email"])
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_auth_login_vs_revocation(
-    add_user: Callable,
+    add_user: AddUser,
     db_engine: Engine,
-    read_all_rows: Callable,
+    read_all_rows: ReadAllRows,
     login_by: str,
     revocation: str,
 ) -> None:
@@ -367,7 +374,7 @@ def test_auth_login_vs_revocation(
     assert rows["refresh_tokens"] == []
 
 
-def test_auth_operations_different_users(add_user: Callable) -> None:
+def test_auth_operations_different_users(add_user: AddUser) -> None:
     users = [add_user() for _ in range(PARALLEL_REQUESTS)]
 
     def _operate(index: int) -> requests.Response:
@@ -397,9 +404,9 @@ def test_auth_operations_different_users(add_user: Callable) -> None:
 
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_revocation_blocks_auth_refresh(
-    add_user: Callable,
+    add_user: AddUser,
     db_engine: Engine,
-    read_all_rows: Callable,
+    read_all_rows: ReadAllRows,
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
@@ -434,9 +441,9 @@ def test_revocation_blocks_auth_refresh(
 @pytest.mark.parametrize("login_by", ["username", "email"])
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password"])
 def test_revocation_blocks_auth_login(
-    add_user: Callable,
+    add_user: AddUser,
     db_engine: Engine,
-    read_all_rows: Callable,
+    read_all_rows: ReadAllRows,
     login_by: str,
     revocation: str,
 ) -> None:
@@ -471,7 +478,7 @@ def test_revocation_blocks_auth_login(
 
 
 def test_auth_login_by_email_vs_change_email(
-    add_user: Callable, db_engine: Engine
+    add_user: AddUser, db_engine: Engine
 ) -> None:
     _, password, _, email, access_token, _ = add_user()
     _delay_write(db_engine, "UPDATE", "users", 0.4)
@@ -505,7 +512,7 @@ def test_auth_login_by_email_vs_change_email(
 
 
 def test_logout_all_blocks_delete_user(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
     _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
@@ -533,7 +540,7 @@ def test_logout_all_blocks_delete_user(
 
 
 def test_logout_all_blocks_change_email(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, password, _, initial_email, access_token, _ = add_user()
     _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
@@ -566,7 +573,7 @@ def test_logout_all_blocks_change_email(
 
 
 def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(
-    add_user: Callable, db_engine: Engine, read_all_rows: Callable
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, _, _, _, token_a, _ = add_user()
     username_b, password_b, _, _, token_b, _ = add_user()

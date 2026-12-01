@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator, Sequence
 from pathlib import Path
 
 import pytest
@@ -23,7 +23,21 @@ from dotenv import load_dotenv
 from sqlalchemy import Engine, create_engine, text
 
 from src.db import scheme
-from tests.helpers import LOCALHOST, WORKDIR, assert_ok, auth_headers, REQUEST_TIMEOUT_S
+from tests.helpers import (
+    LOCALHOST,
+    REQUEST_TIMEOUT_S,
+    WORKDIR,
+    AddArticle,
+    AddComment,
+    AddUser,
+    FailWrite,
+    LikeArticle,
+    ReadAllRows,
+    TableRow,
+    UserTuple,
+    assert_ok,
+    auth_headers,
+)
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 SERVER_START_TIMEOUT_S = 30
@@ -75,7 +89,7 @@ def db_engine() -> Engine:
     return create_engine(os.environ["MVP_DB_URL_TEST"])
 
 
-def _wait_for_server(process: subprocess.Popen) -> None:
+def _wait_for_server(process: subprocess.Popen[bytes]) -> None:
     """Ждёт, пока сервер начнёт отвечать по HTTP. Настоящий запрос вместо чтения
     его вывода: так тест не зависает, если сервер упал при запуске, и не ждёт
     лишнего, если сервер поднялся быстро.
@@ -123,7 +137,7 @@ def _save_test_log(nodeid: str) -> None:
 @pytest.fixture(autouse=True)
 def server(
     db_engine: Engine, request: pytest.FixtureRequest
-) -> Generator[subprocess.Popen, None, None]:
+) -> Generator[subprocess.Popen[bytes], None, None]:
     """Пересоздает с нуля тестовую БД, очищает `WORKDIR/log` и поднимает
     `start.py -t` перед каждым тестом, а после остановки переносит лог в
     `WORKDIR/per_test/`.
@@ -133,7 +147,7 @@ def server(
         request: контекст текущего теста pytest.
 
     Returns:
-        Generator[subprocess.Popen]: процесс тестового сервера.
+        Generator[subprocess.Popen[bytes], None, None]: процесс тестового сервера.
     """
     scheme.Base.metadata.drop_all(db_engine)
     scheme.Base.metadata.create_all(db_engine)
@@ -171,7 +185,7 @@ def server(
 
 
 @pytest.fixture
-def add_user(server: subprocess.Popen) -> Callable[[], tuple]:
+def add_user(server: subprocess.Popen[bytes]) -> AddUser:
     """Дает функцию для регистрации нового тестового пользователя через POST
     /users и немедленного входа через POST /auth/login.
 
@@ -179,13 +193,13 @@ def add_user(server: subprocess.Popen) -> Callable[[], tuple]:
         server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
-        Callable[[], tuple]: функция без аргументов, возвращающая
+        AddUser: функция без аргументов, возвращающая
             (username, password, nickname, email, access_token, refresh_token)
             очередного нового пользователя.
     """
     user_count = 0
 
-    def _add_user() -> tuple:
+    def _add_user() -> UserTuple:
         nonlocal user_count
         username = f"tester_username_{user_count}"
         nickname = f"tester_nickname_{user_count}"
@@ -214,25 +228,29 @@ def add_user(server: subprocess.Popen) -> Callable[[], tuple]:
         assert_ok(login_answer)
         access_token = login_answer.json()["access_token"]
         refresh_token = login_answer.json()["refresh_token"]
+        assert isinstance(access_token, str)
+        assert isinstance(refresh_token, str)
         return (username, password, nickname, email, access_token, refresh_token)
 
     return _add_user
 
 
 @pytest.fixture
-def add_article(server: subprocess.Popen) -> Callable[..., int]:
+def add_article(server: subprocess.Popen[bytes]) -> AddArticle:
     """Дает функцию для публикации тестовой статьи через POST /articles.
 
     Args:
         server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
-        Callable[..., int]: функция (access_token, tags=None, preview=None) ->
+        AddArticle: функция (access_token, tags=None, preview=None) ->
             article_id; автор статьи — владелец access_token.
     """
 
     def _add_article(
-        access_token: str, tags: list | None = None, preview: dict | None = None
+        access_token: str,
+        tags: list[str] | None = None,
+        preview: dict[str, object] | None = None,
     ) -> int:
         # is None, а не `not`: явно переданные пустые значения нельзя подменять.
         if preview is None:
@@ -251,13 +269,15 @@ def add_article(server: subprocess.Popen) -> Callable[..., int]:
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
-        return response.json()["article_id"]
+        article_id = response.json()["article_id"]
+        assert isinstance(article_id, int)
+        return article_id
 
     return _add_article
 
 
 @pytest.fixture
-def add_comment(server: subprocess.Popen) -> Callable[[str, int], int]:
+def add_comment(server: subprocess.Popen[bytes]) -> AddComment:
     """Дает функцию для добавления тестового комментария верхнего уровня через
     POST /articles/{id}/comments.
 
@@ -265,7 +285,7 @@ def add_comment(server: subprocess.Popen) -> Callable[[str, int], int]:
         server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
-        Callable[[str, int], int]: функция (access_token, article_id) -> id
+        AddComment: функция (access_token, article_id) -> id
             комментария; автор комментария — владелец access_token.
     """
 
@@ -277,20 +297,22 @@ def add_comment(server: subprocess.Popen) -> Callable[[str, int], int]:
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
-        return response.json()["id"]
+        comment_id = response.json()["id"]
+        assert isinstance(comment_id, int)
+        return comment_id
 
     return _add_comment
 
 
 @pytest.fixture
-def like_article(server: subprocess.Popen) -> Callable[[int, str], None]:
+def like_article(server: subprocess.Popen[bytes]) -> LikeArticle:
     """Дает функцию для лайка статьи через PUT /articles/{id}/like.
 
     Args:
         server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
-        Callable[[int, str], None]: функция (article_id, access_token); лайк
+        LikeArticle: функция (article_id, access_token); лайк
             ставится от имени владельца access_token.
     """
 
@@ -306,7 +328,7 @@ def like_article(server: subprocess.Popen) -> Callable[[int, str], None]:
 
 
 @pytest.fixture
-def fail_write(db_engine: Engine) -> Callable[[str, str], None]:
+def fail_write(db_engine: Engine) -> FailWrite:
     """Дает функцию, из-за которой заданная запись в таблицу падает на стороне MySQL.
 
     Сбой вызывается триггером, а не моком: сервер работает в отдельном процессе, а
@@ -317,7 +339,7 @@ def fail_write(db_engine: Engine) -> Callable[[str, str], None]:
         db_engine: fixture engine тестовой БД.
 
     Returns:
-        Callable[[str, str], None]: функция (operation, table), где operation равен
+        FailWrite: функция (operation, table), где operation равен
             "INSERT", "UPDATE" или "DELETE". Запись, не затронувшая ни одной строки,
             триггер не вызывает.
     """
@@ -336,7 +358,7 @@ def fail_write(db_engine: Engine) -> Callable[[str, str], None]:
 
 
 @pytest.fixture
-def read_all_rows(db_engine: Engine) -> Callable[[], dict]:
+def read_all_rows(db_engine: Engine) -> ReadAllRows:
     """Дает функцию, читающую все строки всех таблиц схемы.
 
     Таблицы берутся из метаданных, а не перечисляются: новая таблица сразу попадёт
@@ -347,11 +369,11 @@ def read_all_rows(db_engine: Engine) -> Callable[[], dict]:
         db_engine: fixture engine тестовой БД.
 
     Returns:
-        Callable[[], dict]: функция без аргументов, возвращающая словарь
+        ReadAllRows: функция без аргументов, возвращающая словарь
             {имя таблицы: список строк, упорядоченный по первичному ключу}.
     """
 
-    def _read_all_rows() -> dict:
+    def _read_all_rows() -> dict[str, Sequence[TableRow]]:
         with db_engine.connect() as connection:
             return {
                 table.name: connection.execute(
