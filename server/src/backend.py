@@ -7,9 +7,8 @@ import json
 
 from sqlalchemy.orm import Session
 
-from .db import user, article, comment, auth, rows
-from . import config
-from . import request_status
+from . import config, request_status
+from .db import article, auth, comment, rows, user
 
 _Accessor = Callable[[], tuple[request_status.Status, object]]
 _StatusDict = tuple[request_status.Status, dict[str, object] | None]
@@ -41,9 +40,7 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
             (используется для is_liked/is_disliked).
 
     Returns:
-        Кортеж (`Status`, dict):
-            - OK и данные статьи (см. api_articles_item_get) — при успехе.
-            - ERROR и `None` — если статья или связанные данные не найдены.
+        Кортеж (`Status`, dict): OK и данные статьи, либо ERROR и `None`.
     """
     status, article_info = article.get(session, article_id)
     if status.is_error or article_info is None:
@@ -88,9 +85,7 @@ def post_article(
         tags: список тегов статьи.
 
     Returns:
-        Кортеж (`Status`, int):
-            - OK и id созданной статьи — при успехе.
-            - InvalidParameters и `None` — если в tags есть одинаковые теги.
+        Кортеж (`Status`, int): OK и id статьи, либо InvalidParameters и `None`.
     """
     article_id = article.post(
         session=session, title=title, body=body, author=author, preview=preview
@@ -109,13 +104,10 @@ def update_user_info(
     Args:
         session: сессия SQLAlchemy.
         username: кого обновляем.
-        data: словарь с изменяемыми полями (avatar, sub-tags, blocked-tags,
-            sub-users, blocked-users, nickname, description).
+        data: словарь изменяемых полей профиля и списков связей.
 
     Returns:
-        `Status`:
-            - OK — все переданные поля успешно применены.
-            - ошибка первого поля, которое не удалось применить.
+        `Status`: OK (все поля применены) или ошибка первого проблемного поля.
     """
     single_value_updaters = {
         "avatar": user.update_avatar,
@@ -128,6 +120,15 @@ def update_user_info(
         "sub-users": user.sub_user,
         "blocked-users": user.block_user,
     }
+    target_users = [
+        target
+        for key in ("sub-users", "blocked-users")
+        if isinstance(raw := data.get(key), list)
+        for target in raw
+    ]
+    # Пред-блокируем владельца и цели в каноническом порядке до любых записей,
+    # чтобы исключить AB-BA дедлоки при пакетных и встречных PATCH /users/me.
+    rows.lock_user_and_targets(session, username, target_users)
     for key, raw_value in data.items():
         if key in single_value_updaters:
             if not isinstance(raw_value, str):
@@ -138,9 +139,8 @@ def update_user_info(
         elif key in list_value_updaters:
             if not isinstance(raw_value, list):
                 raise TypeError(f"Expected list for {key}")
-            updater = list_value_updaters[key]
             for value in raw_value:
-                status = updater(session, username, value)
+                status = list_value_updaters[key](session, username, value)
                 if status.is_error:
                     return status
     return request_status.Status.ok()

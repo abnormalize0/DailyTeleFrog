@@ -5,6 +5,8 @@
 
 from . import scheme
 from .rows import add_if_missing
+from .scheme.base import RelationType
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from typing import TypeVar
@@ -222,11 +224,8 @@ def delete(session: Session, username: str) -> request_status.Status:
         session.query(scheme.User).where(scheme.User.username == username).scalar()
     )
     user.is_deleted = True
-    session.query(scheme.UserSubscription).where(
-        scheme.UserSubscription.subscribed_user == username
-    ).delete()
-    session.query(scheme.UserBlacklist).where(
-        scheme.UserBlacklist.blocked_user == username
+    session.query(scheme.UserRelation).where(
+        scheme.UserRelation.target_username == username
     ).delete()
     session.flush()
     return request_status.Status.ok()
@@ -527,6 +526,97 @@ def update_avatar(
     return request_status.Status.ok()
 
 
+def _set_user_relation(
+    session: Session,
+    username: str,
+    target_username: str,
+    relation_type: RelationType,
+    pointer: str,
+) -> request_status.Status:
+    """Создаёт или переключает взаимоисключающую связь пользователя с другим
+    пользователем (подписка или блокировка) атомарным UPSERT.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто меняет связь.
+        target_username: целевой пользователь.
+        relation_type: целевой тип связи (SUBSCRIPTION или BLACKLIST).
+        pointer: JSON Pointer поля запроса для ошибки валидации.
+
+    Returns:
+        `Status`: OK (связь установлена), NotFound (username не найден),
+        Forbidden (target_username == username), InvalidParameters (цель не найдена).
+    """
+    username = username.lower()
+    target_username = target_username.lower()
+    if is_user_not_exist(session=session, username=username):
+        return request_status.not_found("user with username", username)
+    if target_username == username:
+        return _self_reference()
+    # Пустая строка может прийти из схемы PATCH /users/me или прямого вызова;
+    # отсекаем до is_user_not_exist, которая требует непустой идентификатор.
+    if not target_username or is_user_not_exist(
+        session=session, username=target_username
+    ):
+        return _unknown_target_user(target_username, pointer)
+    # Берём FOR SHARE на целевом пользователе до записи связи: выравнивает
+    # порядок блокировок с user.delete (users -> user_relations), исключая
+    # deadlock 1213, и не даёт сохранить связь на удаляемый параллельно аккаунт.
+    target = (
+        session.query(scheme.User.username)
+        .where(
+            scheme.User.username == target_username,
+            scheme.User.is_deleted.is_(False),
+        )
+        .with_for_update(read=True)
+        .first()
+    )
+    if target is None:
+        return _unknown_target_user(target_username, pointer)
+    # Единый INSERT ... ON DUPLICATE KEY UPDATE в user_relations гарантирует
+    # взаимоисключение подписки и блокировки даже при параллельных запросах
+    # (см. decisions/0021-unified-subscription-blacklist-tables.md).
+    stmt = mysql_insert(scheme.UserRelation).values(
+        username=username,
+        target_username=target_username,
+        relation_type=relation_type.value,
+    )
+    stmt = stmt.on_duplicate_key_update(relation_type=stmt.inserted.relation_type)
+    session.execute(stmt)
+    session.flush()
+    return request_status.Status.ok()
+
+
+def _set_tag_relation(
+    session: Session,
+    username: str,
+    tag_name: str,
+    relation_type: RelationType,
+) -> request_status.Status:
+    """Создаёт или переключает взаимоисключающую связь пользователя с тегом
+    (подписка или блокировка) атомарным UPSERT.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто меняет связь.
+        tag_name: имя тега.
+        relation_type: целевой тип связи (SUBSCRIPTION или BLACKLIST).
+
+    Returns:
+        `Status`: OK (связь установлена) или NotFound (username не найден).
+    """
+    username = username.lower()
+    if is_user_not_exist(session=session, username=username):
+        return request_status.not_found("user with username", username)
+    stmt = mysql_insert(scheme.TagRelation).values(
+        username=username, tag_name=tag_name, relation_type=relation_type.value
+    )
+    stmt = stmt.on_duplicate_key_update(relation_type=stmt.inserted.relation_type)
+    session.execute(stmt)
+    session.flush()
+    return request_status.Status.ok()
+
+
 def sub_user(session: Session, username: str, sub: str) -> request_status.Status:
     """Подписывает username на пользователя sub, снимая блокировку sub, если она была.
 
@@ -536,48 +626,12 @@ def sub_user(session: Session, username: str, sub: str) -> request_status.Status
         sub: на кого подписываются.
 
     Returns:
-        `Status`:
-            - OK — подписка оформлена.
-            - NotFound — username не найден.
-            - Forbidden — sub совпадает с username.
-            - InvalidParameters — sub не существует.
+        `Status`: OK (подписка оформлена), NotFound (username не найден),
+        Forbidden (sub == username), InvalidParameters (sub не существует).
     """
-    username = username.lower()
-    sub = sub.lower()
-    if is_user_not_exist(session=session, username=username):
-        return request_status.not_found("user with username", username)
-    if sub == username:
-        return _self_reference()
-    # Пустая строка может прийти из схемы PATCH /users/me или прямого вызова;
-    # отсекаем до is_user_not_exist, которая требует непустой идентификатор.
-    if not sub or is_user_not_exist(session=session, username=sub):
-        return _unknown_target_user(sub, "/sub-users")
-    # Берём FOR SHARE на целевом пользователе до изменения связей: выравнивает
-    # порядок блокировок с user.delete (users -> связи), исключая deadlock 1213,
-    # и не даёт сохранить подписку на удаляемый параллельно аккаунт.
-    target = (
-        session.query(scheme.User.username)
-        .where(scheme.User.username == sub, scheme.User.is_deleted.is_(False))
-        .with_for_update(read=True)
-        .first()
+    return _set_user_relation(
+        session, username, sub, RelationType.SUBSCRIPTION, "/sub-users"
     )
-    if target is None:
-        return _unknown_target_user(sub, "/sub-users")
-    block_user = (
-        session.query(scheme.UserBlacklist)
-        .where(
-            scheme.UserBlacklist.username == username,
-            scheme.UserBlacklist.blocked_user == sub,
-        )
-        .scalar()
-    )
-    if block_user:
-        session.delete(block_user)
-    add_if_missing(
-        session, scheme.UserSubscription, username=username, subscribed_user=sub
-    )
-    session.flush()
-    return request_status.Status.ok()
 
 
 def block_user(
@@ -591,48 +645,12 @@ def block_user(
         blocked_user: кого блокируют.
 
     Returns:
-        `Status`:
-            - OK — блокировка оформлена.
-            - NotFound — username не найден.
-            - Forbidden — blocked_user совпадает с username.
-            - InvalidParameters — blocked_user не существует.
+        `Status`: OK (блокировка оформлена), NotFound (username не найден),
+        Forbidden (blocked_user == username), InvalidParameters (цель не существует).
     """
-    username = username.lower()
-    blocked_user = blocked_user.lower()
-    if is_user_not_exist(session=session, username=username):
-        return request_status.not_found("user with username", username)
-    if blocked_user == username:
-        return _self_reference()
-    # Пустая строка может прийти из схемы PATCH /users/me или прямого вызова;
-    # отсекаем до is_user_not_exist, которая требует непустой идентификатор.
-    if not blocked_user or is_user_not_exist(session=session, username=blocked_user):
-        return _unknown_target_user(blocked_user, "/blocked-users")
-    # Берём FOR SHARE на целевом пользователе до изменения связей: выравнивает
-    # порядок блокировок с user.delete (users -> связи), исключая deadlock 1213,
-    # и не даёт сохранить блокировку на удаляемый параллельно аккаунт.
-    target = (
-        session.query(scheme.User.username)
-        .where(scheme.User.username == blocked_user, scheme.User.is_deleted.is_(False))
-        .with_for_update(read=True)
-        .first()
+    return _set_user_relation(
+        session, username, blocked_user, RelationType.BLACKLIST, "/blocked-users"
     )
-    if target is None:
-        return _unknown_target_user(blocked_user, "/blocked-users")
-    sub_user = (
-        session.query(scheme.UserSubscription)
-        .where(
-            scheme.UserSubscription.username == username,
-            scheme.UserSubscription.subscribed_user == blocked_user,
-        )
-        .scalar()
-    )
-    if sub_user:
-        session.delete(sub_user)
-    add_if_missing(
-        session, scheme.UserBlacklist, username=username, blocked_user=blocked_user
-    )
-    session.flush()
-    return request_status.Status.ok()
 
 
 def sub_tag(session: Session, username: str, tag_name: str) -> request_status.Status:
@@ -644,28 +662,9 @@ def sub_tag(session: Session, username: str, tag_name: str) -> request_status.St
         tag_name: на какой тег подписываются.
 
     Returns:
-        `Status`:
-            - OK — подписка оформлена.
-            - NotFound — username не найден.
+        `Status`: OK (подписка оформлена) или NotFound (username не найден).
     """
-    username = username.lower()
-    if is_user_not_exist(session=session, username=username):
-        return request_status.not_found("user with username", username)
-    block_tag = (
-        session.query(scheme.TagBlacklist)
-        .where(
-            scheme.TagBlacklist.username == username,
-            scheme.TagBlacklist.tag_name == tag_name,
-        )
-        .scalar()
-    )
-    if block_tag:
-        session.delete(block_tag)
-    add_if_missing(
-        session, scheme.TagSubscription, username=username, tag_name=tag_name
-    )
-    session.flush()
-    return request_status.Status.ok()
+    return _set_tag_relation(session, username, tag_name, RelationType.SUBSCRIPTION)
 
 
 def block_tag(session: Session, username: str, tag_name: str) -> request_status.Status:
@@ -677,26 +676,9 @@ def block_tag(session: Session, username: str, tag_name: str) -> request_status.
         tag_name: какой тег блокируют.
 
     Returns:
-        `Status`:
-            - OK — блокировка оформлена.
-            - NotFound — username не найден.
+        `Status`: OK (блокировка оформлена) или NotFound (username не найден).
     """
-    username = username.lower()
-    if is_user_not_exist(session=session, username=username):
-        return request_status.not_found("user with username", username)
-    sub_tag = (
-        session.query(scheme.TagSubscription)
-        .where(
-            scheme.TagSubscription.username == username,
-            scheme.TagSubscription.tag_name == tag_name,
-        )
-        .scalar()
-    )
-    if sub_tag:
-        session.delete(sub_tag)
-    add_if_missing(session, scheme.TagBlacklist, username=username, tag_name=tag_name)
-    session.flush()
-    return request_status.Status.ok()
+    return _set_tag_relation(session, username, tag_name, RelationType.BLACKLIST)
 
 
 def get_rating(
@@ -790,24 +772,33 @@ def _get_user_list_field(
     username: str,
     column: InstrumentedAttribute[_T],
     where_column: InstrumentedAttribute[str],
+    relation_type: RelationType | None = None,
+    type_column: InstrumentedAttribute[str] | None = None,
 ) -> tuple[request_status.Status, list[_T] | None]:
     """Возвращает список значений одной колонки таблицы, связанной с пользователем.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
-        column: колонка со значениями для выборки (например, TagSubscription.tag_name).
+        column: колонка со значениями для выборки (например, TagRelation.tag_name).
         where_column: колонка связанной таблицы с username для фильтрации.
+        relation_type: опциональный фильтр по типу связи.
+        type_column: колонка типа связи для фильтрации по relation_type.
 
     Returns:
         Кортеж (`Status`, list):
             - OK и список значений — если пользователь найден.
             - NotFound и `None` — если пользователь не найден.
     """
+    if (relation_type is None) != (type_column is None):
+        raise ValueError("Specify both relation_type and type_column or neither")
     username = username.lower()
     if is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
-    rows = session.query(column).where(where_column == username).all()
+    query = session.query(column).where(where_column == username)
+    if relation_type is not None and type_column is not None:
+        query = query.where(type_column == relation_type.value)
+    rows = query.all()
     return request_status.Status.ok(), [row[0] for row in rows]
 
 
@@ -919,8 +910,10 @@ def get_sub_user(
     status, users = _get_user_list_field(
         session,
         username,
-        scheme.UserSubscription.subscribed_user,
-        scheme.UserSubscription.username,
+        scheme.UserRelation.target_username,
+        scheme.UserRelation.username,
+        RelationType.SUBSCRIPTION,
+        scheme.UserRelation.relation_type,
     )
     if status.is_error or users is None:
         return status, None
@@ -944,8 +937,10 @@ def get_blacklist_user(
     status, users = _get_user_list_field(
         session,
         username,
-        scheme.UserBlacklist.blocked_user,
-        scheme.UserBlacklist.username,
+        scheme.UserRelation.target_username,
+        scheme.UserRelation.username,
+        RelationType.BLACKLIST,
+        scheme.UserRelation.relation_type,
     )
     if status.is_error or users is None:
         return status, None
@@ -969,8 +964,10 @@ def get_sub_tag(
     return _get_user_list_field(
         session,
         username,
-        scheme.TagSubscription.tag_name,
-        scheme.TagSubscription.username,
+        scheme.TagRelation.tag_name,
+        scheme.TagRelation.username,
+        RelationType.SUBSCRIPTION,
+        scheme.TagRelation.relation_type,
     )
 
 
@@ -991,8 +988,10 @@ def get_blacklist_tag(
     return _get_user_list_field(
         session,
         username,
-        scheme.TagBlacklist.tag_name,
-        scheme.TagBlacklist.username,
+        scheme.TagRelation.tag_name,
+        scheme.TagRelation.username,
+        RelationType.BLACKLIST,
+        scheme.TagRelation.relation_type,
     )
 
 

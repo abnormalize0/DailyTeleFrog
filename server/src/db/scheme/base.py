@@ -4,7 +4,24 @@
 Base.metadata (используется в тестах для create_all/drop_all).
 """
 
+from enum import Enum
+
 from sqlalchemy.orm import DeclarativeBase
+
+
+class RelationType(str, Enum):
+    """Тип связи пользователя с другим пользователем или тегом.
+
+    Подписка и блокировка хранятся в общих таблицах (`user_relations`,
+    `tag_relations`), чтобы составной первичный ключ гарантировал их
+    взаимоисключение на уровне БД (см.
+    decisions/0021-unified-subscription-blacklist-tables.md).
+    Используется `(str, Enum)`, а не `StrEnum`, для совместимости с Python 3.10
+    в тестовом и продакшн-контейнере.
+    """
+
+    SUBSCRIPTION = "subscription"
+    BLACKLIST = "blacklist"
 
 
 # Правило сравнения строк во всех таблицах — utf8mb4_0900_ai_ci, значение MySQL 8

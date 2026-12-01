@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
 
 from . import scheme
+from .scheme.base import RelationType
 
 
 def rating_expression() -> ColumnElement[int]:
@@ -57,15 +58,21 @@ def apply_exclude_filters(
 
     if username is not None:
         blocked_authors = (
-            session.query(scheme.UserBlacklist.blocked_user)
-            .where(scheme.UserBlacklist.username == username)
+            session.query(scheme.UserRelation.target_username)
+            .where(
+                scheme.UserRelation.username == username,
+                scheme.UserRelation.relation_type == RelationType.BLACKLIST.value,
+            )
             .all()
         )
         exclude_authors.update(row[0] for row in blocked_authors)
 
         blocked_tags = (
-            session.query(scheme.TagBlacklist.tag_name)
-            .where(scheme.TagBlacklist.username == username)
+            session.query(scheme.TagRelation.tag_name)
+            .where(
+                scheme.TagRelation.username == username,
+                scheme.TagRelation.relation_type == RelationType.BLACKLIST.value,
+            )
             .all()
         )
         exclude_tags.update(row[0] for row in blocked_tags)
@@ -135,14 +142,20 @@ def apply_subscription_filter(
     """
     subscribed_authors = [
         row[0]
-        for row in session.query(scheme.UserSubscription.subscribed_user)
-        .where(scheme.UserSubscription.username == username)
+        for row in session.query(scheme.UserRelation.target_username)
+        .where(
+            scheme.UserRelation.username == username,
+            scheme.UserRelation.relation_type == RelationType.SUBSCRIPTION.value,
+        )
         .all()
     ]
     subscribed_tags = [
         row[0]
-        for row in session.query(scheme.TagSubscription.tag_name)
-        .where(scheme.TagSubscription.username == username)
+        for row in session.query(scheme.TagRelation.tag_name)
+        .where(
+            scheme.TagRelation.username == username,
+            scheme.TagRelation.relation_type == RelationType.SUBSCRIPTION.value,
+        )
         .all()
     ]
 

@@ -19,10 +19,10 @@ def test_add_if_missing_adds_row_once(
 
     for _ in range(2):
         rows.add_if_missing(
-            session, scheme.TagSubscription, tag_name="tag", username="frog"
+            session, scheme.UserNameHistory, username="frog", old_name="old_frog"
         )
 
-    assert session.query(scheme.TagSubscription).count() == 1
+    assert session.query(scheme.UserNameHistory).count() == 1
 
 
 def test_add_if_missing_lost_race_keeps_transaction(
@@ -30,14 +30,14 @@ def test_add_if_missing_lost_race_keeps_transaction(
 ) -> None:
     commit_rows(user_row("frog"))
     open_snapshot(session)
-    commit_rows(scheme.TagSubscription(tag_name="tag", username="frog"))
+    commit_rows(scheme.UserNameHistory(username="frog", old_name="old_frog"))
     user = session.get(scheme.User, "frog")
     assert user is not None
     user.nickname = "changed_before_insert"
     session.flush()
 
     rows.add_if_missing(
-        session, scheme.TagSubscription, tag_name="tag", username="frog"
+        session, scheme.UserNameHistory, username="frog", old_name="old_frog"
     )
     session.commit()
 
@@ -45,4 +45,4 @@ def test_add_if_missing_lost_race_keeps_transaction(
     updated_user = session.get(scheme.User, "frog")
     assert updated_user is not None
     assert updated_user.nickname == "changed_before_insert"
-    assert session.query(scheme.TagSubscription).count() == 1
+    assert session.query(scheme.UserNameHistory).count() == 1

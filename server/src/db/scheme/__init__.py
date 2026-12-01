@@ -10,10 +10,8 @@
 from .base import Base
 from .user import User
 from .user_name_history import UserNameHistory
-from .tag_subscription import TagSubscription
-from .tag_blacklist import TagBlacklist
-from .user_subscription import UserSubscription
-from .user_blacklist import UserBlacklist
+from .tag_relation import TagRelation
+from .user_relation import UserRelation
 from .article import Article
 from .article_tag import ArticleTag
 from .article_preview import ArticlePreview
@@ -37,12 +35,10 @@ __all__ = [
     "CommentDislike",
     "CommentLike",
     "RefreshToken",
-    "TagBlacklist",
-    "TagSubscription",
+    "TagRelation",
     "User",
-    "UserBlacklist",
     "UserNameHistory",
-    "UserSubscription",
+    "UserRelation",
 ]
 
 # Задел на будущее, ещё не решено — сообщества/каналы авторов (см.

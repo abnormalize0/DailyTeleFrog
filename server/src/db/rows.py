@@ -4,6 +4,8 @@
 повторная вставка означает, что нужное состояние уже достигнуто.
 """
 
+from collections.abc import Iterable
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -82,3 +84,39 @@ def lock_user_reactions(session: Session, username: str) -> None:
         None
     """
     lock_user(session, username)
+
+
+def lock_user_and_targets(
+    session: Session, username: str, target_usernames: Iterable[str]
+) -> None:
+    """Блокирует владельца (FOR UPDATE) и целевых пользователей (FOR SHARE) в
+    каноническом порядке MySQL (ORDER BY username ASC).
+
+    Исключает AB-BA deadlock при параллельных пакетных/многополевых
+    `PATCH /users/me` одного пользователя (по `users`, `user_relations`,
+    `tag_relations`), при встречных `A -> B` / `B -> A`, а также при гонке с
+    `DELETE /users/me` (см. decisions/0021-unified-subscription-blacklist-tables.md).
+    Блокируются только реально существующие строки, чтобы не создавать
+    gap-блокировок на несуществующих записях.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: владелец обновляемого профиля.
+        target_usernames: целевые пользователи из списков подписок/блокировок.
+
+    Returns:
+        None
+    """
+    owner = username.lower()
+    candidates = {owner} | {name.lower() for name in target_usernames if name}
+    ordered = [
+        row[0]
+        for row in session.query(scheme.User.username)
+        .where(scheme.User.username.in_(candidates))
+        .order_by(scheme.User.username.asc())
+        .all()
+    ]
+    for candidate in ordered:
+        session.query(scheme.User.username).where(
+            scheme.User.username == candidate
+        ).with_for_update(read=(candidate.lower() != owner)).first()

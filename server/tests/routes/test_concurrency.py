@@ -611,5 +611,218 @@ def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(
     assert results["delete"].status_code == 204
     assert results["sub"].status_code == 422
     rows = read_all_rows()
-    assert rows["user_subscriptions"] == []
-    assert rows["user_blacklist"] == []
+    assert rows["user_relations"] == []
+
+
+def test_sub_user_vs_block_user_concurrent_keeps_single_relation(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    username_a, _, _, _, token_a, _ = add_user()
+    username_b, _, _, _, _, _ = add_user()
+    # Раунд 0 — вставка с пустого состояния, раунд 1 — переключение существующей строки.
+    _delay_write(db_engine, "INSERT", "user_relations", 0.3)
+
+    for _ in range(2):
+        barrier = threading.Barrier(2)
+        results: dict[str, requests.Response] = {}
+
+        def _send(
+            key: str,
+            field: str,
+            round_barrier: threading.Barrier = barrier,
+            round_results: dict[str, requests.Response] = results,
+        ) -> None:
+            round_barrier.wait()
+            round_results[key] = requests.patch(
+                LOCALHOST + "/users/me",
+                json={field: [username_b]},
+                headers=auth_headers(token_a),
+                timeout=REQUEST_TIMEOUT_S,
+            )
+
+        sub_thread = threading.Thread(target=_send, args=("sub", "sub-users"))
+        block_thread = threading.Thread(target=_send, args=("block", "blocked-users"))
+        sub_thread.start()
+        block_thread.start()
+        sub_thread.join()
+        block_thread.join()
+
+        assert results["sub"].status_code == 204
+        assert results["block"].status_code == 204
+
+        me_response = requests.get(
+            LOCALHOST + "/users/me",
+            params={"requested_data": ["sub_users", "blocked_users"]},
+            headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(me_response, 200)
+        me = me_response.json()
+        assert set(me["sub_users"]).isdisjoint(me["blocked_users"])
+        assert set(me["sub_users"]) | set(me["blocked_users"]) == {username_b}
+
+        relations = [
+            row
+            for row in read_all_rows()["user_relations"]
+            if row.username == username_a and row.target_username == username_b
+        ]
+        assert len(relations) == 1
+
+
+def test_sub_tag_vs_block_tag_concurrent_keeps_single_relation(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    username_a, _, _, _, token_a, _ = add_user()
+    _delay_write(db_engine, "INSERT", "tag_relations", 0.3)
+
+    for _ in range(2):
+        barrier = threading.Barrier(2)
+        results: dict[str, requests.Response] = {}
+
+        def _send(
+            key: str,
+            field: str,
+            round_barrier: threading.Barrier = barrier,
+            round_results: dict[str, requests.Response] = results,
+        ) -> None:
+            round_barrier.wait()
+            round_results[key] = requests.patch(
+                LOCALHOST + "/users/me",
+                json={field: ["games"]},
+                headers=auth_headers(token_a),
+                timeout=REQUEST_TIMEOUT_S,
+            )
+
+        sub_thread = threading.Thread(target=_send, args=("sub", "sub-tags"))
+        block_thread = threading.Thread(target=_send, args=("block", "blocked-tags"))
+        sub_thread.start()
+        block_thread.start()
+        sub_thread.join()
+        block_thread.join()
+
+        assert results["sub"].status_code == 204
+        assert results["block"].status_code == 204
+
+        me_response = requests.get(
+            LOCALHOST + "/users/me",
+            params={"requested_data": ["sub_tags", "blocked_tags"]},
+            headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(me_response, 200)
+        me = me_response.json()
+        assert set(me["sub_tags"]).isdisjoint(me["blocked_tags"])
+        assert set(me["sub_tags"]) | set(me["blocked_tags"]) == {"games"}
+
+        relations = [
+            row
+            for row in read_all_rows()["tag_relations"]
+            if row.username == username_a and row.tag_name == "games"
+        ]
+        assert len(relations) == 1
+
+
+def test_reciprocal_user_relations_no_deadlock(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    username_a, _, _, _, token_a, _ = add_user()
+    username_b, _, _, _, token_b, _ = add_user()
+    username_c, _, _, _, _, _ = add_user()
+    _delay_write(db_engine, "INSERT", "user_relations", 0.2)
+    barrier = threading.Barrier(2)
+    results: dict[str, requests.Response] = {}
+
+    def _send(
+        key: str, token: str, nickname: str, subs: list[str], blocks: list[str]
+    ) -> None:
+        barrier.wait()
+        results[key] = requests.patch(
+            LOCALHOST + "/users/me",
+            json={"nickname": nickname, "sub-users": subs, "blocked-users": blocks},
+            headers=auth_headers(token),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+
+    thread_a = threading.Thread(
+        target=_send, args=("a", token_a, "nick_a", [username_b], [username_c])
+    )
+    thread_b = threading.Thread(
+        target=_send, args=("b", token_b, "nick_b", [username_a], [username_c])
+    )
+    thread_a.start()
+    thread_b.start()
+    thread_a.join()
+    thread_b.join()
+
+    assert results["a"].status_code == 204
+    assert results["b"].status_code == 204
+
+    relations = {
+        (row.username, row.target_username): row.relation_type
+        for row in read_all_rows()["user_relations"]
+    }
+    assert relations[(username_a, username_b)] == "subscription"
+    assert relations[(username_a, username_c)] == "blacklist"
+    assert relations[(username_b, username_a)] == "subscription"
+    assert relations[(username_b, username_c)] == "blacklist"
+
+
+def test_users_me_patch_batch_opposite_order_no_deadlock(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    username_a, _, _, _, token_a, _ = add_user()
+    username_b, _, _, _, _, _ = add_user()
+    username_c, _, _, _, _, _ = add_user()
+    # Предварительно создаём строки связей: при ON DUPLICATE KEY UPDATE оба
+    # потока сразу захватывают X-lock на первой строке и на второй упираются
+    # друг в друга, если нет пред-блокировки в каноническом порядке.
+    assert_ok(
+        requests.patch(
+            LOCALHOST + "/users/me",
+            json={"sub-users": [username_b, username_c]},
+            headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    _delay_write(db_engine, "INSERT", "user_relations", 0.2)
+    barrier = threading.Barrier(2)
+    results: dict[str, requests.Response] = {}
+
+    def _send(key: str, body: dict[str, object]) -> None:
+        barrier.wait()
+        results[key] = requests.patch(
+            LOCALHOST + "/users/me",
+            json=body,
+            headers=auth_headers(token_a),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+
+    body_one: dict[str, object] = {"sub-users": [username_b, username_c]}
+    body_two: dict[str, object] = {"blocked-users": [username_c, username_b]}
+    thread_one = threading.Thread(target=_send, args=("one", body_one))
+    thread_two = threading.Thread(target=_send, args=("two", body_two))
+    thread_one.start()
+    thread_two.start()
+    thread_one.join()
+    thread_two.join()
+
+    assert results["one"].status_code == 204
+    assert results["two"].status_code == 204
+
+    me_response = requests.get(
+        LOCALHOST + "/users/me",
+        params={"requested_data": ["sub_users", "blocked_users"]},
+        headers=auth_headers(token_a),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(me_response, 200)
+    me = me_response.json()
+    assert set(me["sub_users"]).isdisjoint(me["blocked_users"])
+    assert set(me["sub_users"]) | set(me["blocked_users"]) == {username_b, username_c}
+
+    all_rows = read_all_rows()
+    user_rels = [
+        row for row in all_rows["user_relations"] if row.username == username_a
+    ]
+    assert len(user_rels) == 2

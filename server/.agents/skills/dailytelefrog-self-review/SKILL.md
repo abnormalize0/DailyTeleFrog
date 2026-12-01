@@ -96,5 +96,5 @@ git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/*
 3. **При `REJECT` или подтверждённом `BLOCKER`/`MAJOR`:**
    - допиши ровно **1 строку** в `server/REJECT_LOG.md` со статусом `open` и классом строго из закрытого списка:
      `db-concurrency`, `error-contract`, `breaking-api`, `scope-creep`, `weak-tests`, `adr-mismatch`, `security`, `other`;
-   - исправь обоснованные `BLOCKER`/`MAJOR`, заново прогони `black`, `make verify` и полный `make test`;
+   - исправь обоснованные `BLOCKER`/`MAJOR` по строгому TDD: для каждого нового бага/дефекта сначала напиши или усиль тест и убедись в Red-фазе (падении на текущем коде `src/`), затем внеси исправление в `src/`, после чего заново прогони `black`, `make verify` и полный `make test`;
    - в финальном отчёте явно перечисли вердикт ревьюера и что именно исправлено; если какой-то `BLOCKER` не удалось устранить или он требует решения пользователя — немедленно эскалируй его пользователю.

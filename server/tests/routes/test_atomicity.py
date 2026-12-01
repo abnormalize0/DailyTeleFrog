@@ -280,7 +280,7 @@ def test_users_me_patch_failed_write_keeps_profile(
     add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
 ) -> None:
     access_token, subscribed, blocked = _prepare_profile(add_user)
-    fail_write("INSERT", "user_blacklist")
+    fail_write("INSERT", "user_relations")
     before = read_all_rows()
     body = _full_patch_body(blocked)
     body["blocked-users"] = [subscribed]

@@ -8,10 +8,13 @@ import time
 from collections.abc import Callable
 
 import pytest
+from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from src.conftest import CommitRows
 from src.db import article, comment, scheme, user
+from src.db.scheme.base import RelationType
 from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status, open_snapshot, user_row
 
@@ -156,9 +159,12 @@ def test_delete_removes_relations_to_user(
 
     user.delete(session, "frog")
 
-    assert session.query(scheme.UserBlacklist).count() == 0
-    # Подписки самого удалённого аккаунта остаются: они ни на кого не влияют.
-    assert [row.username for row in session.query(scheme.UserSubscription)] == ["frog"]
+    relations = session.query(scheme.UserRelation).all()
+    # Подписки самого удалённого аккаунта остаются: они ни на кого не влияют,
+    # а входящие подписки и блокировки других пользователей на него удаляются.
+    assert [
+        (row.username, row.target_username, row.relation_type) for row in relations
+    ] == [("frog", "follower", RelationType.SUBSCRIPTION.value)]
 
 
 def test_update_nickname_history(
@@ -187,8 +193,9 @@ def test_sub_user_replaces_block(
     # Повтор идемпотентен: PATCH описывает состояние, которое уже достигнуто.
     assert not user.sub_user(session, "frog", "toad").is_error
 
-    assert session.query(scheme.UserBlacklist).count() == 0
-    assert session.query(scheme.UserSubscription).count() == 1
+    relations = session.query(scheme.UserRelation).all()
+    assert len(relations) == 1
+    assert relations[0].relation_type == RelationType.SUBSCRIPTION.value
 
 
 def test_user_relations_errors(
@@ -493,3 +500,76 @@ def test_authenticate_and_check_password_run_pbkdf2_for_missing_and_deleted_user
         assert not status.is_error
         assert not ok
         assert elapsed >= baseline * 0.4
+
+
+def test_sub_user_vs_block_user_lost_race_keeps_single_relation(
+    session: Session, db_engine: Engine, commit_rows: CommitRows
+) -> None:
+    commit_rows(user_row("frog"), user_row("toad"))
+    open_snapshot(session)
+
+    with Session(db_engine) as rival:
+        assert not user.block_user(rival, "frog", "toad").is_error
+        rival.commit()
+
+    assert not user.sub_user(session, "frog", "toad").is_error
+    session.commit()
+
+    _, subs = user.get_sub_user(session, "frog")
+    _, blocked = user.get_blacklist_user(session, "frog")
+    assert subs == ["toad"]
+    assert blocked == []
+
+
+def test_sub_tag_vs_block_tag_lost_race_keeps_single_relation(
+    session: Session, db_engine: Engine, commit_rows: CommitRows
+) -> None:
+    commit_rows(user_row("frog"))
+    open_snapshot(session)
+
+    with Session(db_engine) as rival:
+        assert not user.block_tag(rival, "frog", "games").is_error
+        rival.commit()
+
+    assert not user.sub_tag(session, "frog", "games").is_error
+    session.commit()
+
+    _, subs = user.get_sub_tag(session, "frog")
+    _, blocked = user.get_blacklist_tag(session, "frog")
+    assert subs == ["games"]
+    assert blocked == []
+
+
+def test_relation_type_check_constraint_rejects_invalid_value(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("frog")
+    add_user("toad")
+
+    session.add(
+        scheme.UserRelation(
+            username="frog", target_username="toad", relation_type="invalid"
+        )
+    )
+    with pytest.raises(OperationalError):
+        session.flush()
+    session.rollback()
+
+    add_user("frog")
+    session.add(
+        scheme.TagRelation(username="frog", tag_name="games", relation_type="invalid")
+    )
+    with pytest.raises(OperationalError):
+        session.flush()
+
+
+def test_tag_relation_case_insensitive_switch(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("frog")
+    assert not user.sub_tag(session, "frog", "Games").is_error
+    assert not user.block_tag(session, "frog", "games").is_error
+
+    rows = session.query(scheme.TagRelation).all()
+    assert len(rows) == 1
+    assert rows[0].relation_type == RelationType.BLACKLIST.value

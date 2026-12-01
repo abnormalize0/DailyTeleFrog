@@ -30,3 +30,16 @@ date: 2026-11-23
 - Параллельные `sub_user`/`block_user` и `sub_tag`/`block_tag` от одного пользователя для одной цели всегда оставляют запись ровно в одной из двух таблиц.
 - Встречные параллельные операции `A -> B` и `B -> A` не приводят к deadlock и `500`.
 - Добавлены детерминированные регрессионные тесты (unit и/или e2e в `tests/routes/test_concurrency.py`), полный `make test` проходит.
+
+## Итог
+
+- **Ветка:** `issue-0009-subscription-blacklist-race`
+- **Что сделано:**
+  - Четыре таблицы (`user_subscriptions`, `user_blacklist`, `tag_subscriptions`, `tag_blacklist`) заменены на две единые таблицы `user_relations` и `tag_relations` (`src/db/scheme/user_relation.py`, `src/db/scheme/tag_relation.py`) с `RelationType` (`src/db/scheme/base.py`) и `CHECK`-ограничением в MySQL.
+  - Переключение подписок и блокировок в `src/db/user.py` (`_set_user_relation`, `_set_tag_relation`) переведено на атомарный MySQL `INSERT ... ON DUPLICATE KEY UPDATE`; обновлены `user.delete`, `get_sub_*`, `get_blacklist_*` и фильтры ленты в `src/db/article_feed.py`.
+  - В `src/db/rows.py` добавлена `lock_user_and_targets`, которую `src/backend.py::update_user_info` вызывает до любых записей — она блокирует владельца (`FOR UPDATE`) и целевых пользователей (`FOR SHARE`) в каноническом порядке `ORDER BY username ASC`.
+  - Записан ADR `decisions/0021-unified-subscription-blacklist-tables.md`; добавлены unit-тесты в `src/db/tests/test_user.py` и e2e-тесты гонок/дедлоков в `tests/routes/test_concurrency.py`.
+- **Причины и решения:**
+  - Составной PK `(username, target_username)` / `(username, tag_name)` делает одновременное существование подписки и блокировки невозможным на уровне самой БД при любом уровне изоляции (реализовано условие пересмотра из `decisions/0009-api-atomicity.md`).
+  - Каноническая пред-блокировка `rows.lock_user_and_targets` исключает AB-BA дедлоки (`MySQL 1213`) как при параллельных пакетных `PATCH /users/me` одного пользователя, так и при встречных запросах разных пользователей (`A -> B` и `B -> A`) и гонке с `DELETE /users/me`.
+  - Миграций пока нет, поэтому локальную БД необходимо пересоздать; внешний API-контракт не изменился.
