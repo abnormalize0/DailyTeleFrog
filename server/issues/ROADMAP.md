@@ -55,7 +55,7 @@
 22. ~~[0019](done/0019-deleted-author-feed-filter-leak.md) — скрыть авторство удалённых аккаунтов в фильтрах ленты `GET /articles`.~~ *(выполнено)*
 23. ~~[0013](done/0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.~~ *(выполнено)*
 24. ~~[0044](done/0044-articles-filter-lists-max-items.md) — ограничить длину списочных фильтров в `GET /articles` (`max_items`), чтобы исключить `500` от лимита таблиц MySQL при большом числе `include_tags`.~~ *(выполнено)*
-25. [0045](0045-auth-concurrency-tests-hardening.md) — добавить unit-тест `require_auth(lock_user=True)` и убрать зависимость от `time.sleep` в e2e-тестах гонок авторизации.
+25. ~~[0045](done/0045-auth-concurrency-tests-hardening.md) — добавить unit-тест `require_auth(lock_user=True)` и убрать зависимость от `time.sleep` в e2e-тестах гонок авторизации.~~ *(выполнено)*
 
 ---
 
@@ -121,5 +121,6 @@
 - [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - ~~[0055](done/0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.~~ *(выполнено)*
 - ~~[0058](done/0058-escalate-open-reject-log-checks.md) — Эскалировать открытые записи `REJECT_LOG.md` в детерминированные проверки (включая [0057](done/0057-escalate-contract-schema-mismatch.md)) и зафиксировать неформализуемые записи.~~ *(выполнено)*
+- [0059](0059-escalate-weak-tests-reject-log.md) — Эскалировать 2 открытые записи `weak-tests` из `REJECT_LOG.md` в детерминированные проверки (или зафиксировать неформализуемые части).
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

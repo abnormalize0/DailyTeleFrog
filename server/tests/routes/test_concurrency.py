@@ -6,6 +6,7 @@
 должен получать 500 (см. decisions/0009-api-atomicity.md).
 """
 
+import contextlib
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +29,9 @@ from tests.helpers import (
 
 PARALLEL_REQUESTS = 8
 OPPOSITE_REACTION_ROUNDS = 5
+# Увеличенный таймаут для конкурентных e2e-тестов под нагрузкой Docker/MySQL:
+# несколько потоков ждут снятия строковых блокировок и выполнения триггеров.
+CONCURRENCY_REQUEST_TIMEOUT_S = max(REQUEST_TIMEOUT_S, 30)
 
 
 def _send_together(
@@ -43,11 +47,17 @@ def _send_together(
         Отсортированный список HTTP-кодов ответов.
     """
     barrier = threading.Barrier(count)
-    codes = []
+    codes: list[int] = []
+    errors: list[Exception] = []
 
     def _worker(index: int) -> None:
-        barrier.wait()
-        codes.append(send(index).status_code)
+        try:
+            barrier.wait()
+            codes.append(send(index).status_code)
+        except (requests.RequestException, threading.BrokenBarrierError) as exc:
+            errors.append(exc)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                barrier.abort()
 
     threads = [
         threading.Thread(target=_worker, args=(index,)) for index in range(count)
@@ -55,8 +65,49 @@ def _send_together(
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
+        thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
+    if errors:
+        raise errors[0]
+    assert all(not thread.is_alive() for thread in threads)
     return sorted(codes)
+
+
+def _run_barrier_requests(
+    requests_by_key: dict[str, Callable[[], requests.Response]],
+) -> dict[str, requests.Response]:
+    """Запускает именованные запросы одновременно через Barrier с пробросом ошибок.
+
+    Args:
+        requests_by_key: словарь {ключ: функция отправки HTTP-запроса}.
+
+    Returns:
+        Словарь {ключ: ответ сервера}.
+    """
+    barrier = threading.Barrier(len(requests_by_key))
+    results: dict[str, requests.Response] = {}
+    errors: list[Exception] = []
+
+    def _worker(key: str, fn: Callable[[], requests.Response]) -> None:
+        try:
+            barrier.wait()
+            results[key] = fn()
+        except (requests.RequestException, threading.BrokenBarrierError) as exc:
+            errors.append(exc)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                barrier.abort()
+
+    threads = [
+        threading.Thread(target=_worker, args=(key, fn))
+        for key, fn in requests_by_key.items()
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
+    if errors:
+        raise errors[0]
+    assert all(not thread.is_alive() for thread in threads)
+    return results
 
 
 def test_users_post_same_username() -> None:
@@ -69,7 +120,7 @@ def test_users_post_same_username() -> None:
                 "password": "tester_password",
                 "email": "racer@test.test",
             },
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что регистрацию выигрывает один запрос, а остальные получают конфликт
@@ -87,7 +138,7 @@ def test_users_me_email_put_same_email(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "racer@test.test"},
             headers=auth_headers(access_token),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что email достаётся одному пользователю, а остальные получают конфликт
@@ -105,7 +156,7 @@ def test_users_me_patch_same_subscription(add_user: AddUser) -> None:
             LOCALHOST + "/users/me",
             json={"sub-tags": ["tag"]},
             headers=auth_headers(access_token),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что повтор PATCH не считается ошибкой и подписка остаётся одна
@@ -143,7 +194,9 @@ def test_reaction_put_same_user(
 
     def _react(_: int) -> requests.Response:
         return requests.put(
-            f"{LOCALHOST}{path}/{reaction}", headers=headers, timeout=REQUEST_TIMEOUT_S
+            f"{LOCALHOST}{path}/{reaction}",
+            headers=headers,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что PUT идемпотентен и при одновременных повторах
@@ -173,7 +226,9 @@ def test_opposite_reactions_same_user(
     def _react(index: int) -> requests.Response:
         reaction = "like" if index else "dislike"
         return requests.put(
-            f"{LOCALHOST}{path}/{reaction}", headers=headers, timeout=REQUEST_TIMEOUT_S
+            f"{LOCALHOST}{path}/{reaction}",
+            headers=headers,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что лайк и дизлайк одновременно оставляют одну реакцию. Запросов ровно
@@ -210,7 +265,7 @@ def test_opposite_reactions_different_users(
         return requests.put(
             f"{LOCALHOST}/articles/{article_id}/{reaction}",
             headers=auth_headers(tokens[index]),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     # Проверка, что очередь реакций не мешает разным пользователям и не даёт
@@ -263,7 +318,7 @@ def _send_revocation(
             LOCALHOST + "/users/me",
             json={"password": password},
             headers=headers,
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
     if revocation == "change_password":
         return requests.put(
@@ -273,11 +328,134 @@ def _send_revocation(
                 "new_password": "new_password_123",
             },
             headers=headers,
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
     return requests.post(
-        LOCALHOST + "/auth/logout-all", headers=headers, timeout=REQUEST_TIMEOUT_S
+        LOCALHOST + "/auth/logout-all",
+        headers=headers,
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
     )
+
+
+def _wait_for_processlist(
+    db_engine: Engine,
+    *,
+    info_pattern: str,
+    state: str | None = None,
+    command: str | None = None,
+    timeout_s: float = 10.0,
+    stop_when: Callable[[], bool] | None = None,
+) -> bool:
+    """Ждёт появления нужного состояния соединения в MySQL processlist.
+
+    Args:
+        db_engine: engine тестовой БД.
+        info_pattern: LIKE-шаблон для поля `INFO` в `information_schema.processlist`.
+        state: ожидаемое значение `STATE` (если задано).
+        command: ожидаемое значение `COMMAND` (если задано).
+        timeout_s: максимальное время ожидания в секундах.
+        stop_when: необязательный предикат раннего выхода (если поток уже завершился).
+
+    Returns:
+        `True`, если состояние в MySQL зафиксировано;
+        `False`, если сработал `stop_when`.
+    """
+    deadline = time.monotonic() + timeout_s
+    query = text(
+        "SELECT COUNT(*) FROM information_schema.processlist "
+        "WHERE ID != CONNECTION_ID() "
+        "AND (:state IS NULL OR STATE = :state) "
+        "AND (:command IS NULL OR COMMAND = :command) "
+        "AND INFO LIKE :info_pattern"
+    )
+    params = {"state": state, "command": command, "info_pattern": info_pattern}
+    while time.monotonic() < deadline:
+        with db_engine.connect() as conn:
+            if (conn.execute(query, params).scalar() or 0) > 0:
+                return True
+        if stop_when is not None and stop_when():
+            return False
+        time.sleep(0.01)
+    pytest.fail(f"Timed out waiting for MySQL state: {params}")
+
+
+def _run_ordered_race(
+    db_engine: Engine,
+    operation: str,
+    table: str,
+    first_fn: Callable[[], requests.Response],
+    second_fn: Callable[[], requests.Response],
+    *,
+    second_info_pattern: str = "%FOR UPDATE%",
+) -> tuple[requests.Response, requests.Response]:
+    """Запускает два запроса в детерминированном порядке через MySQL GET_LOCK.
+
+    Первый запрос входит в триггер записи на `table` и ждёт освобождения замка;
+    после этого запускается второй запрос и ожидается его вход в `FOR UPDATE`,
+    и лишь затем первый запрос отпускается до `COMMIT`.
+
+    Args:
+        db_engine: engine тестовой БД.
+        operation: операция триггера ("INSERT", "UPDATE" или "DELETE").
+        table: имя таблицы для триггера.
+        first_fn: функция первого HTTP-запроса.
+        second_fn: функция второго HTTP-запроса.
+        second_info_pattern: LIKE-шаблон SQL второго запроса, ожидающего блокировку.
+
+    Returns:
+        Кортеж ответов `(first_response, second_response)`.
+    """
+    gate_name = "dtf_concurrency_gate"
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                f"CREATE TRIGGER gate_{operation}_{table} "
+                f"BEFORE {operation} ON {table} FOR EACH ROW "
+                f"DO IF(GET_LOCK('{gate_name}', 15), RELEASE_LOCK('{gate_name}'), 0)"
+            )
+        )
+    results: dict[str, requests.Response] = {}
+    errors: list[Exception] = []
+
+    def _run(key: str, fn: Callable[[], requests.Response]) -> None:
+        try:
+            results[key] = fn()
+        except requests.RequestException as exc:
+            errors.append(exc)
+
+    first_thread = threading.Thread(target=_run, args=("first", first_fn))
+    second_thread = threading.Thread(target=_run, args=("second", second_fn))
+    with db_engine.connect() as gate_conn:
+        acquired = gate_conn.execute(
+            text(f"SELECT GET_LOCK('{gate_name}', 10)")
+        ).scalar()
+        assert acquired == 1
+        try:
+            first_thread.start()
+            entered_gate = _wait_for_processlist(
+                db_engine,
+                state="User lock",
+                info_pattern=f"%{gate_name}%",
+                stop_when=lambda: not first_thread.is_alive(),
+            )
+            if not entered_gate:
+                pytest.fail("First request finished before reaching MySQL write gate")
+            second_thread.start()
+            _wait_for_processlist(
+                db_engine,
+                command="Query",
+                info_pattern=second_info_pattern,
+                stop_when=lambda: not second_thread.is_alive(),
+            )
+        finally:
+            gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
+
+    first_thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
+    second_thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
+    if errors:
+        raise errors[0]
+    assert not first_thread.is_alive() and not second_thread.is_alive()
+    return results["first"], results["second"]
 
 
 def test_auth_refresh_same_token(
@@ -290,7 +468,7 @@ def test_auth_refresh_same_token(
         return requests.post(
             LOCALHOST + "/auth/refresh",
             json={"refresh_token": refresh_token},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
     assert _send_together(_refresh) == [200] + [401] * (PARALLEL_REQUESTS - 1)
@@ -307,29 +485,23 @@ def test_auth_refresh_vs_revocation(
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
-    _delay_write(db_engine, "INSERT", "access_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
 
-    def _refresh() -> None:
-        results["refresh"] = requests.post(
+    def _refresh() -> requests.Response:
+        return requests.post(
             LOCALHOST + "/auth/refresh",
             json={"refresh_token": refresh_token},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    def _revoke() -> None:
-        time.sleep(0.15)
-        results["revoke"] = _send_revocation(revocation, access_token, password)
+    def _revoke() -> requests.Response:
+        return _send_revocation(revocation, access_token, password)
 
-    refresh_thread = threading.Thread(target=_refresh)
-    revoke_thread = threading.Thread(target=_revoke)
-    refresh_thread.start()
-    revoke_thread.start()
-    refresh_thread.join()
-    revoke_thread.join()
+    refresh_resp, revoke_resp = _run_ordered_race(
+        db_engine, "INSERT", "access_tokens", _refresh, _revoke
+    )
 
-    assert results["revoke"].status_code == 204
-    assert results["refresh"].status_code in (200, 401)
+    assert revoke_resp.status_code == 204
+    assert refresh_resp.status_code == 200
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -345,30 +517,24 @@ def test_auth_login_vs_revocation(
     revocation: str,
 ) -> None:
     username, password, _, email, access_token, _ = add_user()
-    _delay_write(db_engine, "INSERT", "access_tokens", 0.6)
-    results: dict[str, requests.Response] = {}
     identifier = username if login_by == "username" else email
 
-    def _login() -> None:
-        results["login"] = requests.post(
+    def _login() -> requests.Response:
+        return requests.post(
             LOCALHOST + "/auth/login",
             json={login_by: identifier, "password": password},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    def _revoke() -> None:
-        time.sleep(0.35)
-        results["revoke"] = _send_revocation(revocation, access_token, password)
+    def _revoke() -> requests.Response:
+        return _send_revocation(revocation, access_token, password)
 
-    login_thread = threading.Thread(target=_login)
-    revoke_thread = threading.Thread(target=_revoke)
-    login_thread.start()
-    revoke_thread.start()
-    login_thread.join()
-    revoke_thread.join()
+    login_resp, revoke_resp = _run_ordered_race(
+        db_engine, "INSERT", "access_tokens", _login, _revoke
+    )
 
-    assert results["revoke"].status_code == 204
-    assert results["login"].status_code in (200, 401)
+    assert revoke_resp.status_code == 204
+    assert login_resp.status_code == 200
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -384,13 +550,13 @@ def test_auth_operations_different_users(add_user: AddUser) -> None:
             return requests.post(
                 LOCALHOST + "/auth/login",
                 json={"username": username, "password": password},
-                timeout=REQUEST_TIMEOUT_S,
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
             )
         if op == 1:
             return requests.post(
                 LOCALHOST + "/auth/refresh",
                 json={"refresh_token": refresh_token},
-                timeout=REQUEST_TIMEOUT_S,
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
             )
         if op == 2:
             return _send_revocation("logout_all", access_token, password)
@@ -410,29 +576,23 @@ def test_revocation_blocks_auth_refresh(
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
 
-    def _revoke() -> None:
-        results["revoke"] = _send_revocation(revocation, access_token, password)
+    def _revoke() -> requests.Response:
+        return _send_revocation(revocation, access_token, password)
 
-    def _refresh() -> None:
-        time.sleep(0.15)
-        results["refresh"] = requests.post(
+    def _refresh() -> requests.Response:
+        return requests.post(
             LOCALHOST + "/auth/refresh",
             json={"refresh_token": refresh_token},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    revoke_thread = threading.Thread(target=_revoke)
-    refresh_thread = threading.Thread(target=_refresh)
-    revoke_thread.start()
-    refresh_thread.start()
-    revoke_thread.join()
-    refresh_thread.join()
+    revoke_resp, refresh_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _revoke, _refresh
+    )
 
-    assert results["revoke"].status_code == 204
-    assert results["refresh"].status_code == 401
+    assert revoke_resp.status_code == 204
+    assert refresh_resp.status_code == 401
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -448,30 +608,29 @@ def test_revocation_blocks_auth_login(
     revocation: str,
 ) -> None:
     username, password, _, email, access_token, _ = add_user()
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
     identifier = username if login_by == "username" else email
 
-    def _revoke() -> None:
-        results["revoke"] = _send_revocation(revocation, access_token, password)
+    def _revoke() -> requests.Response:
+        return _send_revocation(revocation, access_token, password)
 
-    def _login() -> None:
-        time.sleep(0.15)
-        results["login"] = requests.post(
+    def _login() -> requests.Response:
+        return requests.post(
             LOCALHOST + "/auth/login",
             json={login_by: identifier, "password": password},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    revoke_thread = threading.Thread(target=_revoke)
-    login_thread = threading.Thread(target=_login)
-    revoke_thread.start()
-    login_thread.start()
-    revoke_thread.join()
-    login_thread.join()
+    revoke_resp, login_resp = _run_ordered_race(
+        db_engine,
+        "DELETE",
+        "refresh_tokens",
+        _revoke,
+        _login,
+        second_info_pattern="%FOR SHARE%",
+    )
 
-    assert results["revoke"].status_code == 204
-    assert results["login"].status_code == 401
+    assert revoke_resp.status_code == 204
+    assert login_resp.status_code == 401
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -481,59 +640,52 @@ def test_auth_login_by_email_vs_change_email(
     add_user: AddUser, db_engine: Engine
 ) -> None:
     _, password, _, email, access_token, _ = add_user()
-    _delay_write(db_engine, "UPDATE", "users", 0.4)
-    results: dict[str, requests.Response] = {}
 
-    def _change_email() -> None:
-        results["put"] = requests.put(
+    def _change_email() -> requests.Response:
+        return requests.put(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "new_email@test.test"},
             headers=auth_headers(access_token),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    def _login() -> None:
-        time.sleep(0.1)
-        results["login"] = requests.post(
+    def _login() -> requests.Response:
+        return requests.post(
             LOCALHOST + "/auth/login",
             json={"email": email, "password": password},
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    put_thread = threading.Thread(target=_change_email)
-    login_thread = threading.Thread(target=_login)
-    put_thread.start()
-    login_thread.start()
-    put_thread.join()
-    login_thread.join()
+    put_resp, login_resp = _run_ordered_race(
+        db_engine,
+        "UPDATE",
+        "users",
+        _change_email,
+        _login,
+        second_info_pattern="%FOR SHARE%",
+    )
 
-    assert results["put"].status_code == 204
-    assert results["login"].status_code == 401
+    assert put_resp.status_code == 204
+    assert login_resp.status_code == 401
 
 
 def test_logout_all_blocks_delete_user(
     add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
 
-    def _logout_all() -> None:
-        results["logout_all"] = _send_revocation("logout_all", access_token, password)
+    def _logout_all() -> requests.Response:
+        return _send_revocation("logout_all", access_token, password)
 
-    def _delete_user() -> None:
-        time.sleep(0.15)
-        results["delete"] = _send_revocation("delete_user", access_token, password)
+    def _delete_user() -> requests.Response:
+        return _send_revocation("delete_user", access_token, password)
 
-    logout_thread = threading.Thread(target=_logout_all)
-    delete_thread = threading.Thread(target=_delete_user)
-    logout_thread.start()
-    delete_thread.start()
-    logout_thread.join()
-    delete_thread.join()
+    logout_resp, delete_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _logout_all, _delete_user
+    )
 
-    assert results["logout_all"].status_code == 204
-    assert results["delete"].status_code == 401
+    assert logout_resp.status_code == 204
+    assert delete_resp.status_code == 401
     users = read_all_rows()["users"]
     assert len(users) == 1
     assert users[0].is_deleted is False
@@ -543,30 +695,24 @@ def test_logout_all_blocks_change_email(
     add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
 ) -> None:
     _, password, _, initial_email, access_token, _ = add_user()
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
 
-    def _logout_all() -> None:
-        results["logout_all"] = _send_revocation("logout_all", access_token, password)
+    def _logout_all() -> requests.Response:
+        return _send_revocation("logout_all", access_token, password)
 
-    def _change_email() -> None:
-        time.sleep(0.15)
-        results["change_email"] = requests.put(
+    def _change_email() -> requests.Response:
+        return requests.put(
             LOCALHOST + "/users/me/email",
             json={"password": password, "email": "new@test.test"},
             headers=auth_headers(access_token),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    logout_thread = threading.Thread(target=_logout_all)
-    email_thread = threading.Thread(target=_change_email)
-    logout_thread.start()
-    email_thread.start()
-    logout_thread.join()
-    email_thread.join()
+    logout_resp, change_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _logout_all, _change_email
+    )
 
-    assert results["logout_all"].status_code == 204
-    assert results["change_email"].status_code == 401
+    assert logout_resp.status_code == 204
+    assert change_resp.status_code == 401
     users = read_all_rows()["users"]
     assert len(users) == 1
     assert users[0].email == initial_email
@@ -582,34 +728,33 @@ def test_delete_user_vs_sub_user_no_deadlock_and_no_stale_sub(
             LOCALHOST + "/users/me",
             json={"blocked-users": [username_b]},
             headers=auth_headers(token_a),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         ),
         204,
     )
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.5)
-    results: dict[str, requests.Response] = {}
 
-    def _delete_b() -> None:
-        results["delete"] = _send_revocation("delete_user", token_b, password_b)
+    def _delete_b() -> requests.Response:
+        return _send_revocation("delete_user", token_b, password_b)
 
-    def _sub_b() -> None:
-        time.sleep(0.15)
-        results["sub"] = requests.patch(
+    def _sub_b() -> requests.Response:
+        return requests.patch(
             LOCALHOST + "/users/me",
             json={"sub-users": [username_b]},
             headers=auth_headers(token_a),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    delete_thread = threading.Thread(target=_delete_b)
-    sub_thread = threading.Thread(target=_sub_b)
-    delete_thread.start()
-    sub_thread.start()
-    delete_thread.join()
-    sub_thread.join()
+    delete_resp, sub_resp = _run_ordered_race(
+        db_engine,
+        "DELETE",
+        "refresh_tokens",
+        _delete_b,
+        _sub_b,
+        second_info_pattern="%FOR SHARE%",
+    )
 
-    assert results["delete"].status_code == 204
-    assert results["sub"].status_code == 422
+    assert delete_resp.status_code == 204
+    assert sub_resp.status_code == 422
     rows = read_all_rows()
     assert rows["user_relations"] == []
 
@@ -623,29 +768,22 @@ def test_sub_user_vs_block_user_concurrent_keeps_single_relation(
     _delay_write(db_engine, "INSERT", "user_relations", 0.3)
 
     for _ in range(2):
-        barrier = threading.Barrier(2)
-        results: dict[str, requests.Response] = {}
-
-        def _send(
-            key: str,
-            field: str,
-            round_barrier: threading.Barrier = barrier,
-            round_results: dict[str, requests.Response] = results,
-        ) -> None:
-            round_barrier.wait()
-            round_results[key] = requests.patch(
-                LOCALHOST + "/users/me",
-                json={field: [username_b]},
-                headers=auth_headers(token_a),
-                timeout=REQUEST_TIMEOUT_S,
-            )
-
-        sub_thread = threading.Thread(target=_send, args=("sub", "sub-users"))
-        block_thread = threading.Thread(target=_send, args=("block", "blocked-users"))
-        sub_thread.start()
-        block_thread.start()
-        sub_thread.join()
-        block_thread.join()
+        results = _run_barrier_requests(
+            {
+                "sub": lambda: requests.patch(
+                    LOCALHOST + "/users/me",
+                    json={"sub-users": [username_b]},
+                    headers=auth_headers(token_a),
+                    timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+                ),
+                "block": lambda: requests.patch(
+                    LOCALHOST + "/users/me",
+                    json={"blocked-users": [username_b]},
+                    headers=auth_headers(token_a),
+                    timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+                ),
+            }
+        )
 
         assert results["sub"].status_code == 204
         assert results["block"].status_code == 204
@@ -676,29 +814,22 @@ def test_sub_tag_vs_block_tag_concurrent_keeps_single_relation(
     _delay_write(db_engine, "INSERT", "tag_relations", 0.3)
 
     for _ in range(2):
-        barrier = threading.Barrier(2)
-        results: dict[str, requests.Response] = {}
-
-        def _send(
-            key: str,
-            field: str,
-            round_barrier: threading.Barrier = barrier,
-            round_results: dict[str, requests.Response] = results,
-        ) -> None:
-            round_barrier.wait()
-            round_results[key] = requests.patch(
-                LOCALHOST + "/users/me",
-                json={field: ["games"]},
-                headers=auth_headers(token_a),
-                timeout=REQUEST_TIMEOUT_S,
-            )
-
-        sub_thread = threading.Thread(target=_send, args=("sub", "sub-tags"))
-        block_thread = threading.Thread(target=_send, args=("block", "blocked-tags"))
-        sub_thread.start()
-        block_thread.start()
-        sub_thread.join()
-        block_thread.join()
+        results = _run_barrier_requests(
+            {
+                "sub": lambda: requests.patch(
+                    LOCALHOST + "/users/me",
+                    json={"sub-tags": ["games"]},
+                    headers=auth_headers(token_a),
+                    timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+                ),
+                "block": lambda: requests.patch(
+                    LOCALHOST + "/users/me",
+                    json={"blocked-tags": ["games"]},
+                    headers=auth_headers(token_a),
+                    timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+                ),
+            }
+        )
 
         assert results["sub"].status_code == 204
         assert results["block"].status_code == 204
@@ -729,30 +860,30 @@ def test_reciprocal_user_relations_no_deadlock(
     username_b, _, _, _, token_b, _ = add_user()
     username_c, _, _, _, _, _ = add_user()
     _delay_write(db_engine, "INSERT", "user_relations", 0.2)
-    barrier = threading.Barrier(2)
-    results: dict[str, requests.Response] = {}
-
-    def _send(
-        key: str, token: str, nickname: str, subs: list[str], blocks: list[str]
-    ) -> None:
-        barrier.wait()
-        results[key] = requests.patch(
-            LOCALHOST + "/users/me",
-            json={"nickname": nickname, "sub-users": subs, "blocked-users": blocks},
-            headers=auth_headers(token),
-            timeout=REQUEST_TIMEOUT_S,
-        )
-
-    thread_a = threading.Thread(
-        target=_send, args=("a", token_a, "nick_a", [username_b], [username_c])
+    results = _run_barrier_requests(
+        {
+            "a": lambda: requests.patch(
+                LOCALHOST + "/users/me",
+                json={
+                    "nickname": "nick_a",
+                    "sub-users": [username_b],
+                    "blocked-users": [username_c],
+                },
+                headers=auth_headers(token_a),
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            ),
+            "b": lambda: requests.patch(
+                LOCALHOST + "/users/me",
+                json={
+                    "nickname": "nick_b",
+                    "sub-users": [username_a],
+                    "blocked-users": [username_c],
+                },
+                headers=auth_headers(token_b),
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            ),
+        }
     )
-    thread_b = threading.Thread(
-        target=_send, args=("b", token_b, "nick_b", [username_a], [username_c])
-    )
-    thread_a.start()
-    thread_b.start()
-    thread_a.join()
-    thread_b.join()
 
     assert results["a"].status_code == 204
     assert results["b"].status_code == 204
@@ -786,26 +917,24 @@ def test_users_me_patch_batch_opposite_order_no_deadlock(
         204,
     )
     _delay_write(db_engine, "INSERT", "user_relations", 0.2)
-    barrier = threading.Barrier(2)
-    results: dict[str, requests.Response] = {}
-
-    def _send(key: str, body: dict[str, object]) -> None:
-        barrier.wait()
-        results[key] = requests.patch(
-            LOCALHOST + "/users/me",
-            json=body,
-            headers=auth_headers(token_a),
-            timeout=REQUEST_TIMEOUT_S,
-        )
-
     body_one: dict[str, object] = {"sub-users": [username_b, username_c]}
     body_two: dict[str, object] = {"blocked-users": [username_c, username_b]}
-    thread_one = threading.Thread(target=_send, args=("one", body_one))
-    thread_two = threading.Thread(target=_send, args=("two", body_two))
-    thread_one.start()
-    thread_two.start()
-    thread_one.join()
-    thread_two.join()
+    results = _run_barrier_requests(
+        {
+            "one": lambda: requests.patch(
+                LOCALHOST + "/users/me",
+                json=body_one,
+                headers=auth_headers(token_a),
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            ),
+            "two": lambda: requests.patch(
+                LOCALHOST + "/users/me",
+                json=body_two,
+                headers=auth_headers(token_a),
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            ),
+        }
+    )
 
     assert results["one"].status_code == 204
     assert results["two"].status_code == 204

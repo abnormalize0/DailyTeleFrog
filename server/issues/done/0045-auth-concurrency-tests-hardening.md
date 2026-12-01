@@ -26,3 +26,13 @@ date: 2026-11-27
 - Добавлены unit-тесты на `require_auth(session, lock_user=True)` в `src/api/tests/test_shared.py`.
 - Тесты гонок авторизации в `tests/routes/test_concurrency.py` переведены с `time.sleep` на детерминированную синхронизацию порядка потоков, а таймауты конкурентных запросов не вызывают флейков `ReadTimeout`.
 - Полный `make test` проходит стабильно.
+
+## Итог
+- **Ветка:** `issue-0045-auth-concurrency-tests-hardening`
+- **Что сделано:**
+  - В `src/api/tests/test_shared.py` добавлены unit-тесты `test_require_auth_lock_user_holds_row_lock` и `test_require_auth_lock_user_rejects_concurrent_revocation[revoke_tokens|delete_user]` на настоящей MySQL в `READ COMMITTED` с детерминированным ожиданием блокировки через `information_schema.processlist` (`_wait_for_lock_wait`).
+  - В `tests/routes/test_concurrency.py` введён `CONCURRENCY_REQUEST_TIMEOUT_S = max(REQUEST_TIMEOUT_S, 30)`, добавлен проброс исключений из рабочих потоков в `_send_together`, `_run_barrier_requests` и `_run_ordered_race`, а 8 упорядоченных тестов гонок переведены с `time.sleep` и `SLEEP(...)` на детерминированный механизм ворот через MySQL `GET_LOCK`/`RELEASE_LOCK` в триггере и ожидание состояния потоков в `information_schema.processlist` (`_wait_for_processlist`).
+  - В `test_auth_refresh_vs_revocation` и `test_auth_login_vs_revocation` проверка ответа первого потока усилена с `in (200, 401)` до строгого `== 200`.
+- **Причины и решения:**
+  - У тестового пользователя `MYSQL_USER` в `db-test` отсутствуют привилегии на `performance_schema.data_locks` (`1142`) и `information_schema.innodb_trx` (`1227`), но `information_schema.processlist` и `GET_LOCK`/`RELEASE_LOCK` доступны без дополнительных прав и позволяют точно отслеживать вход в триггер (`STATE = 'User lock'`) и ожидание строковой блокировки (`FOR UPDATE` или `FOR SHARE` — для `user.authenticate(..., for_update=False)` и целевых пользователей в `rows.lock_user_and_targets`).
+  - `_wait_for_processlist` возвращает `bool` (`False` при срабатывании `stop_when`), и `_run_ordered_race` явно падает, если первый поток завершился до входа в триггер, исключая ложноположительный последовательный прогон.

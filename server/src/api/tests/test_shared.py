@@ -9,6 +9,14 @@ from sqlalchemy.orm import Session
 
 from src.api import api_info, shared
 from src.request_status import ErrorType
+import threading
+import time
+from sqlalchemy import Engine, text
+from flask import Response
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from src.conftest import CommitRows
+from src.db import auth, rows, scheme
+from src.tests.helpers import user_row
 
 NAME_FIELD = {"name": "name", "type": "str", "is_required": True}
 
@@ -1137,3 +1145,105 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
         assert response is None
         assert parsed is not None
         assert len(getattr(parsed, field)) == 30
+
+
+def _wait_for_lock_wait(db_engine: Engine, timeout_s: float = 5.0) -> None:
+    """Ждёт, пока другой поток упрётся в блокировку строки (FOR UPDATE) в MySQL."""
+    deadline = time.monotonic() + timeout_s
+    query = text(
+        "SELECT COUNT(*) FROM information_schema.processlist "
+        "WHERE ID != CONNECTION_ID() "
+        "AND COMMAND = 'Query' "
+        "AND INFO LIKE '%FOR UPDATE%'"
+    )
+    while time.monotonic() < deadline:
+        with db_engine.connect() as conn:
+            if (conn.execute(query).scalar() or 0) > 0:
+                return
+        time.sleep(0.01)
+    pytest.fail("Timed out waiting for concurrent session to hit FOR UPDATE lock")
+
+
+def test_require_auth_lock_user_holds_row_lock(
+    db_engine: Engine, commit_rows: CommitRows
+) -> None:
+    commit_rows(user_row("frog"))
+    commit_rows(
+        scheme.AccessToken(
+            token="tok_lock",
+            username="frog",
+            expires_at=round(time.time() * 1000) + 60_000,
+        )
+    )
+    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
+    with Session(rc_engine) as rc_session, Session(rc_engine) as probe_session:
+        with shared.app.test_request_context(
+            headers={"Authorization": "Bearer tok_lock"}
+        ):
+            username, response = shared.require_auth(rc_session, lock_user=True)
+
+        assert username == "frog"
+        assert response is None
+        with pytest.raises(OperationalError):
+            probe_session.execute(
+                text(
+                    "SELECT username FROM users "
+                    "WHERE username = 'frog' FOR UPDATE NOWAIT"
+                )
+            )
+        rc_session.rollback()
+
+
+@pytest.mark.parametrize("revocation", ["revoke_tokens", "delete_user"])
+def test_require_auth_lock_user_rejects_concurrent_revocation(
+    db_engine: Engine, commit_rows: CommitRows, revocation: str
+) -> None:
+    commit_rows(user_row("frog"))
+    commit_rows(
+        scheme.AccessToken(
+            token="tok_race",
+            username="frog",
+            expires_at=round(time.time() * 1000) + 60_000,
+        )
+    )
+    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
+    result: dict[str, tuple[str | None, Response | None]] = {}
+    errors: list[Exception] = []
+
+    def _run_require_auth() -> None:
+        try:
+            with Session(rc_engine) as rc_session:
+                with shared.app.test_request_context(
+                    headers={"Authorization": "Bearer tok_race"}
+                ):
+                    result["auth"] = shared.require_auth(rc_session, lock_user=True)
+                rc_session.rollback()
+        except (SQLAlchemyError, RuntimeError) as exc:
+            errors.append(exc)
+
+    with Session(rc_engine) as rival_session:
+        thread = threading.Thread(target=_run_require_auth)
+        try:
+            rows.lock_user(rival_session, "frog")
+            thread.start()
+            _wait_for_lock_wait(db_engine)
+            if revocation == "revoke_tokens":
+                auth.revoke_all_tokens(rival_session, "frog")
+            else:
+                user = rival_session.get(scheme.User, "frog")
+                assert user is not None
+                user.is_deleted = True
+            rival_session.commit()
+        finally:
+            rival_session.rollback()
+            if thread.ident is not None:
+                thread.join(timeout=10)
+
+    if errors:
+        raise errors[0]
+    assert not thread.is_alive()
+    username, response = result["auth"]
+    assert username is None
+    assert response is not None
+    assert response.status_code == 401
+    assert response.get_json(force=True)["detail"] == "Missing or invalid token"
