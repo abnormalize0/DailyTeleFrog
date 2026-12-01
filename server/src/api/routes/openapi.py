@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import config, log
 from ..openapi import build_openapi_spec
 from ..registry import RouteContract, register_contract
@@ -26,8 +27,8 @@ register_contract(
 
 
 @app.route("/openapi.json", methods=["GET"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_openapi_get() -> ResponseReturnValue:
     """Возвращает спецификацию OpenAPI 3.1.0 текущего REST API.

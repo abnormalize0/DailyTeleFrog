@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import config, log
 from ...db import article
 from ...request_status import ErrorType
@@ -39,8 +40,8 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>/like", methods=["PUT"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_like_put(article_id: int) -> ResponseReturnValue:
     """Ставит лайк авторизованного пользователя на статью.
@@ -86,8 +87,8 @@ def api_articles_like_put(article_id: int) -> ResponseReturnValue:
 
 
 @app.route("/articles/<int:article_id>/like", methods=["DELETE"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_like_delete(article_id: int) -> ResponseReturnValue:
     """Снимает лайк авторизованного пользователя с статьи.

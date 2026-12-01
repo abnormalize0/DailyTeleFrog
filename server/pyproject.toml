@@ -47,6 +47,8 @@ max-complexity = 10
 "tests/conftest.py" = ["S603"]
 # host="0.0.0.0" нужен для проброса порта из Docker (`make run`) до перехода на Gunicorn в 0036.
 "src/api/api.py" = ["S104"]
+# Верхнеуровневая граница `@safe_api` намеренно перехватывает любые необработанные исключения.
+"src/api/decorators.py" = ["BLE001"]
 
 [tool.mypy]
 python_version = "3.10"
@@ -82,6 +84,22 @@ forbidden_modules = [
     "src.api",
     "src.log",
     "flask",
+    "werkzeug",
+    "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core log stays independent from db, backend, api, and flask"
+type = "forbidden"
+source_modules = [
+    "src.log",
+]
+forbidden_modules = [
+    "src.db",
+    "src.backend",
+    "src.api",
+    "flask",
+    "werkzeug",
     "sqlalchemy",
 ]
 

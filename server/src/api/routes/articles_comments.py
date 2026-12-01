@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import backend, config, log
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
@@ -35,8 +36,8 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>/comments", methods=["POST"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_comments_post(article_id: int) -> ResponseReturnValue:
     """Добавляет комментарий (или ответ на комментарий) к статье от имени

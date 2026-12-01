@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import config, log
 from ...db import comment
 from ...request_status import ErrorType
@@ -39,8 +40,8 @@ register_contract(
 
 
 @app.route("/comments/<int:comment_id>/dislike", methods=["PUT"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_comments_dislike_put(comment_id: int) -> ResponseReturnValue:
     """Ставит дизлайк авторизованного пользователя на комментарий.
@@ -86,8 +87,8 @@ def api_comments_dislike_put(comment_id: int) -> ResponseReturnValue:
 
 
 @app.route("/comments/<int:comment_id>/dislike", methods=["DELETE"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_comments_dislike_delete(comment_id: int) -> ResponseReturnValue:
     """Снимает дизлайк авторизованного пользователя с комментария.

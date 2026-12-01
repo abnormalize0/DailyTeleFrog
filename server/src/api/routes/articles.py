@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import backend, config, log
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
@@ -56,8 +57,8 @@ register_contract(
 
 
 @app.route("/articles", methods=["POST"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_post() -> ResponseReturnValue:
     """Публикует новую статью от имени авторизованного пользователя.
@@ -131,8 +132,8 @@ def api_articles_post() -> ResponseReturnValue:
 
 
 @app.route("/articles", methods=["GET"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_get() -> ResponseReturnValue:
     """Возвращает одну или несколько страниц ленты статей с превью каждой статьи.

@@ -4,6 +4,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import backend, config, log
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
@@ -26,8 +27,8 @@ register_contract(
 
 
 @app.route("/users/me/password", methods=["PUT"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_users_me_password_put() -> ResponseReturnValue:
     """Меняет пароль авторизованного пользователя.

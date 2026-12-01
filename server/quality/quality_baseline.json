@@ -7,11 +7,7 @@
   },
   "max_file_lines": 400,
   "mypy": {},
-  "ruff": {
-    "src/log.py": {
-      "BLE001": 1
-    }
-  },
+  "ruff": {},
   "suppressions": {},
   "vulture": {}
 }

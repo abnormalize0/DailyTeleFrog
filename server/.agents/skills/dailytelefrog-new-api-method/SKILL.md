@@ -43,13 +43,13 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 
 ```python
 @app.route("/articles/<int:article_id>/like", methods=["PUT"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_like_put(article_id: int):
 ```
 
-`safe_api` — главный обработчик ошибок: он логирует traceback и отдаёт 500 с `UnexpectedError`, чтобы сервер не падал. `log_request` логирует аргументы для поиска проблем. `timer` записывает время выполнения запроса.
+`safe_api` и `log_request` импортируются из `src/api/decorators.py`: `safe_api` — главный обработчик ошибок, он логирует traceback и отдаёт 500 с `UnexpectedError`, чтобы сервер не падал; `log_request` логирует аргументы для поиска проблем. `log.timer` из `src/log.py` записывает время выполнения запроса.
 
 ## 5. Шаблон тела метода
 

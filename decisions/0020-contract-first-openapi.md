@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/schemas/, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/api_info.py, server/src/api/shared.py, server/src/api/routes/, server/openapi.json, server/src/api/tests/test_openapi.py, server/tests/routes/test_openapi.py]
 date: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 superseded_by:
 supersedes:
 ---
@@ -40,7 +40,7 @@ supersedes:
 5. **Контроль дрейфа:** `src/api/tests/test_openapi.py` запускается в `make verify` и `make test-unit` и проверяет равенство `server/openapi.json` с текущей схемой приложения, детерминированность сериализации, валидность всех `$ref` и наличие описаний RFC 9457.
 
 ## Почему
-- **Одна минимальная зависимость:** сохраняем чистый Flask, цепочку декораторов (`@log.safe_api` / `@log.log_request` / `@log.timer`), `CORS`, `mypy --strict` с `disallow_any_explicit = true` и `vulture`.
+- **Одна минимальная зависимость:** сохраняем чистый Flask, цепочку декораторов (`@safe_api` / `@log_request` / `@log.timer`), `CORS`, `mypy --strict` с `disallow_any_explicit = true` и `vulture`.
 - **Настоящий *Parse, don't validate*:** роуты получают типизированные объекты запроса и сериализуют ответы через типизированные модели вместо нетипизированных словарей.
 - **Без ломки клиента и тестов:** сохраняются формат ошибок RFC 9457, точные тексты `errors[].detail` и ответы `OPTIONS`, а клиент получает готовый `server/openapi.json` для автогенерации типов.
 

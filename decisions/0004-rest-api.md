@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, tests]
-files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/routes/, server/src/api/api_info.py, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
+files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/decorators.py, server/src/api/routes/, server/src/api/api_info.py, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-11-24
+updated: 2026-12-01
 superseded_by:
 supersedes: 0001
 ---

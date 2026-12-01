@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import backend, config, log
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
@@ -34,8 +35,8 @@ register_contract(
 
 
 @app.route("/auth/logout", methods=["POST"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_auth_logout_post() -> ResponseReturnValue:
     """Завершает текущую сессию: отзывает access и refresh токены.

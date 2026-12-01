@@ -5,6 +5,7 @@
 
 from flask.typing import ResponseReturnValue
 
+from ..decorators import log_request, safe_api
 from ... import backend, config, log
 from ...db import article as article_db
 from ...request_status import ErrorType
@@ -48,8 +49,8 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>", methods=["GET"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_item_get(article_id: int) -> ResponseReturnValue:
     """Возвращает полную информацию о статье для отображения страницы статьи.
@@ -112,8 +113,8 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
 
 
 @app.route("/articles/<int:article_id>", methods=["DELETE"])
-@log.safe_api
-@log.log_request
+@safe_api
+@log_request
 @log.timer(config.log_server_api)
 def api_articles_item_delete(article_id: int) -> ResponseReturnValue:
     """Удаляет статью авторизованного пользователя.

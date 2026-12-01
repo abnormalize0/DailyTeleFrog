@@ -3,7 +3,7 @@
 в HTTP-ответы формата Problem Details (RFC 9457).
 
 Отделён от `src/api/shared.py`, потому что `problem_response` используется и в
-маршрутах `src/api/`, и в декораторе `src/log.py::safe_api`: общий модуль
+маршрутах `src/api/`, и в декораторе `src/api/decorators.py::safe_api`: общий модуль
 позволяет избежать циклических импортов и не тянуть Flask в `src/request_status.py`
 и `src/db/`.
 """
