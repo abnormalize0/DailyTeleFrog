@@ -507,3 +507,60 @@ def test_articles_get(
     )
     answer = _get_articles({"indexes": 0, "include_tags": ["ёж", "еж"]}, headers)
     assert _page_ids(answer) == [yo_article]
+
+
+def test_articles_get_deleted_author_filters(
+    add_user: AddUser, add_article: AddArticle
+) -> None:
+    deleted_username, deleted_password, _, _, deleted_token, _ = add_user()
+    active_username, _, _, _, active_token, _ = add_user()
+
+    deleted_article = add_article(deleted_token)
+    active_article = add_article(active_token)
+
+    answer = requests.delete(
+        LOCALHOST + "/users/me",
+        json={"password": deleted_password},
+        headers=auth_headers(deleted_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+
+    # В обычной ленте без фильтров статья удалённого автора остаётся видимой
+    # с обезличенным author_preview.
+    answer = _get_articles({"indexes": 0})
+    assert_ok(answer)
+    page = answer.json()["pages"]["0"]
+    articles_by_id = {item["id"]: item for item in page}
+    assert deleted_article in articles_by_id
+    assert active_article in articles_by_id
+    assert articles_by_id[deleted_article]["author_preview"] == {"is_deleted": True}
+
+    assert (
+        _page_ids(_get_articles({"indexes": 0, "include_authors": deleted_username}))
+        == []
+    )
+    assert (
+        _page_ids(
+            _get_articles({"indexes": 0, "include_authors": deleted_username.upper()})
+        )
+        == []
+    )
+    assert _page_ids(
+        _get_articles(
+            {"indexes": 0, "include_authors": [deleted_username, active_username]}
+        )
+    ) == [active_article]
+
+    for excluded in (deleted_username, deleted_username.upper()):
+        ids = _page_ids(_get_articles({"indexes": 0, "exclude_authors": excluded}))
+        assert deleted_article in ids
+        assert active_article in ids
+
+    ids = _page_ids(
+        _get_articles(
+            {"indexes": 0, "exclude_authors": [deleted_username, active_username]}
+        )
+    )
+    assert deleted_article in ids
+    assert active_article not in ids

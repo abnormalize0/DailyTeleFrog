@@ -396,3 +396,35 @@ def test_feed_include_tags_ignores_case_and_diacritics(
         article_id
     ]
     assert _feed(session, include={"tags": ["Game", "game", "missing"]}) == []
+
+
+def test_feed_author_filters_ignore_deleted_account(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("deleted_author")
+    add_user("active_author")
+    deleted_article = _post(session, "deleted_author", creation_date=1)
+    active_article = _post(session, "active_author", creation_date=2)
+
+    assert not user.delete(session, "deleted_author").is_error
+
+    # Обычная лента без фильтров продолжает показывать статьи удалённого автора.
+    assert _feed(session) == [deleted_article, active_article]
+
+    assert _feed(session, include={"authors": ["deleted_author"]}) == []
+    assert _feed(session, include={"authors": ["DELETED_AUTHOR"]}) == []
+    assert _feed(session, include={"authors": ["deleted_author", "active_author"]}) == [
+        active_article
+    ]
+
+    assert _feed(session, exclude={"authors": ["deleted_author"]}) == [
+        deleted_article,
+        active_article,
+    ]
+    assert _feed(session, exclude={"authors": ["DELETED_AUTHOR"]}) == [
+        deleted_article,
+        active_article,
+    ]
+    assert _feed(session, exclude={"authors": ["deleted_author", "active_author"]}) == [
+        deleted_article
+    ]

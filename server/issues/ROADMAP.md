@@ -52,7 +52,7 @@
 19. ~~[0017](done/0017-login-timing-attack.md) — выровнять время ответа `POST /auth/login` при несуществующем пользователе (защита от timing-атаки).~~ *(выполнено)*
 20. ~~[0006](done/0006-account-security.md) — усилить безопасность аккаунтов (защита refresh-токенов, отзыв чужого токена в `POST /auth/logout`, rate limiting).~~ *(выполнено)*
 21. ~~[0009](done/0009-subscription-blacklist-race.md) — исключить одновременную подписку и блокировку при параллельных запросах.~~ *(выполнено)*
-22. [0019](0019-deleted-author-feed-filter-leak.md) — скрыть авторство удалённых аккаунтов в фильтрах ленты `GET /articles`.
+22. ~~[0019](done/0019-deleted-author-feed-filter-leak.md) — скрыть авторство удалённых аккаунтов в фильтрах ленты `GET /articles`.~~ *(выполнено)*
 23. [0013](0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.
 24. [0044](0044-articles-filter-lists-max-items.md) — ограничить длину списочных фильтров в `GET /articles` (`max_items`), чтобы исключить `500` от лимита таблиц MySQL при большом числе `include_tags`.
 25. [0045](0045-auth-concurrency-tests-hardening.md) — добавить unit-тест `require_auth(lock_user=True)` и убрать зависимость от `time.sleep` в e2e-тестах гонок авторизации.

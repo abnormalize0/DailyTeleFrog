@@ -42,7 +42,10 @@ def apply_exclude_filters(
     username: str | None,
     exclude: Mapping[str, Sequence[str]],
 ) -> RowReturningQuery[int]:
-    """Исключает из ленты указанных авторов/теги и чёрные списки пользователя.
+    """Исключает из ленты указанных активных авторов, теги и чёрные списки пользователя.
+
+    Удалённые аккаунты в `exclude["authors"]` игнорируются (трактуются как
+    несуществующие), чтобы по фильтру нельзя было вычислить их статьи.
 
     Args:
         session: сессия SQLAlchemy.
@@ -78,7 +81,14 @@ def apply_exclude_filters(
         exclude_tags.update(row[0] for row in blocked_tags)
 
     if exclude_authors:
-        query = query.where(scheme.Article.author_username.notin_(exclude_authors))
+        # Исключаем только активных авторов: удалённый аккаунт трактуется как
+        # несуществующий, чтобы через exclude_authors нельзя было вычислить его
+        # статьи (см. decisions/0005-soft-delete.md).
+        active_excluded = select(scheme.User.username).where(
+            scheme.User.username.in_(exclude_authors),
+            scheme.User.is_deleted.is_(False),
+        )
+        query = query.where(scheme.Article.author_username.notin_(active_excluded))
     if exclude_tags:
         query = query.where(
             scheme.Article.id.notin_(
@@ -96,6 +106,9 @@ def apply_include_filters(
 ) -> RowReturningQuery[int]:
     """Оставляет в ленте только статьи, соответствующие фильтрам включения.
 
+    Удалённые аккаунты в `include["authors"]` игнорируются (трактуются как
+    несуществующие), чтобы по фильтру нельзя было раскрыть их авторство.
+
     Args:
         query: запрос выборки id статей.
         include: словарь с опциональными ключами "authors" и "tags".
@@ -105,7 +118,14 @@ def apply_include_filters(
     """
     include_authors = include.get("authors")
     if include_authors:
-        query = query.where(scheme.Article.author_username.in_(include_authors))
+        # Отбираем только активных авторов: удалённый аккаунт не должен
+        # раскрывать своё авторство через include_authors
+        # (см. decisions/0005-soft-delete.md).
+        active_included = select(scheme.User.username).where(
+            scheme.User.username.in_(include_authors),
+            scheme.User.is_deleted.is_(False),
+        )
+        query = query.where(scheme.Article.author_username.in_(active_included))
 
     include_tags = include.get("tags")
     if include_tags:
