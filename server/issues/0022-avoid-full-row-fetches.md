@@ -24,7 +24,7 @@ date: 2026-11-23
 ## Желаемое поведение
 - `article.is_article_not_exist` запрашивает только `scheme.Article.id`, а `user.is_user_not_exist` — только `scheme.User.username`.
 - `backend.get_article_preview` и `backend.get_article_data` не загружают `Article.body` (читают только нужные метаданные статьи: `title`, `creation_date`, `author_username`).
-- Сборка страниц ленты (`GET /articles` / `backend.pages_get`) переведена на пакетные запросы по списку `article_ids` (`WHERE article_id IN (...)`, `GROUP BY`): метаданные статей без `body`, `preview_content`, авторы (`author_preview`), теги, счётчики комментариев и реакций (`likes`, `dislikes`, `is_liked`, `is_disliked`) загружаются за константное число SQL-запросов O(1) на запрос вместо O(N) по статьям.
+- Сборка страниц ленты (`GET /articles` / `backend.pages_get`) переведена на пакетные запросы по списку `article_ids` (`WHERE article_id IN (...)`, `GROUP BY`): метаданные статей без `body`, `preview_content`, авторы (`author_preview`), теги, счётчики комментариев и реакций (`likes`, `dislikes`, `is_liked`, `is_disliked`) загружаются за константное число SQL-запросов O(1) на запрос вместо O(N) по статьям. При этом статьи, мягко удалённые под `READ COMMITTED` между выборкой `article_ids` и пакетной сборкой превью, должны пропускаться (без ложного `404 Not Found` на всю ленту `GET /articles`).
 - В одиночных составных чтениях (`get_article`, `get_article_data`, `get_user_data`) существование статьи/пользователя проверяется один раз за запрос, а скалярные поля `User` в `get_user_data` читаются одним `SELECT` вместо отдельного запроса на каждую колонку.
 - Контракт и форматы ответов всех API-методов (включая `404` и удалённых авторов) остаются без изменений.
 

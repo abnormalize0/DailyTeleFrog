@@ -11,7 +11,7 @@ date: 2026-11-23
 `GET /articles/{id}` отдаёт дерево комментариев только с `id`, `parent_id`, `is_deleted`, `author_username`, `text` и `answers` — без `creation_date`, `likes`, `dislikes`, `rating`, `is_liked` и `is_disliked`. Чтобы отобразить полноценную ветку комментариев, клиент вынужден делать отдельный `GET /comments/{id}` на каждый комментарий (N+1 по HTTP).
 
 ## Как возникает и к чему приводит
-- *Как возникает:* `src/db/comment.py::from_article` не выбирает `creation_date` и не принимает `username` вызывающего (из `src/backend.py::get_article` он туда не передаётся), поэтому счётчики и флаги реакций комментариев вообще не собираются при загрузке статьи.
+- *Как возникает:* `src/db/comment.py::from_article` не выбирает `creation_date`, не принимает `username` вызывающего (из `src/backend.py::get_article` он туда не передаётся) и не проверяет `Article.is_deleted.is_(False)` (при прямом вызове или гонке удаления статьи под `READ COMMITTED` может отдать комментарии удалённой статьи вместо `NotFound`). Счётчики и флаги реакций комментариев вообще не собираются при загрузке статьи.
 - *Негативный эффект:*
   - открытие статьи со 100 комментариями требует 101 HTTP-запрос (1 `GET /articles/{id}` + 100 `GET /comments/{id}`);
   - каждый `GET /comments/{id}` дополнительно открывает свою транзакцию, проверяет токен и делает несколько SQL-запросов — суммарно сотни лишних обращений к БД и заметная задержка отрисовки комментариев на клиенте.
@@ -25,5 +25,6 @@ date: 2026-11-23
 ## Готово, когда
 - `GET /articles/{id}` отдаёт `creation_date`, `likes`, `dislikes`, `rating`, `is_liked`, `is_disliked` у каждого неудалённого комментария и не отдаёт их у удалённого.
 - Сборка дерева комментариев с реакциями выполняется за O(1) SQL-запросов независимо от числа комментариев статьи (подтверждено unit-тестом с подсчётом запросов).
-- Обновлён докстринг `api_articles_item_get` и тесты (`src/db/tests/test_comment.py`, `tests/routes/test_articles_item.py`); описаны новые поля для клиента.
+- `comment.from_article` проверяет `Article.is_deleted.is_(False)` и возвращает `NotFound` для мягко удалённой статьи.
+- Обновлён `CommentTreeNodeResponse` в `src/api/schemas/articles.py`, перегенерирован `server/openapi.json` (`make openapi`), обновлены докстринг `api_articles_item_get` и тесты (`src/db/tests/test_comment.py`, `tests/routes/test_articles_item.py`); описаны новые поля для клиента.
 - Полный `make test` проходит.

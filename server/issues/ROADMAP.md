@@ -1,6 +1,6 @@
 # Порядок решения задач бэкенда
 
-Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0058`).
+Рекомендуемый порядок выполнения открытых задач из `issues/` (`0003`–`0079`).
 
 **Принцип сортировки:** сначала ускорение тестов, расчистка мёртвого кода и базовые контракты слоёв и ошибок, чтобы не переписывать код и тесты дважды; затем валидация входных данных в уже едином формате; далее критичные баги корректности, гонок и безопасности; затем схема БД и производительность; после этого — улучшения API-контракта (требующие синхронизации с клиентом), продакшн-инфраструктура и в конце — новые продуктовые фичи.
 
@@ -56,6 +56,23 @@
 23. ~~[0013](done/0013-comment-tree-iterative.md) — убрать рекурсию (`500 RecursionError`), `O(N²)` и недетерминированный порядок при сборке дерева комментариев *(подготовка к [0026](0026-enrich-article-comments-tree.md))*.~~ *(выполнено)*
 24. ~~[0044](done/0044-articles-filter-lists-max-items.md) — ограничить длину списочных фильтров в `GET /articles` (`max_items`), чтобы исключить `500` от лимита таблиц MySQL при большом числе `include_tags`.~~ *(выполнено)*
 25. ~~[0045](done/0045-auth-concurrency-tests-hardening.md) — добавить unit-тест `require_auth(lock_user=True)` и убрать зависимость от `time.sleep` в e2e-тестах гонок авторизации.~~ *(выполнено)*
+26. ~~[0061](done/0061-stage-3-full-audit.md) — провести полный аудит бэкенда после Этапа 3, сформировать по его итогам новые задачи/этапы и добавить их в `ROADMAP.md`.~~ *(выполнено)*
+
+---
+
+## Этап 3.5. Исправления по итогам аудита Этапа 3
+
+Закрывает критичные/высокие дефекты конкурентности, безопасности и валидации, выявленные в [0061](done/0061-stage-3-full-audit.md), до перестройки схемы и запросов в Этапе 4.
+
+27. [0066](0066-reactions-concurrent-put-delete-stale-data.md) — исправить `StaleDataError` (`500`) при конкурентных `PUT` и `DELETE` реакций на статьи и комментарии.
+28. [0067](0067-nested-json-recursion-and-nan-rejection.md) — исключить `500 RecursionError` на глубоко вложенном JSON и запретить `NaN`/`Infinity`.
+29. [0068](0068-optional-auth-malformed-header-401.md) — возвращать `401` в `optional_auth` при неверном или пустом заголовке `Authorization`.
+30. [0069](0069-toctou-parent-soft-delete-and-auth-write-races.md) — закрыть TOCTOU при записи в удалённого родителя и гонки отзыва токена при операциях записи.
+31. [0070](0070-users-me-patch-new-target-deadlock.md) — исключить deadlock `1213` в `PATCH /users/me` при параллельной регистрации нового целевого пользователя.
+32. [0071](0071-integrity-error-mysql-code-and-silent-fallbacks.md) — проверять код `1062` в `IntegrityError` и убрать тихие фолбэки в `src/db/` и `backend.py`.
+33. [0072](0072-request-amplification-requested-data-and-list-limits.md) — устранить амплификацию запросов в `requested_data` и добавить `max_items` в схемах.
+34. [0073](0073-hash-auth-tokens-in-db.md) — хранить `access_tokens` и `refresh_tokens` в БД в виде SHA-256 хеша.
+35. [0079](0079-sync-docs-adr-skills-after-stage-3.md) — синхронизировать ADR (`0002`, `0004`, `0007`, `0011`, `0012`, `0019`, `0021`), скиллы, докстринги и `README`/`docs` после Этапа 3 и `0056`.
 
 ---
 
@@ -63,23 +80,28 @@
 
 Сначала переименовывается таблица и унифицируются запросы существования, затем оптимизируются выборки и агрегации.
 
-26. [0035](0035-rename-article-preview-table-plural.md) — переименовать таблицу `article_preview` в `article_previews` *(до рефакторинга запросов к статьям)*.
-27. [0032](0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.
-28. [0022](0022-avoid-full-row-fetches.md) — убрать лишние полные вычитки `Article`/`User` и перевести сборку ленты на пакетные запросы.
-29. [0023](0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.
-30. [0024](0024-sql-pagination-and-tie-breaker.md) — перенести пагинацию ленты в SQL (`LIMIT`/`OFFSET`) и добавить вторичный ключ сортировки *(после [0008](done/0008-case-insensitive-comparisons.md) и [0011](0011-articles-indexes-validation.md))*.
-31. [0025](0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.
-32. [0027](0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.
+36. [0035](0035-rename-article-preview-table-plural.md) — переименовать таблицу `article_preview` в `article_previews` *(до рефакторинга запросов к статьям)*.
+37. [0032](0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.
+38. [0022](0022-avoid-full-row-fetches.md) — убрать лишние полные вычитки `Article`/`User` и перевести сборку ленты на пакетные запросы.
+39. [0023](0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.
+40. [0024](0024-sql-pagination-and-tie-breaker.md) — перенести пагинацию ленты в SQL (`LIMIT`/`OFFSET`) и добавить вторичный ключ сортировки *(после [0008](done/0008-case-insensitive-comparisons.md) и [0011](done/0011-articles-indexes-validation.md))*.
+41. [0025](0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.
+42. [0027](0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.
+43. [0074](0074-db-composite-indexes-and-is-deleted-default.md) — добавить составные индексы БД (`comments`, `articles`) и `server_default=false()` для `is_deleted`.
+44. [0062](0062-stage-4-full-audit.md) — провести полный аудит бэкенда после Этапа 4, сформировать по его итогам новые задачи/этапы и добавить их в `ROADMAP.md`.
 
 ---
 
 ## Этап 5. Улучшение API-контракта (требует синхронизации с клиентом)
 
-33. [0056](0056-contract-first-openapi.md) — перевести REST API на подход Contract-First (Pydantic v2 + автогенерация `openapi.json`) *(первым пунктом этапа, чтобы дальнейшие изменения контракта сразу шли через схемы)*.
-34. ~~[0057](done/0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.~~ *(выполнено в рамках [0058](done/0058-escalate-open-reject-log-checks.md))*
-35. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](done/0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
-36. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](0009-subscription-blacklist-race.md))*.
-37. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
+45. ~~[0056](done/0056-contract-first-openapi.md) — перевести REST API на подход Contract-First (Pydantic v2 + автогенерация `openapi.json`) *(первым пунктом этапа, чтобы дальнейшие изменения контракта сразу шли через схемы)*.~~ *(выполнено)*
+46. ~~[0057](done/0057-escalate-contract-schema-mismatch.md) — эскалировать `contract-schema-mismatch` из `REJECT_LOG.md` в детерминированные проверки `src/api/tests/test_openapi.py` *(сверка `schemas.<Name>` в докстрингах роутов и nullable-согласованности `AuthorPreview`/`UserMeDataResponse` с `scheme.User`)*.~~ *(выполнено в рамках [0058](done/0058-escalate-open-reject-log-checks.md))*
+47. [0026](0026-enrich-article-comments-tree.md) — отдавать метаданные и реакции комментариев сразу в `GET /articles/{id}` *(после [0013](done/0013-comment-tree-iterative.md) и [0023](0023-consistent-reaction-counts.md))*.
+48. [0015](0015-subscriptions-blacklists-rest-endpoints.md) — вынести подписки и блокировки в отдельные REST-эндпоинты с поддержкой снятия *(после [0008](done/0008-case-insensitive-comparisons.md) и [0009](done/0009-subscription-blacklist-race.md))*.
+49. [0046](0046-comment-delete-permissions.md) — запретить удаление своего комментария и разрешить удаление автору статьи *(после принятия `decisions/0016`)*.
+50. [0075](0075-openapi-regex-anchors-and-json-schema-keywords.md) — заякорить regex `pattern` и привести `server/openapi.json` к стандарту JSON Schema 2020-12.
+51. [0076](0076-remove-legacy-api-validation-layer.md) — удалить legacy-слой валидации (`legacy_schema.py` и обёртки `shared.py`/`api_info.py`) и перевести `test_shared.py`.
+52. [0063](0063-stage-5-full-audit.md) — провести полный аудит бэкенда после Этапа 5, сформировать по его итогам новые задачи/этапы и добавить их в `ROADMAP.md`.
 
 ---
 
@@ -87,19 +109,21 @@
 
 Сначала готовятся инициализация пула БД, CORS и потоковое логирование, затем сервер переводится на Gunicorn, и в конце фиксируются зависимости и очищаются Docker-образы.
 
-38. [0037](0037-sqlalchemy-pool-and-engine-init.md) — явная `init_db(url)` на старте + `pool_pre_ping=True`, `pool_recycle=3600` *(готовит `shared.py` к WSGI-фабрике)*.
-39. [0039](0039-restrict-cors-origins.md) — ограничить CORS через `CORS_ORIGINS` (fail-closed).
-40. [0040](0040-logging-decorators-and-stdout-stream.md) — переставить `@safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`) *(готовит логирование к многопроцессному Gunicorn и [0007](0007-sensible-logging.md))*.
-41. [0007](0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](0040-logging-decorators-and-stdout-stream.md))*.
-42. [0036](0036-gunicorn-wsgi-server.md) — перевести продакшн и e2e-тесты на WSGI-сервер Gunicorn *(опирается на `0037`, `0039`, `0040`, `0041`)*.
-43. [0038](0038-docker-secrets-and-pinned-requirements.md) — убрать секреты из Docker-образов, добавить `.dockerignore`, зафиксировать версии и разделить `requirements.txt` / `requirements-dev.txt` с multi-stage сборкой *(после `0036`, чтобы `gunicorn` сразу зафиксировать в `requirements.txt`, и после `0041`, чтобы тесты не искали `/app/.env`)*.
+53. [0037](0037-sqlalchemy-pool-and-engine-init.md) — явная `init_db(url)` на старте + `pool_pre_ping=True`, `pool_recycle=3600` *(готовит `shared.py` к WSGI-фабрике)*.
+54. [0039](0039-restrict-cors-origins.md) — ограничить CORS через `CORS_ORIGINS` (fail-closed).
+55. [0040](0040-logging-decorators-and-stdout-stream.md) — переставить `@safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`) *(готовит логирование к многопроцессному Gunicorn и [0007](0007-sensible-logging.md))*.
+56. [0007](0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](0040-logging-decorators-and-stdout-stream.md))*.
+57. [0036](0036-gunicorn-wsgi-server.md) — перевести продакшн и e2e-тесты на WSGI-сервер Gunicorn *(опирается на `0037`, `0039`, `0040`, `0041`)*.
+58. [0038](0038-docker-secrets-and-pinned-requirements.md) — убрать секреты из Docker-образов, добавить `.dockerignore`, зафиксировать версии и разделить `requirements.txt` / `requirements-dev.txt` с multi-stage сборкой *(после `0036`, чтобы `gunicorn` сразу зафиксировать в `requirements.txt`, и после `0041`, чтобы тесты не искали `/app/.env`)*.
+59. [0064](0064-stage-6-full-audit.md) — провести полный аудит бэкенда после Этапа 6, сформировать по его итогам новые задачи/этапы и добавить их в `ROADMAP.md`.
 
 ---
 
 ## Этап 7. Новые продуктовые фичи
 
-44. [0005](0005-article-drafts.md) — добавить черновики статей.
-45. [0003](0003-communities.md) — добавить сообщества.
+60. [0005](0005-article-drafts.md) — добавить черновики статей.
+61. [0003](0003-communities.md) — добавить сообщества.
+62. [0065](0065-stage-7-full-audit.md) — провести полный аудит бэкенда после Этапа 7, сформировать по его итогам новые задачи/этапы и добавить их в `ROADMAP.md`.
 
 ---
 
@@ -118,10 +142,12 @@
 - ~~[0051](done/0051-strict-mypy-typing-src.md) — Привести производственный код `src/` к `mypy --strict` *(после [0047](done/0047-explicit-all-exports-scheme-and-routes.md))*.~~ *(выполнено)*
 - ~~[0052](done/0052-strict-mypy-typing-tests.md) — Привести unit- и e2e-тесты к `mypy --strict` (`334` ошибки, с согласованием правки существующих тестов).~~ *(выполнено)*
 - ~~[0053](done/0053-remove-legacy-lint-suppressions.md) — Убрать legacy-подавления `# noqa` и `# type: ignore` (`8` директив).~~ *(выполнено)*
-- [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
+- [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `4` крупных модуля `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - ~~[0055](done/0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.~~ *(выполнено)*
 - ~~[0058](done/0058-escalate-open-reject-log-checks.md) — Эскалировать открытые записи `REJECT_LOG.md` в детерминированные проверки (включая [0057](done/0057-escalate-contract-schema-mismatch.md)) и зафиксировать неформализуемые записи.~~ *(выполнено)*
 - ~~[0059](done/0059-escalate-weak-tests-reject-log.md) — Эскалировать 2 открытые записи `weak-tests` из `REJECT_LOG.md` в детерминированные проверки (или зафиксировать неформализуемые части).~~ *(выполнено)*
 - [0060](0060-forbid-ignored-wait-helper-result.md) — Запретить игнорирование возвращаемого результата `wait_for_*` в тестах (`tests/routes/test_concurrency.py` + `quality/weak_test_checks.py`).
+- [0077](0077-expand-e2e-concurrency-and-soft-delete-tests.md) — Расширить e2e-тесты гонок, `soft-delete` и безопасности аккаунта (`tests/routes/`).
+- [0078](0078-guard-all-test-helper-modules.md) — Распространить `guard.py` на все вспомогательные модули в `tests/` и исключить `src/conftest.py` из `src` (`quality/`).
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

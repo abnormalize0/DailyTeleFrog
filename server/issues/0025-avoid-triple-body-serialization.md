@@ -12,8 +12,8 @@ date: 2026-11-23
 
 ## Как возникает и к чему приводит
 - *Как возникает:* в ходе одного запроса `POST /articles` выполняются три независимые сериализации одного и того же `dict`:
-  1. `src/api/shared.py::_is_valid_text` вызывает `json.dumps(value, ensure_ascii=False).encode("utf8")` для проверки валидности UTF-8 и отбрасывает результат;
-  2. `src/api/shared.py::_stored_size` (из `_check_limits`) снова вызывает `json.dumps(value, ensure_ascii=False).encode("utf8")` для проверки `max_bytes` и снова отбрасывает результат;
+  1. `src/api/text_rules.py::is_valid_text` вызывает `json.dumps(value, ensure_ascii=False).encode("utf8")` для проверки валидности UTF-8 и отбрасывает результат;
+  2. `src/api/text_rules.py::stored_size` (из проверки `max_bytes` при валидации модели) снова вызывает `json.dumps(value, ensure_ascii=False).encode("utf8")` для проверки `max_bytes` и снова отбрасывает результат;
   3. `src/db/article.py::post` третий раз вызывает `json.dumps(body, ensure_ascii=False)` (и то же для `preview`) для записи в БД.
 - *Негативный эффект:* на крупной статье (близкой к пределу 16 МБ) сервер тратит втрое больше CPU и создаёт десятки мегабайт лишних временных аллокаций (`str` + `bytes`) в памяти на каждый `POST /articles`, повышая задержку и пиковое потребление памяти.
 
