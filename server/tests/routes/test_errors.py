@@ -4,6 +4,7 @@
 них нет.
 """
 
+from collections.abc import Mapping, Sequence
 import os
 
 import requests
@@ -107,6 +108,54 @@ def test_malformed_authorization_header(add_user) -> None:
         timeout=REQUEST_TIMEOUT_S,
     )
     assert answer.status_code == 204
+
+
+def test_optional_auth_malformed_authorization_header(
+    add_user, add_article, add_comment
+) -> None:
+    _, _, _, _, access_token, _ = add_user()
+    article_id = add_article(access_token)
+    comment_id = add_comment(access_token, article_id)
+
+    endpoints: list[
+        tuple[str, Mapping[str, str | int | Sequence[str | int]] | None]
+    ] = [
+        ("/articles", {"indexes": 0}),
+        (f"/articles/{article_id}", None),
+        (f"/articles/{article_id}/data", {"requested_data": ["likes"]}),
+        (f"/comments/{comment_id}", {"requested_data": ["likes"]}),
+    ]
+
+    # Без заголовка Authorization все эндпоинты с optional_auth доступны анонимно.
+    for path, params in endpoints:
+        answer = requests.get(
+            LOCALHOST + path,
+            params=params,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert answer.status_code == 200, answer.text
+
+    # Переданный, но пустой или некорректный заголовок Authorization должен
+    # возвращать 401, а не тихо откатываться к анонимному режиму.
+    for path, params in endpoints:
+        for authorization in (
+            "",
+            "Bearer",
+            "Bearer ",
+            f"Basic {access_token}",
+            f"bearer {access_token}",
+            "invalid",
+        ):
+            assert_error(
+                requests.get(
+                    LOCALHOST + path,
+                    params=params,
+                    headers={"Authorization": authorization},
+                    timeout=REQUEST_TIMEOUT_S,
+                ),
+                "invalid-token",
+                "Missing or invalid token",
+            )
 
 
 def test_refresh_token_is_not_accepted_as_access_token(add_user) -> None:

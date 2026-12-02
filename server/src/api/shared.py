@@ -17,6 +17,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response as WerkzeugResponse
 
 from ..db import auth, rows
+from ..request_status import ErrorType
 from . import api_info, legacy_schema, text_rules, validation
 from .errors import problem_response
 from .validation import (
@@ -88,9 +89,14 @@ def require_auth(
 
 def optional_auth(session: Session | None) -> tuple[str | None, Response | None]:
     """Резолвит access token текущего запроса в username (опциональная авторизация)."""
+    # Отсутствующий заголовок означает анонимный запрос (см. decisions/0003 и 0008).
+    # Если заголовок передан, но пуст или имеет неверный формат, возвращаем 401
+    # вместо тихого отката к анонимному режиму.
+    if "Authorization" not in request.headers:
+        return None, None
     token = get_bearer_token()
     if not token:
-        return None, None
+        return None, error_response(ErrorType.InvalidToken, "Missing or invalid token")
     if session is None:
         raise RuntimeError("Database session is required when token is provided")
     status, username = auth.resolve_access_token(session, token)

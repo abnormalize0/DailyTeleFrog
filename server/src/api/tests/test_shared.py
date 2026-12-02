@@ -84,6 +84,31 @@ def test_optional_auth_rejects_unknown_token(session: Session) -> None:
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        "",
+        "Bearer",
+        "Bearer ",
+        "Basic abc",
+        "bearer abc",
+        "invalid",
+    ],
+)
+def test_optional_auth_rejects_malformed_or_empty_header(authorization: str) -> None:
+    # Переданный, но пустой или некорректный заголовок Authorization не должен
+    # молча переводить запрос в анонимный режим.
+    with shared.app.test_request_context(headers={"Authorization": authorization}):
+        username, response = shared.optional_auth(None)
+
+    assert username is None
+    assert response is not None
+    assert response.status_code == 401
+    problem = response.get_json(force=True)
+    assert problem["type"] == "/errors/invalid-token"
+    assert problem["detail"] == "Missing or invalid token"
+
+
 def test_stored_size_counts_bytes_not_characters() -> None:
     assert shared._stored_size("жаба") == 8
 
