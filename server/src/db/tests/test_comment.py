@@ -440,3 +440,21 @@ def test_from_article_empty_and_out_of_order_or_orphan_rows(
     root_answers = root_node["answers"]
     assert isinstance(root_answers, list)
     assert [node["id"] for node in root_answers] == [2]
+
+
+def test_delete_already_deleted_comment_returns_not_found_for_stranger(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("reader")
+    article_id = article.post(session, "t", {}, "author", {})
+    _, comment_id = comment.add(session, article_id, -1, "text", "author")
+    assert comment_id is not None
+
+    assert not comment.delete(session, comment_id, "author").is_error
+
+    assert_error_status(
+        comment.delete(session, comment_id, "reader"),
+        ErrorType.NotFound,
+        f"Cannot find comment with id: {comment_id}",
+    )

@@ -128,8 +128,8 @@ def delete(session: Session, comment_id: int, username: str) -> request_status.S
     Returns:
         `Status`:
             - OK — комментарий удалён.
-            - NotFound — комментария нет или удалена его статья.
-            - Forbidden — вызывающий не автор комментария.
+            - NotFound — комментария нет, удалена его статья или он удалён (для чужих).
+            - Forbidden — комментарий не удалён и вызывающий не его автор.
     """
     username = username.lower()
     comment = (
@@ -138,9 +138,14 @@ def delete(session: Session, comment_id: int, username: str) -> request_status.S
         .where(scheme.Comment.id == comment_id, scheme.Article.is_deleted.is_(False))
         .scalar()
     )
-    if comment is None:
+    is_author = (
+        comment is not None
+        and comment.author_username is not None
+        and comment.author_username.lower() == username
+    )
+    if comment is None or (comment.is_deleted and not is_author):
         return request_status.not_found("comment with id", comment_id)
-    if comment.author_username is None or comment.author_username.lower() != username:
+    if not is_author:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
             "User cannot delete someone else's comment",
@@ -487,7 +492,6 @@ def creation_date(
         .where(scheme.Comment.id == comment_id)
         .scalar()
     )
-
     return request_status.Status.ok(), date
 
 
@@ -506,9 +510,7 @@ def is_liked(
             - OK и `True`/`False` — лайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if is_comment_not_exist(session, comment_id):
-        return request_status.Status.ok(), False
-    if username is None:
+    if is_comment_not_exist(session, comment_id) or username is None:
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -538,9 +540,7 @@ def is_disliked(
             - OK и `True`/`False` — дизлайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if is_comment_not_exist(session, comment_id):
-        return request_status.Status.ok(), False
-    if username is None:
+    if is_comment_not_exist(session, comment_id) or username is None:
         return request_status.Status.ok(), False
     username = username.lower()
     return (

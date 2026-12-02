@@ -28,3 +28,14 @@ date: 2026-12-02
 ## Готово, когда
 - Все перечисленные сценарии гонок, `soft-delete`, границ ресурсов и безопасности покрыты e2e-тестами.
 - `make verify` и полный `make test` проходят без ошибок.
+
+## Итог
+- **Ветка:** `issue-0077-expand-e2e-concurrency-and-soft-delete-tests`
+- **Что сделано:**
+  - В `tests/routes/test_concurrency.py` добавлены `test_users_post_same_email_different_usernames`, `test_auth_logout_blocks_refresh`, `test_auth_refresh_vs_logout` (детерминированные через `_run_ordered_race`) и `test_delete_resource_concurrent` (`articles`, `comments`).
+  - В `tests/routes/test_comments_item.py` добавлен `test_comments_item_delete_hides_from_stranger_and_drops_rating`; в `src/db/tests/test_comment.py` — `test_delete_already_deleted_comment_returns_not_found_for_stranger`; исправлен баг в `src/db/comment.py::delete` (возвращать `404` вместо `403` постороннему на уже удалённом комментарии) и обновлён докстринг `src/api/routes/comments_item.py`.
+  - В `src/api/routes/auth_logout.py` (`require_auth(session, lock_user=True)` + `session.rollback()`) и `src/backend.py::logout` (`rows.lock_user`) исправлена гонка `POST /auth/logout` vs `POST /auth/refresh`, выявленная на ревью (`REJECT` зафиксирован в `REJECT_LOG.md`, эскалация вынесена в `0080`).
+  - В `tests/routes/test_users_me.py` добавлены `assert_ok(answer)` в `test_users_me_patch` и `test_users_me_delete_keeps_user_comment`; в `tests/routes/test_articles_comments.py` — `test_articles_comments_post_rejects_parent_from_other_article`; в `tests/routes/test_users_me_password.py` — `test_users_me_password_put_revokes_refresh_and_redacts_logs`.
+- **Причины и решения:**
+  - По `decisions/0005-soft-delete.md` у комментариев нет поля `author_preview` — комментарии удалённого пользователя остаются в статье и сохраняют `author_username`.
+  - Блокировка строки пользователя (`FOR UPDATE`) в `POST /auth/logout` сериализует выход с `POST /auth/refresh` в едином порядке блокировок, исключая воскрешение разлогиненной сессии.

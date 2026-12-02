@@ -13,6 +13,7 @@ from tests.helpers import (
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
+    read_server_log,
 )
 
 
@@ -81,3 +82,31 @@ def test_users_me_password_put(add_user: AddUser) -> None:
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
+
+
+def test_users_me_password_put_revokes_refresh_and_redacts_logs(
+    add_user: AddUser,
+) -> None:
+    _, password, _, _, access_token, refresh_token = add_user()
+    new_password = "SecretNewPassword_77!"
+
+    answer = requests.put(
+        LOCALHOST + "/users/me/password",
+        json={"previous_password": password, "new_password": new_password},
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+
+    # Проверка, что смена пароля отзывает refresh_token.
+    answer = requests.post(
+        LOCALHOST + "/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "invalid-token", "Missing or invalid token")
+
+    # Проверка, что ни старый, ни новый пароль не попали в лог сервера.
+    log_text = read_server_log()
+    assert password not in log_text
+    assert new_password not in log_text

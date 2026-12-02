@@ -955,3 +955,118 @@ def test_users_me_patch_batch_opposite_order_no_deadlock(
         row for row in all_rows["user_relations"] if row.username == username_a
     ]
     assert len(user_rels) == 2
+
+
+def test_users_post_same_email_different_usernames(read_all_rows: ReadAllRows) -> None:
+    def _register(index: int) -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/users",
+            json={
+                "username": f"racer_{index}",
+                "nickname": f"racer_{index}",
+                "password": "tester_password",
+                "email": "racer@test.test",
+            },
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    # Проверка, что при параллельной регистрации с разными username и одинаковым email
+    # побеждает ровно один запрос, а остальные получают 409 Conflict.
+    assert _send_together(_register) == [201] + [409] * (PARALLEL_REQUESTS - 1)
+    emails = [row.email for row in read_all_rows()["users"]]
+    assert emails.count("racer@test.test") == 1
+
+
+def test_auth_logout_blocks_refresh(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    _, _, _, _, access_token, refresh_token = add_user()
+
+    def _logout() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/auth/logout",
+            json={"refresh_token": refresh_token},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _refresh() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": refresh_token},
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    logout_resp, refresh_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _logout, _refresh
+    )
+
+    assert logout_resp.status_code == 204
+    assert refresh_resp.status_code == 401
+    rows = read_all_rows()
+    assert rows["access_tokens"] == []
+    assert rows["refresh_tokens"] == []
+
+
+def test_auth_refresh_vs_logout(
+    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+) -> None:
+    _, _, _, _, access_token, refresh_token = add_user()
+
+    def _refresh() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/auth/refresh",
+            json={"refresh_token": refresh_token},
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _logout() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/auth/logout",
+            json={"refresh_token": refresh_token},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    refresh_resp, logout_resp = _run_ordered_race(
+        db_engine, "INSERT", "access_tokens", _refresh, _logout
+    )
+
+    assert refresh_resp.status_code == 200
+    assert logout_resp.status_code == 204
+    new_tokens = refresh_resp.json()
+    rows = read_all_rows()
+    assert [row.token for row in rows["access_tokens"]] == [new_tokens["access_token"]]
+    assert [row.token for row in rows["refresh_tokens"]] == [
+        new_tokens["refresh_token"]
+    ]
+    assert new_tokens["access_token"] != access_token
+    assert new_tokens["refresh_token"] != refresh_token
+
+
+@pytest.mark.parametrize("resource", ["articles", "comments"])
+def test_delete_resource_concurrent(
+    add_user: AddUser,
+    add_article: AddArticle,
+    add_comment: AddComment,
+    db_engine: Engine,
+    read_all_rows: ReadAllRows,
+    resource: str,
+) -> None:
+    author_token = add_user()[4]
+    article_id = add_article(author_token)
+    comment_id = add_comment(author_token, article_id)
+    _delay_write(db_engine, "UPDATE", resource, 0.2)
+    path = f"/{resource}/{article_id if resource == 'articles' else comment_id}"
+
+    def _delete(_: int) -> requests.Response:
+        return requests.delete(
+            LOCALHOST + path,
+            headers=auth_headers(author_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    assert _send_together(_delete) == [204] * PARALLEL_REQUESTS
+    rows = read_all_rows()[resource]
+    assert len(rows) == 1
+    assert rows[0].is_deleted is True

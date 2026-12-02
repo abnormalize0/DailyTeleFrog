@@ -278,11 +278,11 @@ def logout(
 
     Returns:
         `Status`:
-            - OK — токены отозваны (если refresh_token уже отсутствует в БД,
-              access_token всё равно отзывается ради идемпотентности выхода).
-            - Forbidden — если refresh_token существует и принадлежит другому
-              пользователю; ни один токен при этом не отзывается.
+            - OK — токены отозваны (access_token отзывается и без refresh_token).
+            - Forbidden — refresh_token чужой; ни один токен не отзывается.
     """
+    # Блокируем пользователя (FOR UPDATE) для сериализации с /auth/refresh.
+    rows.lock_user(session, username)
     # Проверяем владельца до любых удалений, чтобы при чужом токене не затронуть
     # даже собственный access_token (см. decisions/0012-account-security.md).
     owner = auth.get_refresh_token_owner(session, refresh_token)

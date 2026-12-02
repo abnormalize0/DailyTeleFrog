@@ -15,6 +15,7 @@ from tests.helpers import (
     assert_preflight_allows,
     auth_headers,
     check_endpoint_structure,
+    read_field,
 )
 
 
@@ -182,3 +183,39 @@ def test_comments_item_delete(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
+
+
+def test_comments_item_delete_hides_from_stranger_and_drops_rating(
+    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
+) -> None:
+    _, _, _, _, author_token, _ = add_user()
+    _, _, _, _, other_token, _ = add_user()
+    article_id = add_article(author_token)
+    comment_id = add_comment(author_token, article_id)
+
+    answer = requests.put(
+        f"{LOCALHOST}/comments/{comment_id}/like",
+        headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+    assert read_field("/users/me", "rating", author_token) == 1
+
+    answer = requests.delete(
+        f"{LOCALHOST}/comments/{comment_id}",
+        headers=auth_headers(author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+
+    # Проверка, что реакции удалённого комментария исключены из рейтинга автора.
+    assert read_field("/users/me", "rating", author_token) == 0
+
+    # Проверка, что посторонний получает 404 (а не 403) при удалении уже удалённого
+    # комментария, чтобы не раскрывать сам факт существования комментария.
+    answer = requests.delete(
+        f"{LOCALHOST}/comments/{comment_id}",
+        headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "not-found", f"Cannot find comment with id: {comment_id}")

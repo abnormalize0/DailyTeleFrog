@@ -8,6 +8,7 @@ from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
     AddArticle,
+    AddComment,
     AddUser,
     assert_error,
     assert_ok,
@@ -107,3 +108,30 @@ def test_articles_comments_post(add_user: AddUser, add_article: AddArticle) -> N
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", "Cannot find article with id: 2")
+
+
+def test_articles_comments_post_rejects_parent_from_other_article(
+    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
+) -> None:
+    _, _, _, _, access_token, _ = add_user()
+    article_id = add_article(access_token)
+    other_article_id = add_article(access_token)
+    foreign_parent_id = add_comment(access_token, other_article_id)
+
+    answer = requests.post(
+        f"{LOCALHOST}/articles/{article_id}/comments",
+        json={"text": "reply", "parent": foreign_parent_id},
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    detail = f"Cannot find comment with id: {foreign_parent_id}"
+    assert_error(answer, "validation", detail)
+    assert answer.json()["errors"] == [{"pointer": "/parent", "detail": detail}]
+
+    article_answer = requests.get(
+        f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+    )
+    assert_ok(article_answer)
+    article = article_answer.json()["article"]
+    assert article["comments_count"] == 0
+    assert article["comments"] == []

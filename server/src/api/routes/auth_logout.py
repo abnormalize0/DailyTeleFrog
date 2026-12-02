@@ -75,8 +75,9 @@ def api_auth_logout_post() -> ResponseReturnValue:
     if payload is None:
         raise RuntimeError("Unreachable")
     with get_session() as session:
-        username, auth_error = require_auth(session)
+        username, auth_error = require_auth(session, lock_user=True)
         if auth_error is not None:
+            session.rollback()
             return auth_error
         if username is None:
             raise RuntimeError("Unreachable")

@@ -10,6 +10,7 @@ from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
     AddArticle,
+    AddComment,
     AddUser,
     assert_error,
     assert_ok,
@@ -106,6 +107,7 @@ def test_users_me_patch(add_user: AddUser) -> None:
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
+    assert_ok(answer)
     assert answer.json()["nickname"] == nickname
     assert answer.json()["description"] == "строка 1\nстрока 2\r\n\tотступ"
     assert answer.json()["avatar"] == avatar
@@ -151,6 +153,7 @@ def test_users_me_patch(add_user: AddUser) -> None:
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
+    assert_ok(answer)
     assert answer.json()["sub_users"] == []
     assert answer.json()["blocked_users"] == [other_username]
 
@@ -200,6 +203,7 @@ def test_users_me_patch(add_user: AddUser) -> None:
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
+    assert_ok(answer)
     assert own_username not in answer.json()["sub_users"]
     assert own_username not in answer.json()["blocked_users"]
     assert answer.json()["avatar"] == avatar
@@ -430,3 +434,43 @@ def test_users_me_delete(add_user: AddUser, add_article: AddArticle) -> None:
     assert_error(
         answer, "validation", "Cannot find user with username: tester_username_0"
     )
+
+
+def test_users_me_delete_keeps_user_comment(
+    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
+) -> None:
+    username, password, _, _, access_token, _ = add_user()
+    _, _, _, _, author_token, _ = add_user()
+    article_id = add_article(author_token)
+    comment_id = add_comment(access_token, article_id)
+
+    answer = requests.delete(
+        LOCALHOST + ENDPOINT,
+        json={"password": password},
+        headers=auth_headers(access_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+
+    # Согласно decisions/0005-soft-delete.md комментарии удалённого пользователя
+    # остаются в статье и сохраняют author_username (у них нет author_preview).
+    answer = requests.get(
+        f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+    )
+    assert_ok(answer)
+    article = answer.json()["article"]
+    assert article["comments_count"] == 1
+    assert len(article["comments"]) == 1
+    comment_node = article["comments"][0]
+    assert comment_node["id"] == comment_id
+    assert comment_node["is_deleted"] is False
+    assert comment_node["author_username"] == username
+    assert "text" in comment_node
+
+    answer = requests.get(
+        f"{LOCALHOST}/comments/{comment_id}",
+        params={"requested_data": "likes"},
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer)
+    assert answer.json() == {"likes": 0}

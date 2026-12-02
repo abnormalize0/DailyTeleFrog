@@ -135,7 +135,8 @@ def api_comments_item_delete(comment_id: int) -> ResponseReturnValue:
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если вызывающий не автор комментария.
-        - 404 /errors/not-found — если комментария нет или удалена его статья.
+        - 404 /errors/not-found — если комментария нет, удалена его статья, либо
+          комментарий уже удалён и вызывающий не его автор.
 
     Контракт:
         Удаление мягкое (см. decisions/0005-soft-delete.md): в дереве комментариев
