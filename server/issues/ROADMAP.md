@@ -121,6 +121,7 @@
 - [0054](0054-decompose-oversized-src-modules.md) — Декомпозировать `6` крупных модулей `src/` сверх лимита `400` строк *(после оптимизаций Этапа 4 [`0022`–`0027`])*.
 - ~~[0055](done/0055-decouple-log-from-api-and-flask.md) — Отвязать `src/log.py` от слоя `src/api/` и `Flask` *(учесть при реализации [0040](0040-logging-decorators-and-stdout-stream.md))*.~~ *(выполнено)*
 - ~~[0058](done/0058-escalate-open-reject-log-checks.md) — Эскалировать открытые записи `REJECT_LOG.md` в детерминированные проверки (включая [0057](done/0057-escalate-contract-schema-mismatch.md)) и зафиксировать неформализуемые записи.~~ *(выполнено)*
-- [0059](0059-escalate-weak-tests-reject-log.md) — Эскалировать 2 открытые записи `weak-tests` из `REJECT_LOG.md` в детерминированные проверки (или зафиксировать неформализуемые части).
+- ~~[0059](done/0059-escalate-weak-tests-reject-log.md) — Эскалировать 2 открытые записи `weak-tests` из `REJECT_LOG.md` в детерминированные проверки (или зафиксировать неформализуемые части).~~ *(выполнено)*
+- [0060](0060-forbid-ignored-wait-helper-result.md) — Запретить игнорирование возвращаемого результата `wait_for_*` в тестах (`tests/routes/test_concurrency.py` + `quality/weak_test_checks.py`).
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

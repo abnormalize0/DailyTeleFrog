@@ -482,3 +482,124 @@ def test_openapi_error_titles_are_sorted_deterministically() -> None:
     second_responses = openapi._build_error_responses(second_contract)
     assert first_responses == second_responses
     assert first_responses["401"]["description"] == expected_title
+
+
+def test_rewrite_defs_refs_normalizes_nested_defs() -> None:
+    from src.api import openapi
+
+    raw_response_schema: dict[str, object] = {
+        "type": "object",
+        "properties": {"node": {"$ref": "#/$defs/OuterNode"}},
+        "$defs": {
+            "OuterNode": {
+                "type": "object",
+                "properties": {
+                    "child": {"$ref": "#/$defs/InnerNode"},
+                    "note": {
+                        "anyOf": [{"type": "string"}, {"type": "null"}],
+                        "default": None,
+                    },
+                    "avatar": {
+                        "anyOf": [{"type": "string"}, {"type": "null"}],
+                        "default": None,
+                        "nullable_response": True,
+                    },
+                },
+                "$defs": {
+                    "InnerNode": {
+                        "type": "object",
+                        "properties": {
+                            "label": {
+                                "anyOf": [{"type": "string"}, {"type": "null"}],
+                                "default": None,
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+    resp_components: dict[str, object] = {}
+    rewritten = openapi._rewrite_defs_refs(
+        raw_response_schema, resp_components, is_input=False
+    )
+    assert isinstance(rewritten, dict)
+    assert rewritten["properties"] == {
+        "node": {"$ref": "#/components/schemas/OuterNode"}
+    }
+    outer = resp_components["OuterNode"]
+    assert isinstance(outer, dict)
+    outer_props = outer["properties"]
+    assert isinstance(outer_props, dict)
+    assert outer_props["child"] == {"$ref": "#/components/schemas/InnerNode"}
+    assert outer_props["note"] == {"type": "string"}
+    assert _is_openapi_nullable(outer_props["avatar"]) is True
+    assert "nullable_response" not in outer_props["avatar"]
+    assert "default" not in outer_props["avatar"]
+
+    inner = resp_components["InnerNode"]
+    assert isinstance(inner, dict)
+    assert inner["properties"] == {"label": {"type": "string"}}
+
+    raw_input_schema: dict[str, object] = {
+        "type": "object",
+        "properties": {"item": {"$ref": "#/$defs/FilterDef"}},
+        "$defs": {
+            "FilterDef": {
+                "type": "object",
+                "properties": {
+                    "sort": {
+                        "anyOf": [{"type": "string"}, {"type": "null"}],
+                        "default": None,
+                        "allowed": ["asc", "desc"],
+                    }
+                },
+            }
+        },
+    }
+    input_components: dict[str, object] = {}
+    openapi._rewrite_defs_refs(raw_input_schema, input_components, is_input=True)
+    filter_def = input_components["FilterDef"]
+    assert isinstance(filter_def, dict)
+    assert filter_def["properties"] == {
+        "sort": {
+            "type": "string",
+            "allowed": ["asc", "desc"],
+            "enum": ["asc", "desc"],
+        }
+    }
+
+
+def test_all_api_response_models_are_exported_and_normalized() -> None:
+    from src.api import openapi, schemas
+
+    spec = openapi.build_openapi_spec()
+    components = spec["components"]
+    assert isinstance(components, dict)
+    oa_schemas = components["schemas"]
+    assert isinstance(oa_schemas, dict)
+
+    def _collect_subclasses(
+        base: type[schemas.ApiResponseModel],
+    ) -> list[type[schemas.ApiResponseModel]]:
+        found: list[type[schemas.ApiResponseModel]] = []
+        for sub in base.__subclasses__():
+            found.append(sub)
+            found.extend(_collect_subclasses(sub))
+        return found
+
+    all_models = _collect_subclasses(schemas.ApiResponseModel)
+    assert all_models, "Должны быть зарегистрированы подклассы ApiResponseModel"
+    exports = set(schemas.__all__)
+    for model_cls in all_models:
+        assert (
+            model_cls.__name__ in exports
+        ), f"{model_cls.__name__} отсутствует в schemas.__all__"
+        assert (
+            model_cls.__name__ in oa_schemas
+        ), f"{model_cls.__name__} отсутствует в components/schemas"
+        oa_model = oa_schemas[model_cls.__name__]
+        assert isinstance(oa_model, dict)
+        assert isinstance(
+            oa_model.get("properties"), dict
+        ), f"{model_cls.__name__} не содержит properties в components/schemas"

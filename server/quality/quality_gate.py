@@ -26,6 +26,7 @@ from quality_checks import (
     collect_vulture_findings,
     run_tool,
 )
+from weak_test_checks import collect_weak_test_findings
 
 BASELINE_PATH = SERVER_ROOT / "quality" / "quality_baseline.json"
 
@@ -160,6 +161,9 @@ def check_strict_tools(python_bin: str) -> list[str]:
 
     for missing in collect_missing_route_tests():
         errors.append(f"[route-tests] Отсутствует e2e-тест: {missing}")
+
+    for weak in collect_weak_test_findings():
+        errors.append(f"[weak-tests] {weak}")
 
     return errors
 

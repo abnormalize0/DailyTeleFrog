@@ -1029,3 +1029,172 @@ def test_guard_allows_requests_patch_and_blocks_mock_patch(tmp_path: Path) -> No
     assert not any("test_http_patch.py" in v for v in violations), violations
     mock_violations = [v for v in violations if "test_mock_patch.py" in v]
     assert len(mock_violations) == 7, mock_violations
+
+
+def test_collect_weak_test_findings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ловит слабые проверки status_code и молчаливый None в _wait_for_* с stop_when."""
+    import weak_test_checks
+
+    e2e_dir = tmp_path / "tests" / "routes"
+    e2e_dir.mkdir(parents=True)
+    unit_dir = tmp_path / "src" / "api" / "tests"
+    unit_dir.mkdir(parents=True)
+    (tmp_path / "src" / "tests").mkdir(parents=True)
+
+    (tmp_path / "tests" / "helpers.py").write_text(
+        "def check_ok(ok: bool, resp) -> None:\n"
+        "    assert ok and resp.status_code in (200, 401)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "conftest.py").write_text(
+        "def _wait_for_boot(stop_when=None, /) -> bool | None:\n" "    return True\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src" / "tests" / "helpers.py").write_text(
+        "def check_all(responses) -> None:\n"
+        "    assert all(r.status_code in (200, 401) for r in responses)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src" / "conftest.py").write_text(
+        "async def _wait_for_async(stop_when=None) -> bool:\n"
+        "    while True:\n"
+        "        if stop_when():\n"
+        "            break\n",
+        encoding="utf-8",
+    )
+    (e2e_dir / "test_sample.py").write_text(
+        "from typing import Optional\n"
+        "import pytest\n\n"
+        "def test_bad_membership(resp) -> None:\n"
+        "    assert resp.status_code in (200, 401)\n\n"
+        "def test_bad_or(resp, ok: bool) -> None:\n"
+        "    assert (resp.status_code == 200 or resp.status_code == 401) and ok\n\n"
+        "def test_bad_reversed_or(resp) -> None:\n"
+        "    assert 200 == resp.status_code or 401 == resp.status_code\n\n"
+        "def test_bad_nested_or(resp, ok: bool) -> None:\n"
+        "    assert (resp.status_code == 200 or ok) or resp.status_code == 401\n\n"
+        "def test_ok(resp) -> None:\n"
+        "    assert resp.status_code == 200\n\n"
+        "def wait_for_public(stop_when=None) -> None:\n"
+        "    return\n\n"
+        "def _wait_for_state(stop_when=None) -> None:\n"
+        "    if stop_when is not None and stop_when():\n"
+        "        return\n\n"
+        "def _wait_for_opt(stop_when=None) -> Optional[bool]:\n"
+        "    return True\n\n"
+        "def _wait_for_str_ann(stop_when=None) -> 'bool | None':\n"
+        "    return True\n\n"
+        "def _wait_for_ifexp(stop_when=None) -> bool:\n"
+        "    return None if stop_when() else True\n\n"
+        "def _wait_for_fallthrough(stop_when=None) -> bool:\n"
+        "    if stop_when():\n"
+        "        return False\n\n"
+        "def _wait_for_if_else(stop_when=None) -> bool:\n"
+        "    if stop_when is not None and stop_when():\n"
+        "        return False\n"
+        "    else:\n"
+        "        return True\n\n"
+        "def _wait_for_with(stop_when=None) -> bool:\n"
+        "    with ctx():\n"
+        "        return True\n\n"
+        "def _wait_for_try_else(stop_when=None) -> bool:\n"
+        "    try:\n"
+        "        work()\n"
+        "    except RuntimeError:\n"
+        "        return False\n"
+        "    else:\n"
+        "        return True\n\n"
+        "def _wait_for_pytest_fail(stop_when=None) -> bool:\n"
+        "    if stop_when is not None and stop_when():\n"
+        "        return False\n"
+        "    pytest.fail('timeout')\n\n"
+        "def _wait_for_no_stop() -> None:\n"
+        "    return\n\n"
+        "def _wait_for_nested(stop_when=None) -> bool:\n"
+        "    def _inner() -> None:\n"
+        "        return None\n"
+        "    _inner()\n"
+        "    return True\n",
+        encoding="utf-8",
+    )
+    (unit_dir / "test_unit.py").write_text(
+        "def _wait_for_other(stop_when=None) -> bool | None:\n"
+        "    if stop_when is not None:\n"
+        "        return None\n"
+        "    return True\n",
+        encoding="utf-8",
+    )
+
+    assert weak_test_checks.collect_weak_test_findings() == []
+
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(weak_test_checks, "SERVER_ROOT", tmp_path)
+    findings = weak_test_checks.collect_weak_test_findings(tmp_path)
+    joined = "\n".join(findings)
+
+    assert len(findings) == 15, findings
+    assert "tests/helpers.py:2" in joined
+    assert "tests/conftest.py:1" in joined
+    assert "src/tests/helpers.py:2" in joined
+    assert "src/conftest.py:1" in joined
+    assert "test_sample.py:5" in joined
+    assert "test_sample.py:8" in joined
+    assert "test_sample.py:11" in joined
+    assert "test_sample.py:14" in joined
+    assert "test_sample.py:19" in joined
+    assert "test_sample.py:22" in joined
+    assert "test_sample.py:26" in joined
+    assert "test_sample.py:29" in joined
+    assert "test_sample.py:32" in joined
+    assert "test_sample.py:35" in joined
+    assert "test_unit.py:1" in joined
+    assert "test_ok" not in joined
+    assert "_wait_for_if_else" not in joined
+    assert "_wait_for_with" not in joined
+    assert "_wait_for_try_else" not in joined
+    assert "_wait_for_pytest_fail" not in joined
+    assert "_wait_for_no_stop" not in joined
+    assert "_wait_for_nested" not in joined
+
+
+def test_openapi_spec_is_independent_of_hash_seed() -> None:
+    """Проверяет побайтовый детерминизм openapi.json при разных PYTHONHASHSEED."""
+    import importlib
+
+    importlib.import_module("src.api.api")
+    from src.api import openapi
+
+    expected = openapi.render_openapi_json()
+    server_root = quality_checks.SERVER_ROOT
+    script = (
+        "import importlib; importlib.import_module('src.api.api'); "
+        "from src.api import openapi; "
+        "from src.api.registry import RouteContract; "
+        "from src.request_status import ErrorType; "
+        "c1 = RouteContract(path='/d1', method='POST', operation_id='d1', "
+        "summary='D', tag='D', auth='required', "
+        "error_types=(ErrorType.InvalidToken, ErrorType.InvalidCredentials)); "
+        "c2 = RouteContract(path='/d2', method='POST', operation_id='d2', "
+        "summary='D', tag='D', auth='required', "
+        "error_types=(ErrorType.InvalidCredentials, ErrorType.InvalidToken)); "
+        "r1 = openapi._build_error_responses(c1); "
+        "r2 = openapi._build_error_responses(c2); "
+        "assert r1 == r2, (r1, r2); "
+        "assert r1['401']['description'] == "
+        "'Invalid credentials, Missing or invalid token', r1; "
+        "print(openapi.render_openapi_json(), end='')"
+    )
+    for seed in ("0", "1", "42"):
+        env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONPATH=str(server_root))
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=server_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert proc.stdout == expected, f"Расхождение при PYTHONHASHSEED={seed}"
