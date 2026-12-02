@@ -5,41 +5,12 @@
 """
 
 import os
-from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol
 
 import requests
 
-UserTuple = tuple[str, str, str, str, str, str]
-AddUser = Callable[[], UserTuple]
-
-
-class AddArticle(Protocol):
-    """Протокол фикстуры публикации тестовой статьи."""
-
-    def __call__(
-        self,
-        access_token: str,
-        tags: list[str] | None = None,
-        preview: dict[str, object] | None = None,
-    ) -> int: ...
-
-
-class TableRow(Protocol):
-    """Протокол строки таблицы БД, возвращаемой read_all_rows."""
-
-    def __getattr__(self, name: str) -> object: ...
-
-
-AddComment = Callable[[str, int], int]
-LikeArticle = Callable[[int, str], None]
-FailWrite = Callable[[str, str], None]
-ReadAllRows = Callable[[], dict[str, Sequence[TableRow]]]
-
 LOCALHOST = "http://127.0.0.1:5000"
-# Единый таймаут для HTTP-запросов e2e-тестов: с запасом покрывает искусственные
-# задержки SLEEP(0.6) в test_concurrency.py и не даёт тестам зависнуть при сбое сервера.
+# Единый таймаут HTTP-запросов e2e-тестов: не даёт тестам зависнуть при сбое сервера.
 REQUEST_TIMEOUT_S = 10
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 # При локальном запуске MVP_PATH обычно не задан, поэтому используется корень
@@ -250,7 +221,6 @@ def _valid_value(field: dict[str, object]) -> object:
     if field.get("item_type") == "int":
         item_min = field.get("item_min")
         default_int = DEFAULT_VALUES["int"]
-        assert isinstance(default_int, int)
         val = max(default_int, item_min) if isinstance(item_min, int) else default_int
         return [val]
     # requests сериализует bool в query-строку как "True"/"False", а сервер ждёт
@@ -299,20 +269,6 @@ def _too_long_value(field: dict[str, object]) -> object:
     return None
 
 
-def _to_query_params(
-    raw: dict[str, object],
-) -> dict[str, str | int | float | list[str | int | float] | None]:
-    result: dict[str, str | int | float | list[str | int | float] | None] = {}
-    for k, v in raw.items():
-        if v is None or isinstance(v, (str, int, float)):
-            result[k] = v
-        elif isinstance(v, list):
-            result[k] = [x if isinstance(x, (str, int, float)) else str(x) for x in v]
-        else:
-            result[k] = str(v)
-    return result
-
-
 def _assert_rejected(
     endpoint: str,
     method: str,
@@ -348,7 +304,7 @@ def _assert_rejected(
     answer = requests.request(
         method,
         LOCALHOST + endpoint,
-        params=_to_query_params(raw_query) if raw_query is not None else None,
+        params=raw_query,
         json=json_body,
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -407,7 +363,7 @@ def _check_body_is_required(endpoint: str, method: str) -> None:
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
 
-def _check_field_type_and_length(
+def _check_field_rules(
     endpoint: str,
     method: str,
     key: str,
@@ -415,7 +371,8 @@ def _check_field_type_and_length(
     field: dict[str, object],
     is_query: bool,
 ) -> None:
-    """Проверяет отклонение неверного типа, превышения длины, пустоты и min_length.
+    """Проверяет отклонение неверного типа, ограничений длины/шаблона/списка,
+    невалидного Unicode/NUL, allowed, дублей query-параметров и required для поля.
 
     Args:
         endpoint: путь запроса.
@@ -431,15 +388,21 @@ def _check_field_type_and_length(
     name = str(field["name"])
     field_type = str(field["type"])
     wrong = _wrong_query_value(field) if is_query else WRONG_BODY_VALUES[field_type]
-    if wrong is not None:
-        reason = _wrong_value_reason(field, is_query)
-        _assert_rejected(endpoint, method, key, {**valid, name: wrong}, name, reason)
-    too_long = _too_long_value(field)
-    if too_long is not None:
-        reason = (
-            "items must be at most" if "item_max_length" in field else "must be at most"
-        )
-        _assert_rejected(endpoint, method, key, {**valid, name: too_long}, name, reason)
+    too_long_reason = (
+        "items must be at most" if "item_max_length" in field else "must be at most"
+    )
+    # В query-строке суррогата быть не может: её декодирует сам Flask.
+    invalid_text = None if is_query else INVALID_TEXT_VALUES.get(field_type)
+    for bad_value, reason in (
+        (wrong, _wrong_value_reason(field, is_query)),
+        (_too_long_value(field), too_long_reason),
+        (invalid_text, "must be valid Unicode text"),
+        (NUL_TEXT_VALUES.get(field_type), "must be valid Unicode text"),
+    ):
+        if bad_value is not None:
+            _assert_rejected(
+                endpoint, method, key, {**valid, name: bad_value}, name, reason
+            )
     if field.get("not_blank"):
         blank = BLANK_TEXT if field_type == "str" else {}
         _assert_rejected(
@@ -456,37 +419,14 @@ def _check_field_type_and_length(
         )
     min_length = field.get("min_length")
     if isinstance(min_length, int):
-        too_short = "x" * (min_length - 1)
         _assert_rejected(
             endpoint,
             method,
             key,
-            {**valid, name: too_short},
+            {**valid, name: "x" * (min_length - 1)},
             name,
             f"must be at least {min_length} characters",
         )
-
-
-def _check_field_patterns_and_items(
-    endpoint: str,
-    method: str,
-    key: str,
-    valid: dict[str, object],
-    field: dict[str, object],
-) -> None:
-    """Проверяет ограничения pattern, item_pattern, max_items и item_min для поля.
-
-    Args:
-        endpoint: путь запроса.
-        method: HTTP-метод.
-        key: аргумент requests ("params" или "json").
-        valid: словарь валидных значений всех полей.
-        field: описание проверяемого параметра из `OPTIONS`.
-
-    Returns:
-        None
-    """
-    name = str(field["name"])
     if "pattern" in field:
         _assert_rejected(
             endpoint,
@@ -508,7 +448,6 @@ def _check_field_patterns_and_items(
     max_items = field.get("max_items")
     if isinstance(max_items, int):
         valid_val = _valid_value(field)
-        assert isinstance(valid_val, list) and valid_val
         _assert_rejected(
             endpoint,
             method,
@@ -526,52 +465,6 @@ def _check_field_patterns_and_items(
             {**valid, name: [item_min - 1]},
             name,
             f"items must be at least {item_min}",
-        )
-
-
-def _check_field_text_and_presence(
-    endpoint: str,
-    method: str,
-    key: str,
-    valid: dict[str, object],
-    field: dict[str, object],
-    is_query: bool,
-) -> None:
-    """Проверяет невалидный Unicode, NUL, allowed, дубли query-параметров и required.
-
-    Args:
-        endpoint: путь запроса.
-        method: HTTP-метод.
-        key: аргумент requests ("params" или "json").
-        valid: словарь валидных значений всех полей.
-        field: описание проверяемого параметра из `OPTIONS`.
-        is_query: признак query-параметра.
-
-    Returns:
-        None
-    """
-    name = str(field["name"])
-    field_type = str(field["type"])
-    # В query-строке суррогата быть не может: её декодирует сам Flask.
-    invalid_text = INVALID_TEXT_VALUES.get(field_type)
-    if invalid_text is not None and not is_query:
-        _assert_rejected(
-            endpoint,
-            method,
-            key,
-            {**valid, name: invalid_text},
-            name,
-            "must be valid Unicode text",
-        )
-    nul_text = NUL_TEXT_VALUES.get(field_type)
-    if nul_text is not None:
-        _assert_rejected(
-            endpoint,
-            method,
-            key,
-            {**valid, name: nul_text},
-            name,
-            "must be valid Unicode text",
         )
     if "allowed" in field:
         bogus = "bogus_value" if field_type == "str" else -999999
@@ -647,6 +540,4 @@ def check_endpoint_structure(endpoint: str, method: str) -> None:
     )
 
     for field in structure:
-        _check_field_type_and_length(endpoint, method, key, valid, field, is_query)
-        _check_field_patterns_and_items(endpoint, method, key, valid, field)
-        _check_field_text_and_presence(endpoint, method, key, valid, field, is_query)
+        _check_field_rules(endpoint, method, key, valid, field, is_query)

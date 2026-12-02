@@ -7,7 +7,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddUser,
     assert_error,
     assert_ok,
     assert_preflight_allows,
@@ -18,7 +17,7 @@ from tests.helpers import (
 )
 
 
-def test_users_me_email_put(add_user: AddUser) -> None:
+def test_users_me_email_put(add_user) -> None:
     endpoint = "/users/me/email"
     check_endpoint_structure(endpoint, "put")
     assert_preflight_allows(endpoint, "PUT")

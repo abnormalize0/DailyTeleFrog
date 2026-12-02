@@ -11,11 +11,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddComment,
-    AddUser,
-    FailWrite,
-    ReadAllRows,
     assert_error,
     assert_ok,
     auth_headers,
@@ -62,9 +57,7 @@ def _patch_me(access_token: str, body: dict[str, object]) -> requests.Response:
     )
 
 
-def test_articles_post_duplicate_tags_keeps_nothing(
-    add_user: AddUser, read_all_rows: ReadAllRows
-) -> None:
+def test_articles_post_duplicate_tags_keeps_nothing(add_user, read_all_rows) -> None:
     access_token = add_user()[4]
     before = read_all_rows()
 
@@ -80,7 +73,7 @@ def test_articles_post_duplicate_tags_keeps_nothing(
 
 
 def test_articles_post_failed_write_keeps_nothing(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     access_token = add_user()[4]
     fail_write("INSERT", "article_tags")
@@ -107,11 +100,11 @@ def test_articles_post_failed_write_keeps_nothing(
     ],
 )
 def test_reaction_put_failed_write_keeps_previous_reaction(
-    add_user: AddUser,
-    add_article: AddArticle,
-    add_comment: AddComment,
-    fail_write: FailWrite,
-    read_all_rows: ReadAllRows,
+    add_user,
+    add_article,
+    add_comment,
+    fail_write,
+    read_all_rows,
     resource: str,
     reaction: str,
     opposite: str,
@@ -146,7 +139,7 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
 
 
 def test_auth_login_failed_write_keeps_nothing(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     username, password, *_ = add_user()
     fail_write("INSERT", "refresh_tokens")
@@ -163,7 +156,7 @@ def test_auth_login_failed_write_keeps_nothing(
 
 
 def test_auth_refresh_failed_write_keeps_old_token(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     refresh_token = add_user()[5]
     fail_write("INSERT", "refresh_tokens")
@@ -180,7 +173,7 @@ def test_auth_refresh_failed_write_keeps_old_token(
 
 
 def test_auth_logout_failed_write_keeps_session(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     access_token, refresh_token = add_user()[4:6]
     fail_write("DELETE", "refresh_tokens")
@@ -198,7 +191,7 @@ def test_auth_logout_failed_write_keeps_session(
 
 
 def test_auth_logout_all_failed_write_keeps_sessions(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     access_token = add_user()[4]
     fail_write("DELETE", "refresh_tokens")
@@ -214,7 +207,7 @@ def test_auth_logout_all_failed_write_keeps_sessions(
     assert read_all_rows() == before
 
 
-def _prepare_profile(add_user: AddUser) -> tuple[str, str, str]:
+def _prepare_profile(add_user) -> tuple[str, str, str]:
     """Создаёт пользователя, у которого есть что менять во всех полях PATCH /users/me.
 
     Args:
@@ -263,7 +256,7 @@ def _full_patch_body(blocked: str) -> dict[str, object]:
 
 
 def test_users_me_patch_error_in_last_field_keeps_profile(
-    add_user: AddUser, read_all_rows: ReadAllRows
+    add_user, read_all_rows
 ) -> None:
     access_token, subscribed, blocked = _prepare_profile(add_user)
     before = read_all_rows()
@@ -277,7 +270,7 @@ def test_users_me_patch_error_in_last_field_keeps_profile(
 
 
 def test_users_me_patch_failed_write_keeps_profile(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     access_token, subscribed, blocked = _prepare_profile(add_user)
     fail_write("INSERT", "user_relations")
@@ -292,7 +285,7 @@ def test_users_me_patch_failed_write_keeps_profile(
 
 
 def test_users_me_delete_failed_write_keeps_account(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     username, password, _, _, access_token, _ = add_user()
     follower_token = add_user()[4]
@@ -314,7 +307,7 @@ def test_users_me_delete_failed_write_keeps_account(
 
 
 def test_users_me_password_put_failed_write_keeps_password(
-    add_user: AddUser, fail_write: FailWrite, read_all_rows: ReadAllRows
+    add_user, fail_write, read_all_rows
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
     fail_write("DELETE", "refresh_tokens")

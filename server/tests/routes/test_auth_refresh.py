@@ -8,8 +8,6 @@ from sqlalchemy import Engine, text
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddUser,
-    ReadAllRows,
     assert_error,
     assert_ok,
     auth_headers,
@@ -18,7 +16,7 @@ from tests.helpers import (
 )
 
 
-def test_auth_refresh_post(add_user: AddUser) -> None:
+def test_auth_refresh_post(add_user) -> None:
     endpoint = "/auth/refresh"
     check_endpoint_structure(endpoint, "post")
 
@@ -68,7 +66,7 @@ def test_auth_refresh_post(add_user: AddUser) -> None:
 
 
 def test_auth_refresh_removes_expired_tokens(
-    add_user: AddUser, db_engine: Engine, read_all_rows: ReadAllRows
+    add_user, db_engine: Engine, read_all_rows
 ) -> None:
     username, password, _, _, expired_access, expired_refresh = add_user()
     answer = requests.post(

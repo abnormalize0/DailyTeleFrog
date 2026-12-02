@@ -41,7 +41,7 @@ def _row(
 
 
 def test_tree_node_top_level_uses_minus_one() -> None:
-    assert comment._tree_node(_row(1), [_row(1)]) == {
+    assert comment.answers(None, [_row(1)])[0] == {
         "id": 1,
         "parent_id": -1,
         "is_deleted": False,
@@ -54,7 +54,7 @@ def test_tree_node_top_level_uses_minus_one() -> None:
 def test_tree_node_deleted_is_stub_with_answers() -> None:
     rows = [_row(1, is_deleted=True), _row(2, parent_id=1)]
 
-    node = comment._tree_node(rows[0], rows)
+    node = comment.answers(None, rows)[0]
 
     assert "text" not in node
     assert "author_username" not in node
@@ -436,7 +436,7 @@ def test_from_article_empty_and_out_of_order_or_orphan_rows(
     assert isinstance(nested, list)
     assert [node["id"] for node in nested] == [3]
 
-    root_node = comment._tree_node(rows[2], rows)
+    root_node = comment.answers(None, rows)[0]
     root_answers = root_node["answers"]
     assert isinstance(root_answers, list)
     assert [node["id"] for node in root_answers] == [2]

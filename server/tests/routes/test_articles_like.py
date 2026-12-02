@@ -8,8 +8,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddUser,
     assert_error,
     assert_ok,
     assert_preflight_allows,
@@ -19,7 +17,7 @@ from tests.helpers import (
 )
 
 
-def test_articles_like_put(add_user: AddUser, add_article: AddArticle) -> None:
+def test_articles_like_put(add_user, add_article) -> None:
     method = "put"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()
@@ -117,7 +115,7 @@ def test_articles_like_put(add_user: AddUser, add_article: AddArticle) -> None:
     assert read_field(f"/articles/{other_article_id}/data", "likes") == 1
 
 
-def test_articles_like_delete(add_user: AddUser, add_article: AddArticle) -> None:
+def test_articles_like_delete(add_user, add_article) -> None:
     method = "delete"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()

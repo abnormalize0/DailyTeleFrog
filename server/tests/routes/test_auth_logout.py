@@ -7,7 +7,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddUser,
     assert_error,
     assert_ok,
     auth_headers,
@@ -15,7 +14,7 @@ from tests.helpers import (
 )
 
 
-def test_auth_logout_post(add_user: AddUser) -> None:
+def test_auth_logout_post(add_user) -> None:
     endpoint = "/auth/logout"
     check_endpoint_structure(endpoint, "post")
 

@@ -11,9 +11,6 @@ from tests.helpers import (
     BAD_BODY_ERROR,
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddUser,
-    LikeArticle,
     assert_error,
     assert_ok,
     auth_headers,
@@ -49,7 +46,7 @@ def _page_ids(answer: requests.Response, index: str = "0") -> list[int]:
     return [article["id"] for article in answer.json()["pages"][index]]
 
 
-def test_articles_post(add_user: AddUser, add_article: AddArticle) -> None:
+def test_articles_post(add_user, add_article) -> None:
     check_endpoint_structure(ENDPOINT, "post")
 
     _, _, _, _, access_token, _ = add_user()
@@ -212,9 +209,7 @@ def test_articles_post(add_user: AddUser, add_article: AddArticle) -> None:
     ]
 
 
-def test_articles_get(
-    add_user: AddUser, add_article: AddArticle, like_article: LikeArticle
-) -> None:
+def test_articles_get(add_user, add_article, like_article) -> None:
     check_endpoint_structure(ENDPOINT, "get")
 
     username, _, _, _, access_token, _ = add_user()
@@ -509,9 +504,7 @@ def test_articles_get(
     assert _page_ids(answer) == [yo_article]
 
 
-def test_articles_get_deleted_author_filters(
-    add_user: AddUser, add_article: AddArticle
-) -> None:
+def test_articles_get_deleted_author_filters(add_user, add_article) -> None:
     deleted_username, deleted_password, _, _, deleted_token, _ = add_user()
     active_username, _, _, _, active_token, _ = add_user()
 
@@ -566,9 +559,7 @@ def test_articles_get_deleted_author_filters(
     assert active_article not in ids
 
 
-def test_articles_get_filter_lists_max_items(
-    add_user: AddUser, add_article: AddArticle
-) -> None:
+def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
     filter_fields = (
         "include_tags",
         "exclude_tags",

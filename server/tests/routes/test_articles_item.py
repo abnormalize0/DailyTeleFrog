@@ -12,10 +12,6 @@ from src.db import scheme
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddComment,
-    AddUser,
-    LikeArticle,
     assert_error,
     assert_ok,
     assert_preflight_allows,
@@ -25,7 +21,7 @@ from tests.helpers import (
 )
 
 
-def test_articles_item_get(add_user: AddUser, add_article: AddArticle) -> None:
+def test_articles_item_get(add_user, add_article) -> None:
     _, _, _, _, access_token, _ = add_user()
     author, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)
@@ -90,10 +86,10 @@ def test_articles_item_get(add_user: AddUser, add_article: AddArticle) -> None:
 
 
 def test_articles_item_delete(
-    add_user: AddUser,
-    add_article: AddArticle,
-    add_comment: AddComment,
-    like_article: LikeArticle,
+    add_user,
+    add_article,
+    add_comment,
+    like_article,
 ) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()
@@ -207,7 +203,7 @@ def test_articles_item_delete(
 
 
 def test_articles_item_get_deep_comment_tree(
-    add_user: AddUser, add_article: AddArticle, db_engine: Engine
+    add_user, add_article, db_engine: Engine
 ) -> None:
     author, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)

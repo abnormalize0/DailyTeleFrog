@@ -4,7 +4,7 @@
 """
 
 from . import article_feed, scheme
-from .rows import add_if_missing, lock_user_reactions
+from .rows import add_if_missing
 from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
@@ -419,17 +419,10 @@ def like(session: Session, article_id: int, username: str) -> request_status.Sta
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own article",
         )
-    lock_user_reactions(session, username)
-    existing_dislike = (
-        session.query(scheme.ArticleDislike)
-        .where(
-            scheme.ArticleDislike.article_id == article_id,
-            scheme.ArticleDislike.username == username,
-        )
-        .scalar()
-    )
-    if existing_dislike:
-        session.delete(existing_dislike)
+    session.query(scheme.ArticleDislike).where(
+        scheme.ArticleDislike.article_id == article_id,
+        scheme.ArticleDislike.username == username,
+    ).delete()
     add_if_missing(
         session, scheme.ArticleLike, article_id=article_id, username=username
     )
@@ -465,17 +458,10 @@ def dislike(session: Session, article_id: int, username: str) -> request_status.
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own article",
         )
-    lock_user_reactions(session, username)
-    existing_like = (
-        session.query(scheme.ArticleLike)
-        .where(
-            scheme.ArticleLike.article_id == article_id,
-            scheme.ArticleLike.username == username,
-        )
-        .scalar()
-    )
-    if existing_like:
-        session.delete(existing_like)
+    session.query(scheme.ArticleLike).where(
+        scheme.ArticleLike.article_id == article_id,
+        scheme.ArticleLike.username == username,
+    ).delete()
     add_if_missing(
         session, scheme.ArticleDislike, article_id=article_id, username=username
     )

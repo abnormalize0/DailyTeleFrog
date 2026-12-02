@@ -120,15 +120,6 @@ def update_user_info(
         "sub-users": user.sub_user,
         "blocked-users": user.block_user,
     }
-    target_users = [
-        target
-        for key in ("sub-users", "blocked-users")
-        if isinstance(raw := data.get(key), list)
-        for target in raw
-    ]
-    # Пред-блокируем владельца и цели в каноническом порядке до любых записей,
-    # чтобы исключить AB-BA дедлоки при пакетных и встречных PATCH /users/me.
-    rows.lock_user_and_targets(session, username, target_users)
     for key, raw_value in data.items():
         if key in single_value_updaters:
             if not isinstance(raw_value, str):

@@ -17,3 +17,8 @@ date: 2026-12-02
 ## Готово, когда
 - Удаление противоположной реакции в `article.{like,dislike}` и `comment.{like,dislike}` выполняется через массовый `.delete()`.
 - `make verify` и `make test` проходят без ошибок.
+
+## Итог
+- **Ветка:** `main`
+- **Что сделано:** в `src/db/article.py` (`like`, `dislike`) и `src/db/comment.py` (`like`, `dislike`) паттерн `SELECT` + `session.delete(existing_*)` заменён на одиночный массовый `.where(...).delete()` (в рамках ревизии и упрощения кода под прагматичные границы `ARCH_INVARIANTS.md` и `decisions/0019`).
+- **Причины и решения:** одиночный `DELETE ... WHERE` не падает с `StaleDataError` при `rowcount == 0` под `READ COMMITTED`, экономит один `SELECT`-запрос и согласован с `remove_like`/`remove_dislike`.

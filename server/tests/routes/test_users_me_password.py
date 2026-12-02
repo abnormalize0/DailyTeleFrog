@@ -7,7 +7,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddUser,
     assert_error,
     assert_ok,
     assert_preflight_allows,
@@ -17,7 +16,7 @@ from tests.helpers import (
 )
 
 
-def test_users_me_password_put(add_user: AddUser) -> None:
+def test_users_me_password_put(add_user) -> None:
     endpoint = "/users/me/password"
     check_endpoint_structure(endpoint, "put")
     assert_preflight_allows(endpoint, "PUT")
@@ -85,7 +84,7 @@ def test_users_me_password_put(add_user: AddUser) -> None:
 
 
 def test_users_me_password_put_revokes_refresh_and_redacts_logs(
-    add_user: AddUser,
+    add_user,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
     new_password = "SecretNewPassword_77!"

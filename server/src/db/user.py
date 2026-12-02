@@ -71,41 +71,6 @@ def _verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(computed.hex(), digest_hex)
 
 
-def _self_reference() -> request_status.Status:
-    """Строит ошибку для подписки на себя или блокировки себя.
-
-    Args:
-        None
-
-    Returns:
-        `Status` с типом Forbidden: как и реакция на свою статью, это запрещённое
-        действие над своим объектом, а не ошибка в формате запроса.
-    """
-    return request_status.Status.error(
-        request_status.ErrorType.Forbidden,
-        "User cannot subscribe to or block themselves",
-    )
-
-
-def _unknown_target_user(username: str, pointer: str) -> request_status.Status:
-    """Строит ошибку для ссылки на несуществующего пользователя в теле запроса.
-
-    Args:
-        username: нормализованный username из тела запроса.
-        pointer: JSON Pointer на поле запроса (например, "/sub-users").
-
-    Returns:
-        `Status` с типом InvalidParameters: 422, а не 404, потому что URL
-        запроса существует, а неверна ссылка внутри тела (см. decisions/0004 и 0011).
-    """
-    detail = f"Cannot find user with username: {username}"
-    return request_status.Status.error(
-        request_status.ErrorType.InvalidParameters,
-        detail,
-        errors=[{"pointer": pointer, "detail": detail}],
-    )
-
-
 def is_user_not_exist(
     session: Session, username: str | None = None, email: str | None = None
 ) -> bool:
@@ -552,27 +517,21 @@ def _set_user_relation(
     if is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username)
     if target_username == username:
-        return _self_reference()
+        return request_status.Status.error(
+            request_status.ErrorType.Forbidden,
+            "User cannot subscribe to or block themselves",
+        )
     # Пустая строка может прийти из схемы PATCH /users/me или прямого вызова;
     # отсекаем до is_user_not_exist, которая требует непустой идентификатор.
     if not target_username or is_user_not_exist(
         session=session, username=target_username
     ):
-        return _unknown_target_user(target_username, pointer)
-    # Берём FOR SHARE на целевом пользователе до записи связи: выравнивает
-    # порядок блокировок с user.delete (users -> user_relations), исключая
-    # deadlock 1213, и не даёт сохранить связь на удаляемый параллельно аккаунт.
-    target = (
-        session.query(scheme.User.username)
-        .where(
-            scheme.User.username == target_username,
-            scheme.User.is_deleted.is_(False),
+        detail = f"Cannot find user with username: {target_username}"
+        return request_status.Status.error(
+            request_status.ErrorType.InvalidParameters,
+            detail,
+            errors=[{"pointer": pointer, "detail": detail}],
         )
-        .with_for_update(read=True)
-        .first()
-    )
-    if target is None:
-        return _unknown_target_user(target_username, pointer)
     # Единый INSERT ... ON DUPLICATE KEY UPDATE в user_relations гарантирует
     # взаимоисключение подписки и блокировки даже при параллельных запросах
     # (см. decisions/0021-unified-subscription-blacklist-tables.md).

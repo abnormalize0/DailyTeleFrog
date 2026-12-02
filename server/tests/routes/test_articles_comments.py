@@ -7,9 +7,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddComment,
-    AddUser,
     assert_error,
     assert_ok,
     auth_headers,
@@ -17,7 +14,7 @@ from tests.helpers import (
 )
 
 
-def test_articles_comments_post(add_user: AddUser, add_article: AddArticle) -> None:
+def test_articles_comments_post(add_user, add_article) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
     endpoint = f"/articles/{article_id}/comments"
@@ -111,7 +108,7 @@ def test_articles_comments_post(add_user: AddUser, add_article: AddArticle) -> N
 
 
 def test_articles_comments_post_rejects_parent_from_other_article(
-    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
+    add_user, add_article, add_comment
 ) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)

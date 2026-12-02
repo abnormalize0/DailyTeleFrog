@@ -7,9 +7,6 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    AddArticle,
-    AddComment,
-    AddUser,
     assert_error,
     assert_ok,
     assert_preflight_allows,
@@ -19,9 +16,7 @@ from tests.helpers import (
 )
 
 
-def test_comments_item_get(
-    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
-) -> None:
+def test_comments_item_get(add_user, add_article, add_comment) -> None:
     add_user()
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
@@ -87,9 +82,7 @@ def test_comments_item_get(
     assert_error(answer, "not-found", "Cannot find comment with id: 2")
 
 
-def test_comments_item_delete(
-    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
-) -> None:
+def test_comments_item_delete(add_user, add_article, add_comment) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()
     article_id = add_article(author_token)
@@ -186,7 +179,7 @@ def test_comments_item_delete(
 
 
 def test_comments_item_delete_hides_from_stranger_and_drops_rating(
-    add_user: AddUser, add_article: AddArticle, add_comment: AddComment
+    add_user, add_article, add_comment
 ) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()

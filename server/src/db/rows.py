@@ -4,8 +4,6 @@
 повторная вставка означает, что нужное состояние уже достигнуто.
 """
 
-from collections.abc import Iterable
-
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,8 +43,8 @@ def add_if_missing(session: Session, model: type, **columns: str | int) -> None:
 def lock_user(session: Session, username: str) -> None:
     """Блокирует строку пользователя до конца транзакции (FOR UPDATE).
 
-    Используется для сериализации операций, затрагивающих состояние аккаунта и его
-    токенов (refresh, logout-all, смена пароля, удаление аккаунта, реакции;
+    Используется для сериализации операций контура Auth и безопасности аккаунта
+    (refresh, logout, logout-all, смена пароля/почты, удаление аккаунта;
     login использует FOR SHARE в user.authenticate).
     При уровне изоляции READ COMMITTED (см. shared.get_session) запрос, дождавшийся
     блокировки, видит актуальные закоммиченные изменения предыдущего запроса.
@@ -62,61 +60,3 @@ def lock_user(session: Session, username: str) -> None:
     session.query(scheme.User.username).where(
         scheme.User.username == username
     ).with_for_update().first()
-
-
-def lock_user_reactions(session: Session, username: str) -> None:
-    """Выстраивает в очередь изменения реакций одного пользователя до конца транзакции.
-
-    Лайк и дизлайк лежат в разных таблицах, поэтому первичный ключ не запрещает им
-    существовать одновременно. Параллельные PUT лайка и дизлайка не увидели бы вставку
-    друг друга и оставили бы обе реакции. Блокируется строка пользователя, а не строка
-    реакции: она есть всегда, и реакции других пользователей этого ждать не будут.
-
-    Защита работает только при READ COMMITTED (см. shared.get_session): при
-    REPEATABLE READ запрос, дождавшийся блокировки, читал бы снимок из начала
-    транзакции и всё равно не видел бы чужую реакцию.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: кто меняет реакцию.
-
-    Returns:
-        None
-    """
-    lock_user(session, username)
-
-
-def lock_user_and_targets(
-    session: Session, username: str, target_usernames: Iterable[str]
-) -> None:
-    """Блокирует владельца (FOR UPDATE) и целевых пользователей (FOR SHARE) в
-    каноническом порядке MySQL (ORDER BY username ASC).
-
-    Исключает AB-BA deadlock при параллельных пакетных/многополевых
-    `PATCH /users/me` одного пользователя (по `users`, `user_relations`,
-    `tag_relations`), при встречных `A -> B` / `B -> A`, а также при гонке с
-    `DELETE /users/me` (см. decisions/0021-unified-subscription-blacklist-tables.md).
-    Блокируются только реально существующие строки, чтобы не создавать
-    gap-блокировок на несуществующих записях.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: владелец обновляемого профиля.
-        target_usernames: целевые пользователи из списков подписок/блокировок.
-
-    Returns:
-        None
-    """
-    owner = username.lower()
-    candidates = {owner} | {name.lower() for name in target_usernames if name}
-    ordered = [
-        row[0]
-        for row in session.query(scheme.User.username)
-        .where(scheme.User.username.in_(candidates))
-        .order_by(scheme.User.username.asc())
-        .all()
-    ]
-    for candidate in ordered:
-        session.query(scheme.User.username).where(
-            scheme.User.username == candidate
-        ).with_for_update(read=(candidate.lower() != owner)).first()

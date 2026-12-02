@@ -4,7 +4,7 @@
 """
 
 from . import scheme
-from .rows import add_if_missing, lock_user_reactions
+from .rows import add_if_missing
 import time
 from sqlalchemy import Row
 from sqlalchemy.orm import Session
@@ -183,17 +183,10 @@ def like(session: Session, comment_id: int, username: str) -> request_status.Sta
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own comment",
         )
-    lock_user_reactions(session, username)
-    existing_dislike = (
-        session.query(scheme.CommentDislike)
-        .where(
-            scheme.CommentDislike.comment_id == comment_id,
-            scheme.CommentDislike.username == username,
-        )
-        .scalar()
-    )
-    if existing_dislike:
-        session.delete(existing_dislike)
+    session.query(scheme.CommentDislike).where(
+        scheme.CommentDislike.comment_id == comment_id,
+        scheme.CommentDislike.username == username,
+    ).delete()
     add_if_missing(
         session, scheme.CommentLike, comment_id=comment_id, username=username
     )
@@ -229,17 +222,10 @@ def dislike(session: Session, comment_id: int, username: str) -> request_status.
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own comment",
         )
-    lock_user_reactions(session, username)
-    existing_like = (
-        session.query(scheme.CommentLike)
-        .where(
-            scheme.CommentLike.comment_id == comment_id,
-            scheme.CommentLike.username == username,
-        )
-        .scalar()
-    )
-    if existing_like:
-        session.delete(existing_like)
+    session.query(scheme.CommentLike).where(
+        scheme.CommentLike.comment_id == comment_id,
+        scheme.CommentLike.username == username,
+    ).delete()
     add_if_missing(
         session, scheme.CommentDislike, comment_id=comment_id, username=username
     )
@@ -301,22 +287,6 @@ def remove_dislike(
 
 
 _CommentRow = Row[str, int, int | None, str, bool]
-
-
-def _tree_node(comment: _CommentRow, comments: list[_CommentRow]) -> dict[str, object]:
-    """Строит узел дерева комментариев вместе с его ответами (итеративно).
-
-    Args:
-        comment: строка комментария из from_article.
-        comments: плоский список всех комментариев статьи.
-
-    Returns:
-        dict с id, parent_id, is_deleted и answers (без автора/текста у удалённого).
-    """
-    rows = (
-        comments if any(c.id == comment.id for c in comments) else [comment, *comments]
-    )
-    return next(n for n in answers(comment.parent_id, rows) if n["id"] == comment.id)
 
 
 def answers(id: int | None, comments: list[_CommentRow]) -> list[dict[str, object]]:
