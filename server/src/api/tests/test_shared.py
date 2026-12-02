@@ -1272,3 +1272,137 @@ def test_require_auth_lock_user_rejects_concurrent_revocation(
     assert response is not None
     assert response.status_code == 401
     assert response.get_json(force=True)["detail"] == "Missing or invalid token"
+
+
+def test_list_fields_max_items_limits() -> None:
+    from src.api import schemas
+
+    # Проверка, что max_items для requested_data, tags и списков PATCH /users/me
+    # отражён в OPTIONS-схемах.
+    expected_options = (
+        (
+            api_info.model_to_options_fields(schemas.UsersMeGetQuery, "query"),
+            "requested_data",
+            11,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.ArticlesDataGetQuery, "query"),
+            "requested_data",
+            8,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.CommentsItemGetQuery, "query"),
+            "requested_data",
+            6,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.ArticlesPostRequest, "body"),
+            "tags",
+            30,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
+            "sub-tags",
+            50,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
+            "blocked-tags",
+            50,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
+            "sub-users",
+            50,
+        ),
+        (
+            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
+            "blocked-users",
+            50,
+        ),
+    )
+    for schema_fields, field_name, expected_limit in expected_options:
+        options_by_name = {str(item["name"]): item for item in schema_fields}
+        assert options_by_name[field_name].get("max_items") == expected_limit
+
+    # Проверка, что превышение max_items для requested_data отклоняется с 422,
+    # а ровно max_items элементов принимается.
+    query_cases = (
+        (schemas.UsersMeGetQuery, "rating", 11),
+        (schemas.ArticlesDataGetQuery, "rating", 8),
+        (schemas.CommentsItemGetQuery, "rating", 6),
+    )
+    for model_cls, valid_item, limit in query_cases:
+        too_many = "&".join(f"requested_data={valid_item}" for _ in range(limit + 1))
+        with shared.app.test_request_context(f"/?{too_many}"):
+            parsed, response = shared.parse_query(model_cls)
+        assert parsed is None
+        assert response is not None
+        assert response.status_code == 422
+        assert response.get_json(force=True)["errors"] == [
+            {
+                "pointer": "/requested_data",
+                "detail": f"must contain at most {limit} items",
+            }
+        ]
+
+        at_limit = "&".join(f"requested_data={valid_item}" for _ in range(limit))
+        with shared.app.test_request_context(f"/?{at_limit}"):
+            parsed, response = shared.parse_query(model_cls)
+        assert response is None
+        assert parsed is not None
+        assert len(parsed.model_dump()["requested_data"]) == limit
+
+    # Проверка max_items для ArticlesPostRequest.tags (30).
+    base_article = {
+        "title": "Hello",
+        "body": {"blocks": []},
+        "preview": {},
+    }
+    with shared.app.test_request_context(
+        "/",
+        method="POST",
+        json={**base_article, "tags": [f"t{i}" for i in range(31)]},
+    ):
+        parsed_art, response = shared.parse_body(schemas.ArticlesPostRequest)
+    assert parsed_art is None
+    assert response is not None
+    assert response.status_code == 422
+    assert response.get_json(force=True)["errors"] == [
+        {"pointer": "/tags", "detail": "must contain at most 30 items"}
+    ]
+
+    with shared.app.test_request_context(
+        "/",
+        method="POST",
+        json={**base_article, "tags": [f"t{i}" for i in range(30)]},
+    ):
+        parsed_art, response = shared.parse_body(schemas.ArticlesPostRequest)
+    assert response is None
+    assert parsed_art is not None
+    assert len(parsed_art.tags) == 30
+
+    # Проверка max_items для списочных полей UsersMePatchRequest (50).
+    for field_alias in ("sub-tags", "blocked-tags", "sub-users", "blocked-users"):
+        with shared.app.test_request_context(
+            "/",
+            method="PATCH",
+            json={field_alias: [f"v{i}" for i in range(51)]},
+        ):
+            parsed_patch, response = shared.parse_body(schemas.UsersMePatchRequest)
+        assert parsed_patch is None
+        assert response is not None
+        assert response.status_code == 422
+        assert response.get_json(force=True)["errors"] == [
+            {"pointer": f"/{field_alias}", "detail": "must contain at most 50 items"}
+        ]
+
+        with shared.app.test_request_context(
+            "/",
+            method="PATCH",
+            json={field_alias: [f"v{i}" for i in range(50)]},
+        ):
+            parsed_patch, response = shared.parse_body(schemas.UsersMePatchRequest)
+        assert response is None
+        assert parsed_patch is not None
+        assert len(getattr(parsed_patch, field_alias.replace("-", "_"))) == 50

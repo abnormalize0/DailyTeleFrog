@@ -21,3 +21,21 @@ date: 2026-12-02
 - Повторяющиеся ключи в `requested_data` не вызывают повторных SQL-запросов.
 - Все перечисленные списочные поля имеют `max_items`, отражённый в `server/openapi.json`, и отклоняют превышение с кодом `422`.
 - `make verify` и полный `make test` проходят без ошибок.
+
+## Итог
+
+- **Ветка:** `issue-0072-request-amplification-requested-data-and-list-limits`
+- **Что сделано:**
+  - В `src/backend.py` (`_collect_fields`) добавлена дедупликация ключей через `dict.fromkeys(keys)` с сохранением порядка.
+  - В `src/api/schemas/users.py`, `src/api/schemas/articles.py`, `src/api/schemas/comments.py` добавлены ограничения `max_items`:
+    - `UsersMeGetQuery.requested_data`: `len(USER_DATA_FIELDS)` (`11`);
+    - `ArticlesDataGetQuery.requested_data`: `len(ARTICLE_DATA_FIELDS)` (`8`);
+    - `CommentsItemGetQuery.requested_data`: `len(COMMENT_DATA_FIELDS)` (`6`);
+    - `ArticlesPostRequest.tags`: `ARTICLE_TAGS_MAX_ITEMS = 30`;
+    - `UsersMePatchRequest` (`sub-tags`, `blocked-tags`, `sub-users`, `blocked-users`): `USER_RELATIONS_PATCH_MAX_ITEMS = 50`.
+  - Перегенерирован `server/openapi.json` (`make openapi`).
+  - Добавлены unit-тесты `test_requested_data_deduplicates_sql_queries` (`src/tests/test_backend.py`) и `test_list_fields_max_items_limits` (`src/api/tests/test_shared.py`); автоматические e2e-проверки `max_items` покрыты через `check_endpoint_structure`.
+- **Причины и решения:**
+  - Для `requested_data` лимит привязан к `len(*_DATA_FIELDS)`, чтобы автоматически оставаться в синхроне при добавлении новых полей; дубликаты в пределах лимита дедуплицируются в `_collect_fields` без повторных SQL-запросов.
+  - Для `ArticlesPostRequest.tags` выбран лимит `30` (согласовано с `ARTICLE_FILTER_MAX_ITEMS = 30` в `GET /articles` и существующим e2e-тестом в `tests/routes/test_articles.py`).
+  - Для списков в `PATCH /users/me` выбран лимит `50` на запрос, чтобы ограничить число SQL-операций в одной транзакции.

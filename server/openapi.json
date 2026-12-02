@@ -290,6 +290,7 @@
               ],
               "type": "string"
             },
+            "max_items": 8,
             "structure": [
               {
                 "name": "likes"
@@ -477,6 +478,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 30,
             "title": "Tags",
             "type": "array"
           },
@@ -729,6 +731,7 @@
               ],
               "type": "string"
             },
+            "max_items": 6,
             "structure": [
               {
                 "name": "likes"
@@ -1003,6 +1006,7 @@
               ],
               "type": "string"
             },
+            "max_items": 11,
             "structure": [
               {
                 "name": "nickname"
@@ -1090,6 +1094,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 50,
             "title": "Blocked-Tags",
             "type": "array"
           },
@@ -1098,6 +1103,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 50,
             "title": "Blocked-Users",
             "type": "array"
           },
@@ -1123,6 +1129,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 50,
             "title": "Sub-Tags",
             "type": "array"
           },
@@ -1131,6 +1138,7 @@
             "items": {
               "type": "string"
             },
+            "max_items": 50,
             "title": "Sub-Users",
             "type": "array"
           }
@@ -1814,6 +1822,7 @@
                 ],
                 "type": "string"
               },
+              "max_items": 8,
               "structure": [
                 {
                   "name": "likes"
@@ -2478,6 +2487,7 @@
                 ],
                 "type": "string"
               },
+              "max_items": 6,
               "structure": [
                 {
                   "name": "likes"
@@ -2995,6 +3005,7 @@
                 ],
                 "type": "string"
               },
+              "max_items": 11,
               "structure": [
                 {
                   "name": "nickname"

@@ -34,6 +34,12 @@ ARTICLE_DATA_FIELDS = [
 ]
 
 
+# Максимальное число тегов у одной статьи при создании. Согласовано с
+# ARTICLE_FILTER_MAX_ITEMS в GET /articles и ограничивает число вставок
+# в article_tags за один запрос.
+ARTICLE_TAGS_MAX_ITEMS = 30
+
+
 class ArticlesPostRequest(StrictBodyModel):
     """Тело запроса POST /articles."""
 
@@ -59,7 +65,7 @@ class ArticlesPostRequest(StrictBodyModel):
     )
     tags: list[str] = Field(
         default_factory=list,
-        json_schema_extra=TAG_ITEM_EXTRA,
+        json_schema_extra={**TAG_ITEM_EXTRA, "max_items": ARTICLE_TAGS_MAX_ITEMS},
     )
 
 
@@ -184,7 +190,10 @@ class ArticlesDataGetQuery(StrictQueryModel):
 
     requested_data: list[str] = Field(
         ...,
-        json_schema_extra=field_meta(structure=ARTICLE_DATA_FIELDS),
+        json_schema_extra=field_meta(
+            structure=ARTICLE_DATA_FIELDS,
+            max_items=len(ARTICLE_DATA_FIELDS),
+        ),
     )
 
 

@@ -97,12 +97,20 @@ class UserCreateResponse(ApiResponseModel):
     username: str
 
 
+# Ограничение на число элементов в каждом списочном поле PATCH /users/me,
+# чтобы один запрос не порождал неограниченное число SQL-операций в транзакции.
+USER_RELATIONS_PATCH_MAX_ITEMS = 50
+
+
 class UsersMeGetQuery(StrictQueryModel):
     """Query-параметры GET /users/me."""
 
     requested_data: list[str] = Field(
         ...,
-        json_schema_extra=field_meta(structure=USER_DATA_FIELDS),
+        json_schema_extra=field_meta(
+            structure=USER_DATA_FIELDS,
+            max_items=len(USER_DATA_FIELDS),
+        ),
     )
 
 
@@ -153,22 +161,34 @@ class UsersMePatchRequest(StrictBodyModel):
     sub_tags: list[str] | None = Field(
         default=None,
         alias="sub-tags",
-        json_schema_extra=TAG_ITEM_EXTRA,
+        json_schema_extra={
+            **TAG_ITEM_EXTRA,
+            "max_items": USER_RELATIONS_PATCH_MAX_ITEMS,
+        },
     )
     blocked_tags: list[str] | None = Field(
         default=None,
         alias="blocked-tags",
-        json_schema_extra=TAG_ITEM_EXTRA,
+        json_schema_extra={
+            **TAG_ITEM_EXTRA,
+            "max_items": USER_RELATIONS_PATCH_MAX_ITEMS,
+        },
     )
     sub_users: list[str] | None = Field(
         default=None,
         alias="sub-users",
-        json_schema_extra=field_meta(item_type="str"),
+        json_schema_extra=field_meta(
+            item_type="str",
+            max_items=USER_RELATIONS_PATCH_MAX_ITEMS,
+        ),
     )
     blocked_users: list[str] | None = Field(
         default=None,
         alias="blocked-users",
-        json_schema_extra=field_meta(item_type="str"),
+        json_schema_extra=field_meta(
+            item_type="str",
+            max_items=USER_RELATIONS_PATCH_MAX_ITEMS,
+        ),
     )
 
 

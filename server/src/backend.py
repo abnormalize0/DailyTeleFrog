@@ -20,8 +20,12 @@ def _collect_fields(
     keys: Iterable[str],
     data: dict[str, object],
 ) -> _StatusDict:
-    """Вызывает аксессоры для выбранных ключей и возвращает (Status, data)."""
-    for key in keys:
+    """Вызывает аксессоры для уникальных выбранных ключей (с сохранением порядка)
+    и возвращает (Status, data).
+    """
+    # Дедуплицируем ключи через dict.fromkeys, чтобы повторяющиеся значения
+    # в requested_data не умножали одинаковые SQL-запросы в одной транзакции.
+    for key in dict.fromkeys(keys):
         if key not in accessors:
             continue
         status, data[key] = accessors[key]()

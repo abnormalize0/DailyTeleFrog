@@ -29,7 +29,10 @@ class CommentsItemGetQuery(StrictQueryModel):
 
     requested_data: list[str] = Field(
         ...,
-        json_schema_extra=field_meta(structure=COMMENT_DATA_FIELDS),
+        json_schema_extra=field_meta(
+            structure=COMMENT_DATA_FIELDS,
+            max_items=len(COMMENT_DATA_FIELDS),
+        ),
     )
 
 

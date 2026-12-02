@@ -414,3 +414,82 @@ def test_change_email(
     # Несуществующий пользователь отклоняется так же, как неверный пароль.
     status = backend.change_email(session, PASSWORD, "x@test.test", "nobody")
     assert_error_status(status, ErrorType.Forbidden, "Incorrect password")
+
+
+def test_requested_data_deduplicates_sql_queries(
+    session: Session,
+    add_user: Callable[[str], str],
+) -> None:
+    add_user("frog")
+    article_id = article.post(session, "Title", {"blocks": []}, "frog", {})
+    _, comment_id = comment.add(session, article_id, -1, "hello", "frog")
+    assert comment_id is not None
+
+    queries: list[int] = []
+
+    def count_query(*_args: object) -> None:
+        queries.append(1)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", count_query)
+    try:
+        # Проверка get_user_data: повторы в requested_data не умножают SQL-запросы.
+        status_single, data_single = backend.get_user_data(
+            session, "frog", ["rating", "creation_date"]
+        )
+        queries_single = len(queries)
+        queries.clear()
+
+        status_dup, data_dup = backend.get_user_data(
+            session, "frog", ["rating", "creation_date", "rating", "rating"]
+        )
+        queries_dup = len(queries)
+        queries.clear()
+
+        assert not status_single.is_error
+        assert not status_dup.is_error
+        assert data_dup == data_single
+        assert data_dup is not None
+        assert list(data_dup.keys()) == ["rating", "creation_date"]
+        assert queries_dup == queries_single
+
+        # Проверка get_article_data: повторы в requested_data не умножают SQL-запросы.
+        status_single, data_single = backend.get_article_data(
+            session, article_id, "frog", ["rating", "likes"]
+        )
+        queries_single = len(queries)
+        queries.clear()
+
+        status_dup, data_dup = backend.get_article_data(
+            session, article_id, "frog", ["rating", "likes", "rating", "likes"]
+        )
+        queries_dup = len(queries)
+        queries.clear()
+
+        assert not status_single.is_error
+        assert not status_dup.is_error
+        assert data_dup == data_single
+        assert data_dup is not None
+        assert list(data_dup.keys()) == ["rating", "likes"]
+        assert queries_dup == queries_single
+
+        # Проверка get_comment_data: повторы в requested_data не умножают SQL-запросы.
+        status_single, data_single = backend.get_comment_data(
+            session, comment_id, "frog", ["rating", "likes"]
+        )
+        queries_single = len(queries)
+        queries.clear()
+
+        status_dup, data_dup = backend.get_comment_data(
+            session, comment_id, "frog", ["rating", "likes", "rating", "rating"]
+        )
+        queries_dup = len(queries)
+    finally:
+        event.remove(bind, "before_cursor_execute", count_query)
+
+    assert not status_single.is_error
+    assert not status_dup.is_error
+    assert data_dup == data_single
+    assert data_dup is not None
+    assert list(data_dup.keys()) == ["rating", "likes"]
+    assert queries_dup == queries_single
