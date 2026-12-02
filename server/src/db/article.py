@@ -56,8 +56,9 @@ def post(
     article = scheme.Article(
         title=title,
         # ensure_ascii=False: иначе каждая русская буква хранилась бы как \uXXXX и
-        # занимала 6 байт вместо 2.
-        body=json.dumps(body, ensure_ascii=False),
+        # занимала 6 байт вместо 2. allow_nan=False: запрещаем невалидный для
+        # JSON.parse() в браузерах NaN/Infinity на уровне сериализации в БД.
+        body=json.dumps(body, ensure_ascii=False, allow_nan=False),
         author_username=author,
         creation_date=round(time.time() * 1000),
     )
@@ -66,7 +67,7 @@ def post(
     session.add(
         scheme.ArticlePreview(
             article_id=article.id,
-            preview_content=json.dumps(preview, ensure_ascii=False),
+            preview_content=json.dumps(preview, ensure_ascii=False, allow_nan=False),
         )
     )
     session.flush()

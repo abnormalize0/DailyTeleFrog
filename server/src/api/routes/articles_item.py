@@ -101,7 +101,7 @@ def _dump_comment_tree_json(raw_roots: object) -> str:
         ).model_dump(mode="json", exclude_unset=True)
         dumped.pop("answers")
         # Убираем закрывающую `}` и дописываем `"answers":[` для детей из стека.
-        node_head = json.dumps(dumped, ensure_ascii=False)[:-1]
+        node_head = json.dumps(dumped, ensure_ascii=False, allow_nan=False)[:-1]
         parts.append(f'{node_head},"answers":[')
         stack.append("]}")
         _push_comment_level(stack, raw_answers)
@@ -176,7 +176,9 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
         article_body = response_body["article"]
         article_body.pop("comments")
         comments_json = _dump_comment_tree_json(article["comments"])
-        article_head = json.dumps(article_body, ensure_ascii=False)[:-1]
+        article_head = json.dumps(article_body, ensure_ascii=False, allow_nan=False)[
+            :-1
+        ]
         payload_json = f'{{"article":{article_head},"comments":{comments_json}}}}}'
         return Response(payload_json, status=200, content_type="application/json")
 

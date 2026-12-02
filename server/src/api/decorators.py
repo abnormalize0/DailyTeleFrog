@@ -77,9 +77,15 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
         logger = logging.getLogger(config.log_server_api.path)
         logger.info(f"Got request {func_name}")
         # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
-        # parse_body клиент получит 500 от safe_api.
-        body = request.get_json(silent=True)
-        logger.info(f"Body: {_redact_body(body) if body is not None else 'Empty'}")
+        # parse_body клиент получит 500 от safe_api. На экстремально глубоком
+        # JSON `get_json` или `repr` тоже могут поднять RecursionError — не даём
+        # декоратору логирования уронить запрос до валидации в parse_body.
+        try:
+            body = request.get_json(silent=True)
+            body_log = f"{_redact_body(body) if body is not None else 'Empty'}"
+        except RecursionError:
+            body_log = "<too deeply nested>"
+        logger.info(f"Body: {body_log}")
         logger.info(f"Query: {request.args.to_dict(flat=False)}")
         logger.info(f"Headers: {_redact_headers(request.headers)}")
         # Приводим нативный возврат Flask (dict, кортеж со статусом/заголовками)

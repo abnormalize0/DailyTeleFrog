@@ -8,10 +8,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import json
+import math
 import re
 import unicodedata
 
 from flask import request
+
+# Максимальная глубина вложенности JSON-структур (dict/list) на входе API.
+# 64 уровней с запасом хватает для любых блоков редактора статей, но при этом
+# гарантированно ниже лимитов рекурсии `pydantic_core` (~128–255) и `json.dumps`
+# в Python, поэтому принятый JSON безопасно сериализуется в БД и при отдаче.
+MAX_JSON_DEPTH = 64
 
 _BLANK_CATEGORIES = {"Zs", "Zl", "Zp", "Cc", "Cf"}
 _INVISIBLE_CHARS = (
@@ -24,31 +31,80 @@ _INVISIBLE_CHARS = (
 def stored_size(value: object) -> int:
     """Считает размер значения в байтах в том виде, в каком оно попадёт в БД."""
     stored = (
-        json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value)
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+        if isinstance(value, dict)
+        else str(value)
     )
     return len(stored.encode("utf8"))
 
 
 def _contains_nul(value: object) -> bool:
-    """Проверяет наличие NUL-байта (`\\x00`) в значении и его вложенных элементах."""
-    if isinstance(value, str):
-        return "\x00" in value
-    if isinstance(value, list):
-        return any(_contains_nul(item) for item in value)
-    if isinstance(value, dict):
-        return any(
-            _contains_nul(key) or _contains_nul(item) for key, item in value.items()
-        )
+    """Итеративно проверяет наличие NUL-байта (`\\x00`) в значении и его элементах."""
+    # Явный стек вместо рекурсии: глубоко вложенный JSON от клиента не должен
+    # приводить к 500 RecursionError.
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if "\x00" in current:
+                return True
+        elif isinstance(current, list):
+            stack.extend(current)
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                stack.append(key)
+                stack.append(item)
+    return False
+
+
+def exceeds_max_depth(value: object, max_depth: int = MAX_JSON_DEPTH) -> bool:
+    """Итеративно проверяет, превышает ли вложенность контейнеров `max_depth`."""
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, list):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                return True
+            for item in current:
+                if isinstance(item, list | dict):
+                    stack.append((item, next_depth))
+        elif isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                return True
+            for item in current.values():
+                if isinstance(item, list | dict):
+                    stack.append((item, next_depth))
+    return False
+
+
+def contains_non_finite_float(value: object) -> bool:
+    """Итеративно проверяет наличие `NaN`, `Infinity` или `-Infinity` в структуре."""
+    # Стандарт JSON (RFC 8259) и `JSON.parse()` в браузерах не допускают
+    # non-finite float, но `json.loads` в Python принимает их по умолчанию.
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, float):
+            if not math.isfinite(current):
+                return True
+        elif isinstance(current, list):
+            stack.extend(current)
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                stack.append(key)
+                stack.append(item)
     return False
 
 
 def is_valid_text(value: object) -> bool:
-    """Проверяет отсутствие NUL-байт и корректность кодирования в UTF-8."""
-    if _contains_nul(value):
+    """Проверяет отсутствие NUL-байт, non-finite float и корректность UTF-8."""
+    if _contains_nul(value) or contains_non_finite_float(value):
         return False
     try:
-        json.dumps(value, ensure_ascii=False).encode("utf8")
-    except UnicodeEncodeError:
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf8")
+    except (UnicodeEncodeError, ValueError, RecursionError):
         return False
     return True
 
@@ -84,7 +140,10 @@ def unexpected_body_errors() -> list[dict[str, str]]:
     """Возвращает ошибки для тела запроса, когда метод не принимает тело."""
     if not request.get_data():
         return []
-    body = request.get_json(silent=True)
+    try:
+        body = request.get_json(silent=True)
+    except RecursionError:
+        return [{"pointer": "", "detail": "request body is not allowed"}]
     if isinstance(body, dict) and body:
         return [unknown_field_error(str(key)) for key in body]
     return [{"pointer": "", "detail": "request body is not allowed"}]

@@ -14,7 +14,10 @@ from pydantic.fields import FieldInfo
 from .. import request_status
 from .errors import problem_response
 from .text_rules import (
+    MAX_JSON_DEPTH,
     check_field_limits,
+    contains_non_finite_float,
+    exceeds_max_depth,
     is_valid_text,
     unexpected_body_errors,
     unknown_field_error,
@@ -124,6 +127,15 @@ def _validate_single_field(
     expected_type = _BUILTIN_TYPES.get(type_name)
     if expected_type is not None and type(value) is not expected_type:
         return {"pointer": pointer, "detail": f"must be {type_name}"}
+    # Проверяем глубину до `is_valid_text` / `stored_size` / `model_validate`,
+    # чтобы глубоко вложенный JSON не уронил `json.dumps` или `pydantic_core`.
+    if exceeds_max_depth(value):
+        return {
+            "pointer": pointer,
+            "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
+        }
+    if contains_non_finite_float(value):
+        return {"pointer": pointer, "detail": "must not contain NaN or Infinity"}
     if not is_valid_text(value):
         return {"pointer": pointer, "detail": "must be valid Unicode text"}
     extra = _field_extra(field_info)
@@ -213,12 +225,31 @@ def validate_model(
         parsed = model_cls.model_validate(data)
     except ValidationError as exc:
         return None, _map_pydantic_error(model_cls, exc)
+    except RecursionError:
+        return None, [
+            {
+                "pointer": "",
+                "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
+            }
+        ]
     return parsed, []
 
 
 def parse_body(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]:
     """Читает JSON-тело запроса, валидирует его и возвращает типизированную модель."""
-    body = request.get_json(silent=True)
+    try:
+        body = request.get_json(silent=True)
+    except RecursionError:
+        return None, error_response(
+            request_status.ErrorType.InvalidParameters,
+            "Wrong request parameters structure",
+            errors=[
+                {
+                    "pointer": "",
+                    "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
+                }
+            ],
+        )
     if not isinstance(body, dict):
         return None, error_response(
             request_status.ErrorType.BadRequest,

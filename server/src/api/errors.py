@@ -68,7 +68,7 @@ def problem_response(status: Status) -> Response:
         raise ValueError("OK status does not have Problem Details")
     _, _, http_code = ERROR_HTTP_MAP[status.error_type]
     return Response(
-        json.dumps(body),
+        json.dumps(body, allow_nan=False),
         status=http_code,
         mimetype="application/problem+json",
     )

@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 import json
 
 from flask import Flask, Response, request
+from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
@@ -27,7 +28,18 @@ from .validation import (
     require_no_params,
 )
 
+
+class _StrictJSONProvider(DefaultJSONProvider):
+    """Запрещает сериализацию `NaN`/`Infinity` в HTTP-ответах Flask."""
+
+    def dumps(self, obj: object, **kwargs: object) -> str:
+        """Сериализует объект в строгий JSON по RFC 8259 (`allow_nan=False`)."""
+        kwargs.setdefault("allow_nan", False)
+        return super().dumps(obj, **kwargs)
+
+
 app = Flask(__name__)
+app.json = _StrictJSONProvider(app)
 cors = CORS(app)
 
 # Устанавливается run_server() (см. api.py) перед запуском сервера.
@@ -45,7 +57,8 @@ def handle_http_exception(error: HTTPException) -> WerkzeugResponse:
             "title": error.name,
             "status": error.code,
             "detail": error.description,
-        }
+        },
+        allow_nan=False,
     )
     response.content_type = "application/problem+json"
     return response

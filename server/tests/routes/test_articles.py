@@ -626,3 +626,50 @@ def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
         headers=auth_headers(reader_token),
     )
     assert article_id in _page_ids(answer)
+
+
+def test_articles_post_rejects_deeply_nested_json(add_user) -> None:
+    """Глубоко вложенный JSON в body должен возвращать 422, а не 500 RecursionError."""
+    _, _, _, _, access_token, _ = add_user()
+    headers = {**auth_headers(access_token), "Content-Type": "application/json"}
+
+    for depth in (100, 500, 1500):
+        nested = '{"a":' * depth + "1" + "}" * depth
+        payload = '{"title":"nested","body":' + nested + ',"preview":{"p":1}}'
+        answer = requests.post(
+            LOCALHOST + ENDPOINT,
+            data=payload.encode("utf-8"),
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_error(answer, "validation", "Wrong request parameters structure")
+
+
+def test_articles_post_rejects_non_finite_floats(add_user) -> None:
+    """NaN/Infinity/-Infinity в body и preview должны отклоняться с 422."""
+    _, _, _, _, access_token, _ = add_user()
+    headers = {**auth_headers(access_token), "Content-Type": "application/json"}
+
+    articles_before = len(_page_ids(_get_articles({"indexes": 0})))
+
+    for token in ("NaN", "Infinity", "-Infinity"):
+        for field in ("body", "preview"):
+            body_json = f'{{"val": [{token}]}}' if field == "body" else '{"ok": 1}'
+            preview_json = f'{{"val": {token}}}' if field == "preview" else '{"ok": 1}'
+            payload = (
+                f'{{"title": "nan_test", "body": {body_json}, '
+                f'"preview": {preview_json}}}'
+            )
+            answer = requests.post(
+                LOCALHOST + ENDPOINT,
+                data=payload.encode("utf-8"),
+                headers=headers,
+                timeout=REQUEST_TIMEOUT_S,
+            )
+            assert_error(answer, "validation", "Wrong request parameters structure")
+            assert answer.json()["errors"] == [
+                {"pointer": f"/{field}", "detail": "must not contain NaN or Infinity"}
+            ]
+
+    articles_after = len(_page_ids(_get_articles({"indexes": 0})))
+    assert articles_after == articles_before
