@@ -23,3 +23,18 @@ date: 2026-12-02
 - Все 3 AST-проверки и их unit-тесты добавлены и подключены в `quality/quality_gate.py`.
 - Строки 24 и 27 в `REJECT_LOG.md` переведены в `escalated -> ...`.
 - `make verify` и полный `make test` проходят без ошибок.
+
+
+## Итог
+
+- **Ветка:** `issue-0080-escalate-db-concurrency-reject-log`
+- **Что сделано:**
+  - Добавлен модуль `quality/concurrency_checks.py` с функцией `collect_concurrency_findings()` и подключён в `quality/quality_gate.py` (`check_strict_tools`, тег `[db-concurrency]`):
+    1. Проверка критичных auth/account-роутов в `src/api/routes/` (`revoke_all_tokens`, `revoke_refresh_token`, `revoke_access_token`, `backend.logout`, `backend.delete_user`, `backend.change_password`, `backend.change_email` с `require_auth(...)`) на обязательный `lock_user=True`, корректную распаковку `(username, auth_error)` и вызов `<session>.rollback()` до любого прямого или вложенного `return` во всех ветках ошибки авторизации.
+    2. Проверка `src/backend.py` на обязательный безусловный вызов `rows.lock_user_and_targets(...)` до самого раннего цикла или comprehension, обновляющего связи `user.sub_user` / `user.block_user` (включая обращения через локальные контейнеры и вложенные функции).
+  - Усилен `quality/weak_test_checks.py` (`collect_weak_test_findings()`): добавлен потоко-чувствительный учёт локальных алиасов `.status_code` (`Assign`, `AnnAssign`, `NamedExpr`, распаковка кортежей/списков, цепочки алиасов) со сбросом при переприсваивании и корректным перекрытием во вложенных функциях.
+  - Написаны позитивные и негативные unit-тесты в `quality/tests/test_concurrency_checks.py` (8 тестов).
+  - В `REJECT_LOG.md` строки 24 и 27 переведены из `open` в `escalated -> ...` с явной фиксацией границ статического AST-анализа; по итогам ревью (`REJECT`) добавлена строка в `REJECT_LOG.md` и устранены все 4 `MAJOR` и 1 `MINOR`.
+- **Причины и решения:**
+  - Статический AST-анализ не формализует произвольные графы блокировок и TOCTOU на новых таблицах, поэтому в `quality/concurrency_checks.py` зафиксированы детерминированные инварианты на известных критичных паттернах, а общий анализ конкурентности остаётся за `_run_ordered_race` и ручным ревью.
+  - Потоко-чувствительный обход операторов в `quality/weak_test_checks.py` выбран вместо потоко-нечувствительного fixed-point, чтобы исключить ложные срабатывания при переиспользовании имени переменной в тестах и при этом ловить `assert (code := resp.status_code) in (...)`.

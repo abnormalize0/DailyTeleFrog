@@ -149,6 +149,6 @@
 - [0060](0060-forbid-ignored-wait-helper-result.md) — Запретить игнорирование возвращаемого результата `wait_for_*` в тестах (`tests/routes/test_concurrency.py` + `quality/weak_test_checks.py`).
 - ~~[0077](done/0077-expand-e2e-concurrency-and-soft-delete-tests.md) — Расширить e2e-тесты гонок, `soft-delete` и безопасности аккаунта (`tests/routes/`).~~ *(выполнено)*
 - ~~[0078](done/0078-guard-all-test-helper-modules.md) — Распространить `guard.py` на все вспомогательные модули в `tests/` и исключить `src/conftest.py` из `src` (`quality/`).~~ *(выполнено)*
-- [0080](0080-escalate-db-concurrency-reject-log.md) — Эскалировать открытые записи `db-concurrency` из `REJECT_LOG.md` в детерминированные AST-проверки (`quality/` + `REJECT_LOG.md`).
+- ~~[0080](done/0080-escalate-db-concurrency-reject-log.md) — Эскалировать открытые записи `db-concurrency` из `REJECT_LOG.md` в детерминированные AST-проверки (`quality/` + `REJECT_LOG.md`).~~ *(выполнено)*
 
 > **После каждой задачи из этого списка:** обновить `quality/quality_baseline.json` (`.venv/bin/python quality/quality_gate.py --write-baseline`) и [QUALITY_DEBT.md](../QUALITY_DEBT.md) с согласованным `ALLOW_PROTECTED_PATHS=server/quality/quality_baseline.json make verify` (принцип zero-growth: долг может только уменьшаться).

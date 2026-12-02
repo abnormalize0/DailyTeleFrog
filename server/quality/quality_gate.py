@@ -13,6 +13,7 @@ import shutil
 import sys
 import tokenize
 
+from concurrency_checks import collect_concurrency_findings
 from cycle_check import find_import_cycles
 from quality_checks import (
     MAX_FILE_LINES,
@@ -164,6 +165,9 @@ def check_strict_tools(python_bin: str) -> list[str]:
 
     for weak in collect_weak_test_findings():
         errors.append(f"[weak-tests] {weak}")
+
+    for finding in collect_concurrency_findings():
+        errors.append(f"[db-concurrency] {finding}")
 
     return errors
 

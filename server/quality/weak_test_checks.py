@@ -1,5 +1,6 @@
 """
 AST-проверки качества тестов: отлов неоднозначных проверок HTTP-статуса
+(включая локальные алиасы `.status_code` и walrus-выражения)
 и молчаливого (включая неявный) возврата `None` в хелперах ожидания.
 """
 
@@ -30,19 +31,25 @@ def _iter_test_files(root: Path) -> list[Path]:
     return sorted(files)
 
 
-def _is_status_code_attr(node: ast.AST) -> bool:
-    """Проверяет, является ли узел обращением к атрибуту `.status_code`."""
-    return isinstance(node, ast.Attribute) and node.attr == "status_code"
+def _is_status_code_expr(node: ast.AST, status_vars: set[str]) -> bool:
+    """Проверяет, является ли узел `.status_code`, walrus или алиасом статуса."""
+    if isinstance(node, ast.Attribute) and node.attr == "status_code":
+        return True
+    if isinstance(node, ast.Name) and node.id in status_vars:
+        return True
+    if isinstance(node, ast.NamedExpr):
+        return _is_status_code_expr(node.value, status_vars)
+    return False
 
 
-def _is_status_code_eq(node: ast.AST) -> bool:
-    """Проверяет сравнение `.status_code == ...` в любом порядке операндов."""
+def _is_status_code_eq(node: ast.AST, status_vars: set[str]) -> bool:
+    """Проверяет сравнение статуса `== ...` в любом порядке операндов."""
     if not isinstance(node, ast.Compare):
         return False
     if not any(isinstance(op, ast.Eq) for op in node.ops):
         return False
-    return _is_status_code_attr(node.left) or any(
-        _is_status_code_attr(comp) for comp in node.comparators
+    return _is_status_code_expr(node.left, status_vars) or any(
+        _is_status_code_expr(comp, status_vars) for comp in node.comparators
     )
 
 
@@ -57,13 +64,17 @@ def _collect_or_terms(node: ast.BoolOp) -> list[ast.expr]:
     return terms
 
 
-def _check_weak_assert(node: ast.Assert, rel_path: str) -> list[str]:
+def _check_weak_assert(
+    node: ast.Assert,
+    rel_path: str,
+    status_vars: set[str],
+) -> list[str]:
     """Ищет неоднозначные проверки HTTP-статуса (`in`/`or`) внутри `assert`."""
     findings: list[str] = []
     for sub in ast.walk(node.test):
         if (
             isinstance(sub, ast.Compare)
-            and _is_status_code_attr(sub.left)
+            and _is_status_code_expr(sub.left, status_vars)
             and any(isinstance(op, ast.In) for op in sub.ops)
         ):
             findings.append(
@@ -72,12 +83,75 @@ def _check_weak_assert(node: ast.Assert, rel_path: str) -> list[str]:
         elif (
             isinstance(sub, ast.BoolOp)
             and isinstance(sub.op, ast.Or)
-            and sum(1 for val in _collect_or_terms(sub) if _is_status_code_eq(val)) >= 2
+            and sum(
+                1
+                for val in _collect_or_terms(sub)
+                if _is_status_code_eq(val, status_vars)
+            )
+            >= 2
         ):
             findings.append(
                 f"{rel_path}:{node.lineno}: слабый assert status_code == ... or ..."
             )
     return list(dict.fromkeys(findings))
+
+
+def _update_alias_target(
+    target: ast.AST,
+    value: ast.AST,
+    status_vars: set[str],
+) -> None:
+    """Обновляет множество алиасов при присваивании (добавляет или сбрасывает)."""
+    if isinstance(target, ast.Name):
+        if _is_status_code_expr(value, status_vars):
+            status_vars.add(target.id)
+        else:
+            # Переприсваивание другим значением снимает статус с имени переменной.
+            status_vars.discard(target.id)
+        return
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if isinstance(value, (ast.Tuple, ast.List)) and len(target.elts) == len(
+            value.elts
+        ):
+            for sub_t, sub_v in zip(target.elts, value.elts, strict=True):
+                _update_alias_target(sub_t, sub_v, status_vars)
+        else:
+            for sub_t in target.elts:
+                if isinstance(sub_t, ast.Name):
+                    status_vars.discard(sub_t.id)
+
+
+def _apply_walrus_in_expr(expr: ast.AST, status_vars: set[str]) -> None:
+    """Обновляет `status_vars` по `:=` внутри выражения (например, `if (c := ...):`)."""
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.NamedExpr):
+            _update_alias_target(sub.target, sub.value, status_vars)
+
+
+def _extract_local_bindings(
+    func_node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    """Собирает имена параметров и локально присваиваемых переменных функции."""
+    names = {
+        a.arg
+        for a in (
+            *func_node.args.posonlyargs,
+            *func_node.args.args,
+            *func_node.args.kwonlyargs,
+        )
+    }
+    if func_node.args.vararg:
+        names.add(func_node.args.vararg.arg)
+    if func_node.args.kwarg:
+        names.add(func_node.args.kwarg.arg)
+    for child in ast.walk(func_node):
+        if child is func_node:
+            continue
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            names.add(child.id)
+    return names
 
 
 def _iter_func_returns(node: ast.AST) -> list[ast.Return]:
@@ -184,6 +258,63 @@ def _check_wait_helper(
     return None
 
 
+def _walk_stmt_blocks(
+    stmt: ast.stmt,
+    rel_path: str,
+    status_vars: set[str],
+    findings: list[str],
+) -> None:
+    """Обходит вложенные блоки составного оператора (if/for/with/try)."""
+    if isinstance(stmt, ast.If):
+        _apply_walrus_in_expr(stmt.test, status_vars)
+        _walk_statements(stmt.body, rel_path, set(status_vars), findings)
+        _walk_statements(stmt.orelse, rel_path, set(status_vars), findings)
+    elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+        _walk_statements(stmt.body, rel_path, status_vars, findings)
+        _walk_statements(stmt.orelse, rel_path, status_vars, findings)
+    elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+        for item in stmt.items:
+            _apply_walrus_in_expr(item.context_expr, status_vars)
+        _walk_statements(stmt.body, rel_path, status_vars, findings)
+    elif isinstance(stmt, ast.Try):
+        _walk_statements(stmt.body, rel_path, status_vars, findings)
+        for handler in stmt.handlers:
+            _walk_statements(handler.body, rel_path, status_vars, findings)
+        _walk_statements(stmt.orelse, rel_path, status_vars, findings)
+        _walk_statements(stmt.finalbody, rel_path, status_vars, findings)
+
+
+def _walk_statements(
+    stmts: list[ast.stmt],
+    rel_path: str,
+    status_vars: set[str],
+    findings: list[str],
+) -> None:
+    """Последовательно обходит операторы, поддерживая актуальный набор алиасов."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Assign):
+            _apply_walrus_in_expr(stmt.value, status_vars)
+            for target in stmt.targets:
+                _update_alias_target(target, stmt.value, status_vars)
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            _apply_walrus_in_expr(stmt.value, status_vars)
+            _update_alias_target(stmt.target, stmt.value, status_vars)
+        elif isinstance(stmt, ast.Assert):
+            findings.extend(_check_weak_assert(stmt, rel_path, status_vars))
+            _apply_walrus_in_expr(stmt.test, status_vars)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            msg = _check_wait_helper(stmt, rel_path)
+            if msg:
+                findings.append(msg)
+            inner_vars = status_vars - _extract_local_bindings(stmt)
+            _walk_statements(stmt.body, rel_path, inner_vars, findings)
+        elif isinstance(stmt, ast.ClassDef):
+            _walk_statements(stmt.body, rel_path, set(status_vars), findings)
+        else:
+            _apply_walrus_in_expr(stmt, status_vars)
+            _walk_stmt_blocks(stmt, rel_path, status_vars, findings)
+
+
 def collect_weak_test_findings(server_root: Path | None = None) -> list[str]:
     """Ищет слабые проверки статуса и молчаливый `None` в хелперах ожидания.
 
@@ -198,11 +329,5 @@ def collect_weak_test_findings(server_root: Path | None = None) -> list[str]:
     for path in _iter_test_files(root):
         rel_path = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel_path)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assert):
-                findings.extend(_check_weak_assert(node, rel_path))
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                msg = _check_wait_helper(node, rel_path)
-                if msg:
-                    findings.append(msg)
+        _walk_statements(tree.body, rel_path, set(), findings)
     return findings
