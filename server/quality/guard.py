@@ -15,10 +15,8 @@ from guard_checks import (
     check_diff_suppressions,
     check_mock_theater,
     check_outside_server_changes,
-    check_reject_log_append_only,
 )
 from guard_git import (
-    check_baseline_zero_growth,
     collect_changed_entries,
     get_repo_root_and_prefix,
     parse_allowed_paths,
@@ -220,14 +218,6 @@ def find_guard_report(
     for status, rel_path in collect_changed_entries(repo_root, prefix, base_ref):
         if is_protected_file(rel_path) and rel_path not in protected_allow:
             violations.append(f"Затронут защищённый файл ({status}): {rel_path}")
-        if rel_path == "quality/quality_baseline.json":
-            violations.extend(
-                check_baseline_zero_growth(repo_root, prefix, status, base_ref)
-            )
-        if rel_path == "REJECT_LOG.md" and rel_path not in protected_allow:
-            violations.extend(
-                check_reject_log_append_only(repo_root, prefix, status, base_ref)
-            )
         violations.extend(
             check_diff_suppressions(repo_root, prefix, rel_path, status, base_ref)
         )

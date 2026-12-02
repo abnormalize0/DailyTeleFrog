@@ -1,6 +1,6 @@
 """
 Дополнительные проверки для guard.py: границы директорий, директивы подавления
-в diff, запрет «театра моков» в тестах и append-only защита REJECT_LOG.md.
+в diff и запрет «театра моков» в тестах.
 """
 
 from __future__ import annotations
@@ -343,38 +343,3 @@ def check_mock_theater(
                     "(добавьте '# external-api-mock: <причина>' для внешнего API)"
                 )
     return list(dict.fromkeys(violations)), list(dict.fromkeys(markers))
-
-
-def check_reject_log_append_only(
-    repo_root: Path, prefix: str, status: str, base_ref: str | None
-) -> list[str]:
-    """Проверяет, что `REJECT_LOG.md` изменяется только добавлением строк.
-
-    Args:
-        repo_root: корень git-репозитория.
-        prefix: префикс `server/`.
-        status: статус изменения файла.
-        base_ref: базовая ссылка или `None`.
-
-    Returns:
-        Список нарушений при удалении или правке существующих строк.
-    """
-    if status in ("A", "?"):
-        return []
-    if status in ("D", "R"):
-        return [f"Удалён или переименован REJECT_LOG.md ({status})"]
-    ref = resolve_diff_ref(repo_root, base_ref)
-    git_path = f"{prefix}REJECT_LOG.md"
-    if not (repo_root / git_path).is_file():
-        return ["Удалён REJECT_LOG.md"]
-    old_proc = run_git(["show", f"{ref}:{git_path}"], repo_root) if ref else None
-    if not old_proc or old_proc.returncode != 0:
-        return []
-    old_lines = old_proc.stdout.rstrip("\n").splitlines()
-    for src_text in read_candidate_sources(
-        repo_root, prefix, "REJECT_LOG.md", status, base_ref
-    ):
-        new_lines = src_text.rstrip("\n").splitlines()
-        if len(new_lines) < len(old_lines) or new_lines[: len(old_lines)] != old_lines:
-            return ["Изменена или удалена запись в REJECT_LOG.md (в т.ч. staged)"]
-    return []

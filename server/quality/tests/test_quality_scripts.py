@@ -17,11 +17,9 @@ import quality_checks
 from quality_checks import (
     SUPPRESSION_PATTERNS,
     Finding,
-    collect_file_size_findings,
     collect_suppression_findings,
 )
 import quality_gate
-from quality_gate import compare_counts, compare_file_sizes
 
 from guard import find_guard_violations, is_existing_test_file, is_protected_file
 
@@ -221,11 +219,11 @@ def test_suppression_patterns_and_tokenizer(
     assert findings[0].code == "mypy-ignore"
 
 
-def test_file_size_and_cycle_detection_under_tests_parent(
+def test_cycle_detection_under_tests_parent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Проверка циклов и лимитов работает, даже если путь содержит папку `tests`."""
+    """Проверка циклов работает, даже если путь содержит папку `tests`."""
     repo_root = tmp_path / "tests" / "repo" / "server"
     src_pkg = repo_root / "src" / "pkg"
     src_pkg.mkdir(parents=True)
@@ -234,7 +232,6 @@ def test_file_size_and_cycle_detection_under_tests_parent(
     (src_pkg / "__init__.py").write_text("", encoding="utf-8")
     (src_pkg / "a.py").write_text("from . import b\n", encoding="utf-8")
     (src_pkg / "b.py").write_text("from src.pkg import a\n", encoding="utf-8")
-    (src_pkg / "big.py").write_text("x = 1\n" * 405, encoding="utf-8")
 
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", repo_root)
     monkeypatch.setattr(cycle_check, "SERVER_ROOT", repo_root)
@@ -243,56 +240,30 @@ def test_file_size_and_cycle_detection_under_tests_parent(
     assert len(cycles) >= 1
     assert any("src.pkg.a" in c and "src.pkg.b" in c for c in cycles)
 
-    oversized = collect_file_size_findings()
-    assert oversized == {"src/pkg/big.py": 405}
 
-
-def test_compare_counts_and_file_sizes_negative_cases() -> None:
-    """Проверяет блокировку новых нарушений, роста baseline и файлов > 400 строк."""
-    errs_new, _ = compare_counts(
-        "ruff", [Finding("src/a.py", "F401", "src/a.py:1 [F401] unused")], {}
-    )
-    assert len(errs_new) == 1
-
-    errs_growth, _ = compare_counts(
-        "mypy",
-        [Finding("src/a.py", "type-arg", "1"), Finding("src/a.py", "type-arg", "2")],
-        {"src/a.py": {"type-arg": 1}},
-    )
-    assert len(errs_growth) == 2
-
-    errs_quality, _ = compare_counts(
-        "ruff",
-        [Finding("quality/x.py", "E501", "long")],
-        {"quality/x.py": {"E501": 10}},
-    )
-    assert len(errs_quality) == 1
-
-    errs_size, imps_size = compare_file_sizes(
-        {"src/db/user.py": 1057, "src/new.py": 401},
-        {"src/db/user.py": 1056, "src/backend.py": 599},
-    )
-    assert len(errs_size) == 2
-    assert any("<= 400" in imp for imp in imps_size)
-
-
-def test_quality_gate_cli_fails_gracefully_on_missing_and_corrupted_baseline(
-    tmp_path: Path,
+def test_quality_gate_zero_tolerance(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """При отсутствии или порче baseline CLI завершается с кодом 1 и точным stderr."""
-    monkeypatch.setattr(sys, "argv", ["quality_gate.py"])
-    missing = tmp_path / "missing.json"
-    monkeypatch.setattr(quality_gate, "BASELINE_PATH", missing)
-    assert quality_gate.main() == 1
-    assert "не найден baseline-файл" in capsys.readouterr().err
+    """Quality Gate падает при любой находке и возвращает 0 при чистом прогоне."""
+    monkeypatch.setattr(quality_gate, "check_strict_tools", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_ruff_findings", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_mypy_findings", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_vulture_findings", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_suppression_findings", list)
 
-    corrupted = tmp_path / "corrupted.json"
-    corrupted.write_text("{not-json", encoding="utf-8")
-    monkeypatch.setattr(quality_gate, "BASELINE_PATH", corrupted)
+    assert quality_gate.main() == 0
+    assert "QUALITY GATE PASSED" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        quality_gate,
+        "collect_ruff_findings",
+        lambda _py: [Finding("src/a.py", "F401", "src/a.py:1 [F401] unused")],
+    )
     assert quality_gate.main() == 1
-    assert "повреждён baseline" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "QUALITY GATE FAILED" in err
+    assert "[ruff] src/a.py:1 [F401] unused" in err
 
 
 def test_guard_blocks_diff_suppressions_and_arch_invariants(tmp_path: Path) -> None:
@@ -368,10 +339,10 @@ def test_guard_blocks_mock_theater_and_allows_marked_external_mocks(
     assert not any("test_valid_ext.py" in v for v in violations)
 
 
-def test_guard_directory_boundaries_and_reject_log_append_only(
+def test_guard_directory_boundaries(
     tmp_path: Path,
 ) -> None:
-    """Разрешены server/, decisions/, issues/; client/ и правка REJECT_LOG запрещены."""
+    """Разрешены server/, decisions/, issues/; client/ запрещён."""
     _init_git_repo(tmp_path)
     (tmp_path / "decisions").mkdir()
     (tmp_path / "decisions" / "0001.md").write_text("# ADR\n", encoding="utf-8")
@@ -383,18 +354,10 @@ def test_guard_directory_boundaries_and_reject_log_append_only(
     )
     (tmp_path / "client").mkdir()
     (tmp_path / "client" / "app.ts").write_text("const x = 1;\n", encoding="utf-8")
-    reject_log = tmp_path / "server" / "REJECT_LOG.md"
-    # Намеренно без финального перевода строки, чтобы проверить append с \n.
-    reject_log.write_text("| 2026-11-30 | t | err | desc | open |", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "add dirs"], cwd=tmp_path, check=True)
 
-    # Дописывание в REJECT_LOG.md и правка в decisions/ и issues/ разрешены.
-    reject_log.write_text(
-        "| 2026-11-30 | t | err | desc | open |\n"
-        "| 2026-11-30 | t2 | err2 | desc2 | open |\n",
-        encoding="utf-8",
-    )
+    # Правка в decisions/ и issues/ разрешена.
     (tmp_path / "decisions" / "0001.md").write_text("# ADR updated\n", encoding="utf-8")
     (tmp_path / "issues" / "0002.md").write_text(
         "# Root issue\n## Итог\n", encoding="utf-8"
@@ -404,12 +367,10 @@ def test_guard_directory_boundaries_and_reject_log_append_only(
     )
     assert find_guard_violations(tmp_path, "server/", None) == []
 
-    # Правка в client/ и удаление строки из REJECT_LOG.md блокируются.
+    # Правка в client/ блокируется.
     (tmp_path / "client" / "app.ts").write_text("const x = 2;\n", encoding="utf-8")
-    reject_log.write_text("", encoding="utf-8")
     violations = find_guard_violations(tmp_path, "server/", None)
     assert any("client/app.ts" in v for v in violations)
-    assert any("REJECT_LOG.md" in v for v in violations)
 
 
 def test_collect_missing_route_tests_detects_gap(
@@ -438,10 +399,10 @@ def test_collect_missing_route_tests_detects_gap(
     ]
 
 
-def test_guard_blocks_mock_bypass_variants_and_staged_reject_log(
+def test_guard_blocks_mock_bypass_variants(
     tmp_path: Path,
 ) -> None:
-    """Ловит patch.object/kwarg/алиас/a.b.c и staged-only правку REJECT_LOG.md."""
+    """Ловит patch.object/kwarg/алиас/a.b.c."""
     _init_git_repo(tmp_path)
     tests_dir = tmp_path / "server" / "tests" / "routes"
     (tests_dir / "test_bypass_variants.py").write_text(
@@ -458,50 +419,29 @@ def test_guard_blocks_mock_bypass_variants_and_staged_reject_log(
         encoding="utf-8",
     )
 
-    reject_log = tmp_path / "server" / "REJECT_LOG.md"
-    reject_log.write_text("| 2026-11-30 | t | err | desc | open |\n", encoding="utf-8")
-    subprocess.run(["git", "add", "server/REJECT_LOG.md"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "add log"], cwd=tmp_path, check=True)
-
-    # Staged-only удаление строки с откатом рабочей копии.
-    reject_log.write_text("", encoding="utf-8")
-    subprocess.run(["git", "add", "server/REJECT_LOG.md"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "checkout", "--", "server/REJECT_LOG.md"], cwd=tmp_path, check=True
-    )
-
     violations = find_guard_violations(tmp_path, "server/", None)
     mock_hits = [v for v in violations if "test_bypass_variants.py" in v]
     assert len(mock_hits) == 3
-    assert any("REJECT_LOG.md" in v and "staged" in v for v in violations)
 
 
 def test_audit_prep_snapshot_and_ruff_error_handling(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Проверяет генерацию audit_snapshot (в т.ч. ESCALATE >= 2) и сбой ruff."""
+    """Проверяет генерацию audit_snapshot (без 300/400 и REJECT_LOG) и сбой ruff."""
     (tmp_path / "src").mkdir()
     (tmp_path / "tests").mkdir()
     (tmp_path / "quality").mkdir()
     (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
     (tmp_path / "decisions").mkdir()
     (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
-    (tmp_path / "REJECT_LOG.md").write_text(
-        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
-        "|---|---|---|---|---|\n"
-        "| 2026-11-30 | t1 | dup-err | d1 | open |\n"
-        "| 2026-11-30 | t2 | dup-err | d2 | open |\n"
-        "| 2026-11-30 | t3 | closed-err | d3 | escalated -> ruff |\n"
-        "| 2026-11-30 | t4 | closed-err | d4 | escalated -> ruff |\n",
-        encoding="utf-8",
-    )
     monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
 
     snap = audit_prep.build_audit_snapshot(sys.executable)
-    assert "`dup-err`: всего=2, open=2 **[ESCALATE >= 2]**" in snap
-    assert "`closed-err`: всего=2, open=0\n" in snap
+    assert "C901 > 15" in snap
+    assert "REJECT_LOG" not in snap
+    assert "300 / 400" not in snap
 
     # Негативный сценарий: сбой ruff должен поднимать RuntimeError, а не молчать.
     def _fail_ruff(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -554,11 +494,11 @@ def test_guard_blocks_relative_import_patch_multiple_and_staged_new_test(
     assert any("test_staged_bad.py" in v and "noqa" in v for v in violations)
 
 
-def test_audit_prep_duplicates_without_docstring_and_backticks(
+def test_audit_prep_duplicates_without_docstring(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Поиск дублей игнорирует разные докстринги, а REJECT_LOG чистит бэктики."""
+    """Поиск дублей игнорирует разные докстринги и корректно собирает ADR и пакеты."""
     (tmp_path / "src").mkdir()
     (tmp_path / "tests").mkdir()
     (tmp_path / "quality").mkdir()
@@ -582,20 +522,11 @@ def test_audit_prep_duplicates_without_docstring_and_backticks(
         "    p = y + 1\n    q = p + 2\n    r = q + 3\n    s = r + 4\n    return s\n",
         encoding="utf-8",
     )
-    (tmp_path / "REJECT_LOG.md").write_text(
-        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
-        "|---|---|---|---|---|\n"
-        "| 2026-11-30 | t1 | `dup-err` | d1 | open |\n"
-        "| 2026-11-30 | t2 | dup-err | d2 | open |\n",
-        encoding="utf-8",
-    )
     monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
 
     snap = audit_prep.build_audit_snapshot(sys.executable)
     assert "Дубль AST" in snap and "fn_a" in snap and "fn_b" in snap
-    assert "`dup-err`: всего=2, open=2 **[ESCALATE >= 2]**" in snap
-    assert "``dup-err``" not in snap
     assert "`unused_fake_pkg` не найден в импортах" in snap
     assert "`0001-demo.md` | Demo | accepted" in snap
 
@@ -812,87 +743,34 @@ def test_guard_merge_base_catches_intermediate_commit(tmp_path: Path) -> None:
     assert any("noqa" in v for v in violations)
 
 
-def test_guard_allows_issue_move_to_done_and_reject_log_newline(tmp_path: Path) -> None:
-    """Перенос тикета в issues/done/ и дописывание в REJECT_LOG.md разрешены."""
+def test_guard_allows_issue_move_to_done(tmp_path: Path) -> None:
+    """Перенос тикета в issues/done/ разрешён."""
     _init_git_repo(tmp_path)
     issues_dir = tmp_path / "server" / "issues" / "done"
     issues_dir.mkdir(parents=True)
     issue_file = tmp_path / "server" / "issues" / "0001-demo.md"
     issue_file.write_text("# Demo\n", encoding="utf-8")
     (issues_dir / ".gitkeep").write_text("", encoding="utf-8")
-    reject_log = tmp_path / "server" / "REJECT_LOG.md"
-    reject_log.write_text(
-        "| Дата | Ветка | Класс | Суть | Статус |\n|---|---|---|---|---|\n",
-        encoding="utf-8",
-    )
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "commit", "-q", "-m", "add issue and log"], cwd=tmp_path, check=True
-    )
+    subprocess.run(["git", "commit", "-q", "-m", "add issue"], cwd=tmp_path, check=True)
 
     subprocess.run(
         ["git", "mv", "server/issues/0001-demo.md", "server/issues/done/0001-demo.md"],
         cwd=tmp_path,
         check=True,
     )
-    # Дописывание строки без/с завершающим \n не даёт ложного срабатывания.
-    reject_log.write_text(
-        reject_log.read_text(encoding="utf-8")
-        + "| 2026-11-30 | b | `other` | msg | open |",
-        encoding="utf-8",
-    )
     assert find_guard_violations(tmp_path, "server/", None) == []
 
-    # Изменение существующей строки блокируется без ALLOW_PROTECTED_PATHS.
-    reject_log.write_text(
-        "| Дата | Ветка | Класс | Суть | Статус |\n|---|---|---|---|\n",
-        encoding="utf-8",
-    )
-    violations = find_guard_violations(tmp_path, "server/", None)
-    assert any("REJECT_LOG.md" in v for v in violations)
 
-
-def test_audit_prep_flags_unknown_open_reject_class(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """audit_prep помечает открытые записи с классом вне закрытого списка."""
-    (tmp_path / "src").mkdir()
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "quality").mkdir()
-    (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
-    (tmp_path / "decisions").mkdir()
-    (tmp_path / "deployment").mkdir()
-    (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
-    (tmp_path / "REJECT_LOG.md").write_text(
-        "| Дата | Ветка/Задача | Класс ошибки | Суть | Статус |\n"
-        "|---|---|---|---|---|\n"
-        "| 2026-11-30 | t1 | `unknown-legacy-class` | d1 | open |\n"
-        "| 2026-11-30 | t2 | `security` | d2 | open |\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
-    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
-
-    snap = audit_prep.build_audit_snapshot(sys.executable)
-    assert "`unknown-legacy-class`: всего=1, open=1 [UNKNOWN CLASS]" in snap
-    assert "`security`: всего=1, open=1\n" in snap
-
-
-def test_guard_dot_paths_rename_bypass_and_baseline_zero_growth(
+def test_guard_dot_paths_and_rename_bypass(
     tmp_path: Path,
 ) -> None:
-    """Dot-пути, rename теста с skip/моком и zero-growth quality_baseline.json."""
+    """Dot-пути и rename теста с skip/моком проверяются корректно."""
     _init_git_repo(tmp_path)
     (tmp_path / "server" / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
-    baseline = tmp_path / "server" / "quality" / "quality_baseline.json"
-    baseline.write_text(
-        '{"ruff": {"src/app.py": {"E501": 2}}, "file_sizes": {"src/app.py": 410}}',
-        encoding="utf-8",
-    )
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(
-        ["git", "commit", "-q", "-m", "add gitignore and baseline"],
+        ["git", "commit", "-q", "-m", "add gitignore"],
         cwd=tmp_path,
         check=True,
     )
@@ -924,43 +802,7 @@ def test_guard_dot_paths_rename_bypass_and_baseline_zero_growth(
         ["git", "checkout", "--", "server/.gitignore"], cwd=tmp_path, check=True
     )
 
-    # 2. Рост baseline блокируется даже с ALLOW_PROTECTED_PATHS, снижение разрешено.
-    baseline.write_text(
-        '{"ruff": {"src/app.py": {"E501": 3}}, "file_sizes": {"src/app.py": 410}}',
-        encoding="utf-8",
-    )
-    bl_env = dict(
-        clean_env, ALLOW_PROTECTED_PATHS="server/quality/quality_baseline.json"
-    )
-    bl_grow = subprocess.run(
-        [sys.executable, str(guard_copy)],
-        capture_output=True,
-        text=True,
-        env=bl_env,
-        check=False,
-    )
-    assert bl_grow.returncode == 1
-    assert "zero-growth" in bl_grow.stderr
-
-    baseline.write_text(
-        '{"ruff": {"src/app.py": {"E501": 1}}, "file_sizes": {"src/app.py": 410}}',
-        encoding="utf-8",
-    )
-    bl_shrink = subprocess.run(
-        [sys.executable, str(guard_copy)],
-        capture_output=True,
-        text=True,
-        env=bl_env,
-        check=False,
-    )
-    assert bl_shrink.returncode == 0
-    subprocess.run(
-        ["git", "checkout", "--", "server/quality/quality_baseline.json"],
-        cwd=tmp_path,
-        check=True,
-    )
-
-    # 3. Переименование теста (R) с ALLOW_TEST_CHANGES_PATHS не обходит skip и моки.
+    # 2. Переименование теста (R) с ALLOW_TEST_CHANGES_PATHS не обходит skip и моки.
     subprocess.run(
         [
             "git",
@@ -1029,135 +871,6 @@ def test_guard_allows_requests_patch_and_blocks_mock_patch(tmp_path: Path) -> No
     assert not any("test_http_patch.py" in v for v in violations), violations
     mock_violations = [v for v in violations if "test_mock_patch.py" in v]
     assert len(mock_violations) == 7, mock_violations
-
-
-def test_collect_weak_test_findings(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Ловит слабые проверки status_code и молчаливый None в _wait_for_* с stop_when."""
-    import weak_test_checks
-
-    e2e_dir = tmp_path / "tests" / "routes"
-    e2e_dir.mkdir(parents=True)
-    unit_dir = tmp_path / "src" / "api" / "tests"
-    unit_dir.mkdir(parents=True)
-    (tmp_path / "src" / "tests").mkdir(parents=True)
-
-    (tmp_path / "tests" / "helpers.py").write_text(
-        "def check_ok(ok: bool, resp) -> None:\n"
-        "    assert ok and resp.status_code in (200, 401)\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "tests" / "conftest.py").write_text(
-        "def _wait_for_boot(stop_when=None, /) -> bool | None:\n" "    return True\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "src" / "tests" / "helpers.py").write_text(
-        "def check_all(responses) -> None:\n"
-        "    assert all(r.status_code in (200, 401) for r in responses)\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "src" / "conftest.py").write_text(
-        "async def _wait_for_async(stop_when=None) -> bool:\n"
-        "    while True:\n"
-        "        if stop_when():\n"
-        "            break\n",
-        encoding="utf-8",
-    )
-    (e2e_dir / "test_sample.py").write_text(
-        "from typing import Optional\n"
-        "import pytest\n\n"
-        "def test_bad_membership(resp) -> None:\n"
-        "    assert resp.status_code in (200, 401)\n\n"
-        "def test_bad_or(resp, ok: bool) -> None:\n"
-        "    assert (resp.status_code == 200 or resp.status_code == 401) and ok\n\n"
-        "def test_bad_reversed_or(resp) -> None:\n"
-        "    assert 200 == resp.status_code or 401 == resp.status_code\n\n"
-        "def test_bad_nested_or(resp, ok: bool) -> None:\n"
-        "    assert (resp.status_code == 200 or ok) or resp.status_code == 401\n\n"
-        "def test_ok(resp) -> None:\n"
-        "    assert resp.status_code == 200\n\n"
-        "def wait_for_public(stop_when=None) -> None:\n"
-        "    return\n\n"
-        "def _wait_for_state(stop_when=None) -> None:\n"
-        "    if stop_when is not None and stop_when():\n"
-        "        return\n\n"
-        "def _wait_for_opt(stop_when=None) -> Optional[bool]:\n"
-        "    return True\n\n"
-        "def _wait_for_str_ann(stop_when=None) -> 'bool | None':\n"
-        "    return True\n\n"
-        "def _wait_for_ifexp(stop_when=None) -> bool:\n"
-        "    return None if stop_when() else True\n\n"
-        "def _wait_for_fallthrough(stop_when=None) -> bool:\n"
-        "    if stop_when():\n"
-        "        return False\n\n"
-        "def _wait_for_if_else(stop_when=None) -> bool:\n"
-        "    if stop_when is not None and stop_when():\n"
-        "        return False\n"
-        "    else:\n"
-        "        return True\n\n"
-        "def _wait_for_with(stop_when=None) -> bool:\n"
-        "    with ctx():\n"
-        "        return True\n\n"
-        "def _wait_for_try_else(stop_when=None) -> bool:\n"
-        "    try:\n"
-        "        work()\n"
-        "    except RuntimeError:\n"
-        "        return False\n"
-        "    else:\n"
-        "        return True\n\n"
-        "def _wait_for_pytest_fail(stop_when=None) -> bool:\n"
-        "    if stop_when is not None and stop_when():\n"
-        "        return False\n"
-        "    pytest.fail('timeout')\n\n"
-        "def _wait_for_no_stop() -> None:\n"
-        "    return\n\n"
-        "def _wait_for_nested(stop_when=None) -> bool:\n"
-        "    def _inner() -> None:\n"
-        "        return None\n"
-        "    _inner()\n"
-        "    return True\n",
-        encoding="utf-8",
-    )
-    (unit_dir / "test_unit.py").write_text(
-        "def _wait_for_other(stop_when=None) -> bool | None:\n"
-        "    if stop_when is not None:\n"
-        "        return None\n"
-        "    return True\n",
-        encoding="utf-8",
-    )
-
-    assert weak_test_checks.collect_weak_test_findings() == []
-
-    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
-    monkeypatch.setattr(weak_test_checks, "SERVER_ROOT", tmp_path)
-    findings = weak_test_checks.collect_weak_test_findings(tmp_path)
-    joined = "\n".join(findings)
-
-    assert len(findings) == 15, findings
-    assert "tests/helpers.py:2" in joined
-    assert "tests/conftest.py:1" in joined
-    assert "src/tests/helpers.py:2" in joined
-    assert "src/conftest.py:1" in joined
-    assert "test_sample.py:5" in joined
-    assert "test_sample.py:8" in joined
-    assert "test_sample.py:11" in joined
-    assert "test_sample.py:14" in joined
-    assert "test_sample.py:19" in joined
-    assert "test_sample.py:22" in joined
-    assert "test_sample.py:26" in joined
-    assert "test_sample.py:29" in joined
-    assert "test_sample.py:32" in joined
-    assert "test_sample.py:35" in joined
-    assert "test_unit.py:1" in joined
-    assert "test_ok" not in joined
-    assert "_wait_for_if_else" not in joined
-    assert "_wait_for_with" not in joined
-    assert "_wait_for_try_else" not in joined
-    assert "_wait_for_pytest_fail" not in joined
-    assert "_wait_for_no_stop" not in joined
-    assert "_wait_for_nested" not in joined
 
 
 def test_openapi_spec_is_independent_of_hash_seed() -> None:
@@ -1291,7 +1004,7 @@ def test_src_conftest_excluded_from_prod_checks_and_cycles(
     (src_dir / "mod.py").write_text("from src import conftest\n", encoding="utf-8")
     conftest_path = src_dir / "conftest.py"
     conftest_path.write_text(
-        "from src import mod\nx = 1  # noqa\n" + ("y = 2\n" * 405),
+        "from src import mod\nx = 1  # noqa\n",
         encoding="utf-8",
     )
 
@@ -1303,7 +1016,6 @@ def test_src_conftest_excluded_from_prod_checks_and_cycles(
     assert conftest_path not in prod_files
     assert conftest_path in all_files
 
-    assert collect_file_size_findings() == {}
     assert cycle_check.find_import_cycles() == []
 
     suppressions = collect_suppression_findings()

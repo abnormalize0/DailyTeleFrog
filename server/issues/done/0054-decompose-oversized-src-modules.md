@@ -28,3 +28,6 @@ date: 2026-11-30
 - Ни один производственный файл в `src/` и `start.py` не превышает `400` строк (`file_sizes` в `quality/quality_baseline.json` пуст).
 - Все контракты `import-linter` и проверка циклов проходят без нарушений.
 - Обновлены `quality/quality_baseline.json` и `QUALITY_DEBT.md`, `make verify` и полный `make test` проходят.
+
+
+## Итог: WontFix — лимит размера файлов (`MAX_FILE_LINES`) снят, косметическая декомпозиция не требуется

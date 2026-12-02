@@ -18,3 +18,6 @@ date: 2026-12-02
 - В `tests/routes/test_concurrency.py` результат `_wait_for_processlist` не отбрасывается молча.
 - `quality/weak_test_checks.py` блокирует голые вызовы `wait_for_*(..., stop_when=...)`.
 - `make verify` и полный `make test` проходят без ошибок.
+
+
+## Итог: WontFix — самописные AST-чекеры `weak_test_checks.py` удалены в рамках упрощения `quality/`

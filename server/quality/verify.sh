@@ -29,5 +29,5 @@ echo "==> [1/3] Guard: проверка защиты конфигов, прав�
 echo "==> [2/3] Тесты Quality Gate и синхронности API: quality/tests, test_api_info.py, test_openapi.py"
 PYTHONPATH="${SERVER_DIR}:${SERVER_DIR}/quality" "${PYTHON_BIN}" -m pytest quality/tests src/api/tests/test_api_info.py src/api/tests/test_openapi.py -q
 
-echo "==> [3/3] Quality Gate: black, ruff, mypy, import-linter, vulture, лимиты и циклы"
+echo "==> [3/3] Quality Gate: black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов"
 "${PYTHON_BIN}" quality/quality_gate.py

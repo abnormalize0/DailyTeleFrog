@@ -25,3 +25,6 @@ date: 2026-11-23
 - В `src/db/scheme/article_preview.py` указано `__tablename__ = "article_previews"`, докстринги и комментарии обновлены.
 - Устаревшие ссылки на `api_info.TEXT_MAX_BYTES` и `api_info.ARTICLE_BODY_MAX_BYTES` в `src/db/scheme/{user,article,comment}.py` обновлены на `src/api/schemas/base.py`.
 - Полный `make test` проходит.
+
+
+## Итог: WontFix — косметическое переименование таблицы не даёт ценности на этапе MVP

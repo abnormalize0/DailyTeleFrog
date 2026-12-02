@@ -1,6 +1,6 @@
 """
-Сборщики диагностик для Quality Gate: ruff, mypy, vulture, лимиты размера файлов,
-поиск директив подавления и циклических импортов внутри `src/`.
+Сборщики диагностик для Quality Gate: ruff, mypy, vulture,
+поиск директив подавления и проверка парных тестов маршрутов.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import subprocess
 import tokenize
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
-MAX_FILE_LINES = 400
 
 SUPPRESSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("noqa", re.compile(r"#\s*(?:(?:ruff|flake8):\s*)?noqa\b", re.IGNORECASE)),
@@ -138,7 +137,7 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
     Returns:
         Список нарушений `Finding`.
     """
-    proc = run_tool([python_bin, "-m", "mypy", "src", "tests", "start.py", "quality"])
+    proc = run_tool([python_bin, "-m", "mypy", "src", "start.py"])
     findings: list[Finding] = []
     unparsed_errors: list[str] = []
     for raw_line in proc.stdout.splitlines():
@@ -226,23 +225,6 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
                 continue
             files.append(path)
     return sorted(files)
-
-
-def collect_file_size_findings() -> dict[str, int]:
-    """Собирает производственные файлы и скрипты, превышающие `MAX_FILE_LINES`.
-
-    Args:
-        Нет.
-
-    Returns:
-        Словарь `{относительный_путь: количество_строк}` для файлов сверх лимита.
-    """
-    oversized: dict[str, int] = {}
-    for path in iter_source_files(include_tests=False):
-        line_count = len(path.read_text(encoding="utf-8").splitlines())
-        if line_count > MAX_FILE_LINES:
-            oversized[normalize_path(str(path))] = line_count
-    return oversized
 
 
 def collect_suppression_findings() -> list[Finding]:

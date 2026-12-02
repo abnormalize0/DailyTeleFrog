@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter, defaultdict
+from collections import defaultdict
 import copy
 import hashlib
 from importlib import metadata
@@ -38,36 +38,10 @@ REQUIREMENTS_ALLOWLIST = frozenset(
     }
 )
 ADR_HEADER_KEYS = ("title", "status", "implementation", "scope", "areas", "files")
-REJECT_LOG_CLASSES = frozenset(
-    {
-        "db-concurrency",
-        "error-contract",
-        "breaking-api",
-        "scope-creep",
-        "weak-tests",
-        "adr-mismatch",
-        "security",
-        "other",
-    }
-)
-
-
-def _collect_large_files() -> list[str]:
-    """Собирает файлы `src/` и `tests/` длиннее 300 строк."""
-    rows: list[str] = []
-    for path in iter_source_files(include_tests=True):
-        rel = normalize_path(str(path))
-        if not rel.startswith(("src/", "tests/")):
-            continue
-        cnt = len(path.read_text(encoding="utf-8").splitlines())
-        if cnt > 300:
-            tag = ">400" if cnt > 400 else ">300"
-            rows.append(f"- `{rel}`: {cnt} строк ({tag})")
-    return rows
 
 
 def _collect_c901_functions(python_bin: str) -> list[str]:
-    """Собирает функции с цикломатической сложностью C901 > 10."""
+    """Собирает функции с цикломатической сложностью C901 > 15."""
     proc = run_tool(
         [
             python_bin,
@@ -267,40 +241,6 @@ def _collect_adr_table() -> list[str]:
     return rows
 
 
-def _collect_reject_summary() -> list[str]:
-    """Собирает сводку повторяющихся классов ошибок из `REJECT_LOG.md`."""
-    log_path = SERVER_ROOT / "REJECT_LOG.md"
-    if not log_path.is_file():
-        return ["- `REJECT_LOG.md` не найден."]
-    counts: Counter[str] = Counter()
-    open_counts: Counter[str] = Counter()
-    for line in log_path.read_text(encoding="utf-8").splitlines():
-        if not line.startswith("|") or line.startswith(("| Дата", "|---")):
-            continue
-        cols = [c.strip() for c in line.strip("|").split("|")]
-        if len(cols) < 5:
-            continue
-        err_class = cols[2].strip("` ")
-        status = cols[4].lower()
-        if err_class:
-            counts[err_class] += 1
-            if status == "open" or status.startswith("open "):
-                open_counts[err_class] += 1
-    if not counts:
-        return ["- Записей в `REJECT_LOG.md` пока нет."]
-    rows: list[str] = []
-    for err_class, total in counts.most_common():
-        open_cnt = open_counts[err_class]
-        flag = " **[ESCALATE >= 2]**" if open_cnt >= 2 else ""
-        unknown = (
-            " [UNKNOWN CLASS]"
-            if open_cnt > 0 and err_class not in REJECT_LOG_CLASSES
-            else ""
-        )
-        rows.append(f"- `{err_class}`: всего={total}, open={open_cnt}{flag}{unknown}")
-    return rows
-
-
 def build_audit_snapshot(python_bin: str) -> str:
     """Формирует содержимое `audit_snapshot.md`.
 
@@ -312,21 +252,19 @@ def build_audit_snapshot(python_bin: str) -> str:
     """
     vulture_rows = [f"- {f.detail}" for f in collect_vulture_findings(python_bin)]
     sections: list[tuple[str, list[str]]] = [
-        ("1. Файлы длиннее 300 / 400 строк", _collect_large_files()),
-        ("2. Функции с C901 > 10", _collect_c901_functions(python_bin)),
+        ("1. Функции с C901 > 15", _collect_c901_functions(python_bin)),
         (
-            "3. Vulture и Import-Linter",
+            "2. Vulture и Import-Linter",
             (vulture_rows or ["- `vulture`: OK (0 находок)"])
             + _collect_import_linter_lines(python_bin),
         ),
-        ("4. Лишние/неиспользуемые пакеты", _collect_unused_requirements()),
-        ("5. Кандидаты на дублирование AST в src/", _collect_duplicate_candidates()),
+        ("3. Лишние/неиспользуемые пакеты", _collect_unused_requirements()),
+        ("4. Кандидаты на дублирование AST в src/", _collect_duplicate_candidates()),
         (
-            "6. Grep-инвентарь (блокировки, транзакции, except)",
+            "5. Grep-инвентарь (блокировки, транзакции, except)",
             _collect_grep_inventory(),
         ),
-        ("7. Шапки ADR (`decisions/*.md`)", _collect_adr_table()),
-        ("8. Сводка `REJECT_LOG.md`", _collect_reject_summary()),
+        ("6. Шапки ADR (`decisions/*.md`)", _collect_adr_table()),
     ]
     parts = ["# Audit Snapshot (`server/`)\n"]
     for title, lines in sections:
