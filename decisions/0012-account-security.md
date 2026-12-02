@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, auth, db, users]
-files: [server/src/db/auth.py, server/src/db/scheme/refresh_token.py, server/src/backend.py, server/src/api/api_info.py, server/src/api/routes/auth_logout.py, server/src/api/routes/users_me.py, server/src/api/routes/users_me_email.py]
+files: [server/src/db/auth.py, server/src/db/scheme/access_token.py, server/src/db/scheme/refresh_token.py, server/src/backend.py, server/src/api/api_info.py, server/src/api/routes/auth_logout.py, server/src/api/routes/users_me.py, server/src/api/routes/users_me_email.py]
 date: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-02
 superseded_by:
 supersedes:
 ---
@@ -17,7 +17,8 @@ supersedes:
 ## Правило для агента
 1. `POST /auth/logout` перед удалением проверяет владельца `refresh_token`: чужой существующий токен (даже истёкший) отклоняется с `403 Forbidden` и откатом транзакции, отсутствующий не мешает отозвать свой `access_token` (`204`).
 2. Смена `email` выполняется только через `PUT /users/me/email` с подтверждением текущим `password` и без отзыва открытых сессий; в `PATCH /users/me` поля `email` нет.
-3. Обнаружение повторного использования `refresh_token`, rate limiting входа, фоновая очистка просроченных токенов и проверка паролей по списку утёкших для демонстрационного прототипа осознанно отложены до срабатывания условий пересмотра.
+3. В таблицах `access_tokens` и `refresh_tokens` хранятся только SHA-256 хеши токенов (`db/auth.py::hash_token`), а не сырые значения; при проверке и отзыве входной токен всегда хешируется до SQL-запроса.
+4. Обнаружение повторного использования `refresh_token`, rate limiting входа, фоновая очистка просроченных токенов и проверка паролей по списку утёкших для демонстрационного прототипа осознанно отложены до срабатывания условий пересмотра.
 
 ## Контекст
 В задаче [0006](../issues/done/0006-account-security.md) разобраны слабые места защиты аккаунтов: возможность отозвать чужой `refresh_token` в `POST /auth/logout`, смена `email` в `PATCH /users/me` по одному `access_token` без пароля, отсутствие reuse detection и rate limiting на входе, накопление просроченных токенов у неактивных пользователей и минимальные требования к паролю.
@@ -32,12 +33,15 @@ supersedes:
    - Поле `email` убрано из `PATCH /users/me` (`api_info.users_me_patch`, `backend.update_user_info`).
    - Добавлен `PUT /users/me/email` (`api_users_me_email_put` → `backend.change_email`): требует `password` и `email` (по общим `_EMAIL_RULES`), проверяет пароль (`403 "Incorrect password"` при ошибке) и обновляет email через `user.update_email` (`409` при конфликте).
    - Открытые сессии при смене email не отзываются: угроза смены почты по одному украденному токену закрыта паролем, а отзыв всех сессий оставлен за сменой пароля (`PUT /users/me/password`), удалением аккаунта (`DELETE /users/me`) и `POST /auth/logout-all`.
+3. **Хранение токенов в БД в виде SHA-256 хеша:**
+   - `db/auth.py::hash_token` вычисляет `hashlib.sha256(token.encode()).hexdigest()` (ровно 64 hex-символа под `String(64)`). Все записи, проверки (`_resolve_token`, `get_refresh_token_owner`) и точечные отзывы (`revoke_access_token`, `revoke_refresh_token`) работают с хешем; внешний API-контракт не меняется.
+   - Соль и медленный KDF не требуются, поскольку токены генерируются криптостойко с 256-битной энтропией (`secrets.token_hex(32)`). При утечке бэкапа или read-only доступе к БД злоумышленник не может использовать значения из таблицы как Bearer/refresh токены.
 
 ### Осознанно отложено
-3. **Обнаружение повторного использования `refresh_token` (reuse detection):** для прототипа сохраняется текущая ротация с удалением старого токена и сериализацией параллельных запросов через `rows.lock_user` (выигрывает один `200`, остальные получают `401`). Полноценный reuse detection требует хранить историю/семейства токенов, решать гонку двух вкладок (grace-окно) и вводить исключение из правила атомарности `0009` (коммит отзыва всех сессий при ошибочном `401`).
-4. **Ограничение попыток входа (`POST /auth/login` rate limiting):** отложено до продакшн-инфраструктуры. После перехода на многопроцессный Gunicorn ([0036](../issues/0036-gunicorn-wsgi-server.md)) in-memory лимитер в процессе Flask не работает между воркерами, а таблица попыток в MySQL потребовала бы записи на ошибочном `401` (исключение из `0009`). Стандартное место для rate limiting — reverse-proxy (Nginx `limit_req`) или Redis. До этого защита опирается на стоимость хеширования пароля (`hashlib.pbkdf2_hmac`, PBKDF2-HMAC-SHA256, 600 000 итераций) и выровненное время ответа ([0017](../issues/done/0017-login-timing-attack.md)).
-5. **Очистка просроченных токенов неактивных пользователей:** остаётся ленивое удаление при `login`/`refresh` (`auth.delete_expired_tokens`). Для масштаба прототипа объём неактивных строк пренебрежимо мал, а `_resolve_token` проверяет `expires_at`.
-6. **Проверка паролей по списку утёкших:** сохраняются правила `0007` (8–128 символов по NIST SP 800-63B). Локальный словарь раздувает образ, а внешний API (HIBP) добавляет сетевую зависимость.
+4. **Обнаружение повторного использования `refresh_token` (reuse detection):** для прототипа сохраняется текущая ротация с удалением старого токена и сериализацией параллельных запросов через `rows.lock_user` (выигрывает один `200`, остальные получают `401`). Полноценный reuse detection требует хранить историю/семейства токенов, решать гонку двух вкладок (grace-окно) и вводить исключение из правила атомарности `0009` (коммит отзыва всех сессий при ошибочном `401`).
+5. **Ограничение попыток входа (`POST /auth/login` rate limiting):** отложено до продакшн-инфраструктуры. После перехода на многопроцессный Gunicorn ([0036](../issues/0036-gunicorn-wsgi-server.md)) in-memory лимитер в процессе Flask не работает между воркерами, а таблица попыток в MySQL потребовала бы записи на ошибочном `401` (исключение из `0009`). Стандартное место для rate limiting — reverse-proxy (Nginx `limit_req`) или Redis. До этого защита опирается на стоимость хеширования пароля (`hashlib.pbkdf2_hmac`, PBKDF2-HMAC-SHA256, 600 000 итераций) и выровненное время ответа ([0017](../issues/done/0017-login-timing-attack.md)).
+6. **Очистка просроченных токенов неактивных пользователей:** остаётся ленивое удаление при `login`/`refresh` (`auth.delete_expired_tokens`). Для масштаба прототипа объём неактивных строк пренебрежимо мал, а `_resolve_token` проверяет `expires_at`.
+7. **Проверка паролей по списку утёкших:** сохраняются правила `0007` (8–128 символов по NIST SP 800-63B). Локальный словарь раздувает образ, а внешний API (HIBP) добавляет сетевую зависимость.
 
 ## Варианты
 

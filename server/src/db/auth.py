@@ -4,6 +4,7 @@ refresh токенов, их проверка и отзыв (logout, смена 
 ротация refresh).
 """
 
+import hashlib
 import secrets
 import time
 
@@ -14,7 +15,8 @@ from .. import request_status
 from sqlalchemy.orm import Session
 
 # 32 случайных байта (secrets — криптостойкий генератор из stdlib) в hex дают
-# 64 символа, ровно под String(64) в scheme.AccessToken/RefreshToken.
+# 64 символа (256 бит энтропии). В БД хранится SHA-256 hexdigest (тоже ровно
+# 64 символа, под String(64) в scheme.AccessToken/RefreshToken).
 _TOKEN_BYTES = 32
 
 
@@ -30,6 +32,25 @@ def _generate_token() -> str:
     return secrets.token_hex(_TOKEN_BYTES)
 
 
+def hash_token(token: str) -> str:
+    """Возвращает SHA-256 хеш токена для хранения и поиска в БД.
+
+    В таблицах `access_tokens` и `refresh_tokens` хранятся только хеши, а не
+    сырые токены (см. decisions/0003-token-based-auth.md,
+    decisions/0012-account-security.md): при утечке бэкапа или read-only
+    доступе к БД злоумышленник не получает действующие сессии. Соль и медленный
+    KDF не нужны, потому что исходный токен имеет 256 бит криптостойкой
+    энтропии.
+
+    Args:
+        token: исходное значение токена.
+
+    Returns:
+        64-символьная hex-строка SHA-256.
+    """
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def create_access_token(session: Session, username: str) -> str:
     """Выпускает новый access token для пользователя.
 
@@ -38,13 +59,13 @@ def create_access_token(session: Session, username: str) -> str:
         username: имя пользователя, для которого выпускается токен.
 
     Returns:
-        Значение токена (str).
+        Значение сырого токена (str) для передачи клиенту.
     """
     username = username.lower()
     token = _generate_token()
     session.add(
         scheme.AccessToken(
-            token=token,
+            token=hash_token(token),
             username=username,
             expires_at=round(time.time() * 1000) + config.access_token_lifetime_ms,
         )
@@ -61,13 +82,13 @@ def create_refresh_token(session: Session, username: str) -> str:
         username: имя пользователя, для которого выпускается токен.
 
     Returns:
-        Значение токена (str).
+        Значение сырого токена (str) для передачи клиенту.
     """
     username = username.lower()
     token = _generate_token()
     session.add(
         scheme.RefreshToken(
-            token=token,
+            token=hash_token(token),
             username=username,
             expires_at=round(time.time() * 1000) + config.refresh_token_lifetime_ms,
         )
@@ -145,7 +166,7 @@ def _resolve_token(
     row = (
         session.query(model.username, model.expires_at)
         .join(scheme.User, model.username == scheme.User.username)
-        .where(model.token == token, scheme.User.is_deleted.is_(False))
+        .where(model.token == hash_token(token), scheme.User.is_deleted.is_(False))
         .first()
     )
     if row is None or row.expires_at < round(time.time() * 1000):
@@ -200,7 +221,7 @@ def get_refresh_token_owner(session: Session, token: str) -> str | None:
         return None
     row = (
         session.query(scheme.RefreshToken.username)
-        .where(scheme.RefreshToken.token == token)
+        .where(scheme.RefreshToken.token == hash_token(token))
         .first()
     )
     return None if row is None else row.username.lower()
@@ -219,7 +240,7 @@ def revoke_refresh_token(session: Session, token: str) -> None:
     # Массовый DELETE вместо SELECT + session.delete: при параллельных logout и
     # refresh/logout-all последний не падает с StaleDataError на уже удалённой строке.
     session.query(scheme.RefreshToken).where(
-        scheme.RefreshToken.token == token
+        scheme.RefreshToken.token == hash_token(token)
     ).delete()
     session.flush()
 
@@ -234,7 +255,9 @@ def revoke_access_token(session: Session, token: str) -> None:
     Returns:
         None
     """
-    session.query(scheme.AccessToken).where(scheme.AccessToken.token == token).delete()
+    session.query(scheme.AccessToken).where(
+        scheme.AccessToken.token == hash_token(token)
+    ).delete()
     session.flush()
 
 

@@ -2,6 +2,8 @@
 Этот файл служит для хранения теста на API-метод POST /auth/refresh.
 """
 
+import hashlib
+
 import requests
 from sqlalchemy import Engine, text
 
@@ -75,15 +77,17 @@ def test_auth_refresh_removes_expired_tokens(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
+    expired_access_hash = hashlib.sha256(expired_access.encode()).hexdigest()
+    expired_refresh_hash = hashlib.sha256(expired_refresh.encode()).hexdigest()
     # Срок меняется только у первой пары: второй токен нужен для самого запроса.
     with db_engine.begin() as connection:
         connection.execute(
             text("UPDATE access_tokens SET expires_at = 1 WHERE token = :token"),
-            {"token": expired_access},
+            {"token": expired_access_hash},
         )
         connection.execute(
             text("UPDATE refresh_tokens SET expires_at = 1 WHERE token = :token"),
-            {"token": expired_refresh},
+            {"token": expired_refresh_hash},
         )
 
     # Проверка, что успешное обновление убирает просроченные токены после commit
@@ -94,7 +98,7 @@ def test_auth_refresh_removes_expired_tokens(
     )
     assert_ok(answer)
     after = read_all_rows()
-    assert expired_access not in [row.token for row in after["access_tokens"]]
+    assert expired_access_hash not in [row.token for row in after["access_tokens"]]
     assert [row.token for row in after["refresh_tokens"]] == [
-        answer.json()["refresh_token"]
+        hashlib.sha256(answer.json()["refresh_token"].encode()).hexdigest()
     ]

@@ -13,7 +13,9 @@ from .base import Base
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 
-    # Случайная строка, тоже сама себе первичный ключ — как и у AccessToken.
+    # SHA-256 hexdigest (64 hex-символа) от случайного refresh-токена — хранится
+    # в виде хеша, чтобы утечка БД не позволяла продлевать чужие сессии; сам хеш
+    # служит первичным ключом (как и у AccessToken).
     token: Mapped[str] = mapped_column(String(64), primary_key=True)
 
     # FK на users.username. ondelete="CASCADE" — та же причина, что и у

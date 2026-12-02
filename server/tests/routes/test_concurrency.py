@@ -6,6 +6,7 @@ decisions/0009-api-atomicity.md и decisions/0019-accepted-risks-and-open-backlo
 """
 
 import contextlib
+import hashlib
 import threading
 import time
 from collections.abc import Callable
@@ -612,9 +613,11 @@ def test_auth_refresh_vs_logout(add_user, db_engine: Engine, read_all_rows) -> N
     assert logout_resp.status_code == 204
     new_tokens = refresh_resp.json()
     rows = read_all_rows()
-    assert [row.token for row in rows["access_tokens"]] == [new_tokens["access_token"]]
+    assert [row.token for row in rows["access_tokens"]] == [
+        hashlib.sha256(new_tokens["access_token"].encode()).hexdigest()
+    ]
     assert [row.token for row in rows["refresh_tokens"]] == [
-        new_tokens["refresh_token"]
+        hashlib.sha256(new_tokens["refresh_token"].encode()).hexdigest()
     ]
     assert new_tokens["access_token"] != access_token
     assert new_tokens["refresh_token"] != refresh_token

@@ -1195,7 +1195,7 @@ def test_require_auth_lock_user_holds_row_lock(
     commit_rows(user_row("frog"))
     commit_rows(
         scheme.AccessToken(
-            token="tok_lock",
+            token=auth.hash_token("tok_lock"),
             username="frog",
             expires_at=round(time.time() * 1000) + 60_000,
         )
@@ -1226,7 +1226,7 @@ def test_require_auth_lock_user_rejects_concurrent_revocation(
     commit_rows(user_row("frog"))
     commit_rows(
         scheme.AccessToken(
-            token="tok_race",
+            token=auth.hash_token("tok_race"),
             username="frog",
             expires_at=round(time.time() * 1000) + 60_000,
         )

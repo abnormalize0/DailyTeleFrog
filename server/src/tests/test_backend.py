@@ -110,7 +110,7 @@ def test_refresh_removes_expired_tokens(
     session: Session, registered_username: str
 ) -> None:
     expired = auth.create_refresh_token(session, registered_username)
-    expired_row = session.get(scheme.RefreshToken, expired)
+    expired_row = session.get(scheme.RefreshToken, auth.hash_token(expired))
     assert expired_row is not None
     expired_row.expires_at = 1
     session.flush()
@@ -119,7 +119,7 @@ def test_refresh_removes_expired_tokens(
     status, _ = backend.refresh_session(session, token)
 
     assert not status.is_error
-    assert session.get(scheme.RefreshToken, expired) is None
+    assert session.get(scheme.RefreshToken, auth.hash_token(expired)) is None
 
 
 def test_delete_user_with_wrong_password_changes_nothing(
@@ -342,7 +342,9 @@ def test_logout_checks_refresh_token_owner(
     frog_refresh = auth.create_refresh_token(session, registered_username)
     toad_refresh = auth.create_refresh_token(session, "toad")
     toad_expired_refresh = auth.create_refresh_token(session, "toad")
-    toad_expired_row = session.get(scheme.RefreshToken, toad_expired_refresh)
+    toad_expired_row = session.get(
+        scheme.RefreshToken, auth.hash_token(toad_expired_refresh)
+    )
     assert toad_expired_row is not None
     toad_expired_row.expires_at = 1
     session.flush()
@@ -357,7 +359,10 @@ def test_logout_checks_refresh_token_owner(
             status, ErrorType.Forbidden, "Cannot revoke another user's refresh token"
         )
         assert not auth.resolve_access_token(session, frog_access)[0].is_error
-        assert session.get(scheme.RefreshToken, foreign_refresh) is not None
+        assert (
+            session.get(scheme.RefreshToken, auth.hash_token(foreign_refresh))
+            is not None
+        )
 
     # Свой refresh_token (в том числе при username в верхнем регистре) отзывается.
     status = backend.logout(
@@ -365,7 +370,7 @@ def test_logout_checks_refresh_token_owner(
     )
     assert not status.is_error
     assert auth.resolve_access_token(session, frog_access)[0].is_error
-    assert session.get(scheme.RefreshToken, frog_refresh) is None
+    assert session.get(scheme.RefreshToken, auth.hash_token(frog_refresh)) is None
 
     # Отсутствующий refresh_token не мешает отозвать свой access_token.
     second_access = auth.create_access_token(session, registered_username)

@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, auth, db]
 files: [server/src/db/scheme/, server/src/db/auth.py, server/src/backend.py, server/src/api/routes/, server/src/api/shared.py, server/src/api/api_info.py, server/tests/conftest.py, server/tests/routes/]
 date: 2026-09-27
-updated: 2026-11-01
+updated: 2026-12-02
 superseded_by:
 supersedes:
 ---
@@ -50,11 +50,16 @@ token'ом из заголовка `Authorization: Bearer <access_token>`, а н
   ввода пароля; **ротируется** при каждом использовании (старый удаляется, выдаётся
   новый) — повторное предъявление уже использованного refresh token не сработает.
 
-Оба токена — случайные опаковые строки (`secrets.token_hex(32)`), хранятся в
-новых таблицах `access_tokens`/`refresh_tokens` (см. `db/scheme.py`) с составным
-поиском по `token` (PK) и `username` (index, для отзыва всех сессий разом).
-Никакой подписи/криптографии сверх генерации токена не потребовалось — это то же
-самое fan-out-решение, что уже принято для лайков/подписок (см. `decisions/0002`).
+Оба токена — случайные опаковые строки (`secrets.token_hex(32)`), но в таблицах
+`access_tokens`/`refresh_tokens` (см. `src/db/scheme/access_token.py`,
+`src/db/scheme/refresh_token.py`) хранятся в виде SHA-256 hexdigest
+(`hashlib.sha256(token.encode()).hexdigest()`, 64 символа в `String(64)` — см.
+`db/auth.py::hash_token` и [0012](0012-account-security.md)) с поиском по `token`
+(PK) и `username` (index, для отзыва всех сессий разом). Клиент получает и
+передаёт исходный токен; сервер хеширует его перед проверкой и отзывом, чтобы
+утечка дампа БД не раскрывала действующие сессии. Никакой подписи/JWT сверх
+этого не потребовалось — это то же самое fan-out-решение, что уже принято для
+лайков/подписок (см. `decisions/0002`).
 
 Новые методы: `POST /login` (было `GET /login`, теперь выдаёт токены вместо
 `is-correct`), `POST /auth/refresh`, `POST /auth/logout`. Из всех остальных

@@ -2,6 +2,7 @@
 Этот файл служит для хранения теста на API-метод POST /auth/login.
 """
 
+import hashlib
 import time
 
 import requests
@@ -145,10 +146,10 @@ def test_auth_login_removes_expired_tokens(
     assert_ok(answer)
     after = read_all_rows()
     assert [row.token for row in after["access_tokens"]] == [
-        answer.json()["access_token"]
+        hashlib.sha256(answer.json()["access_token"].encode()).hexdigest()
     ]
     assert [row.token for row in after["refresh_tokens"]] == [
-        answer.json()["refresh_token"]
+        hashlib.sha256(answer.json()["refresh_token"].encode()).hexdigest()
     ]
 
 
@@ -170,11 +171,11 @@ def test_auth_login_uppercase_username_normalizes_session(
     with db_engine.connect() as connection:
         access_owner = connection.execute(
             text("SELECT username FROM access_tokens WHERE token = :token"),
-            {"token": access_token},
+            {"token": hashlib.sha256(access_token.encode()).hexdigest()},
         ).scalar_one()
         refresh_owner = connection.execute(
             text("SELECT username FROM refresh_tokens WHERE token = :token"),
-            {"token": refresh_token},
+            {"token": hashlib.sha256(refresh_token.encode()).hexdigest()},
         ).scalar_one()
     assert access_owner == username
     assert refresh_owner == username
@@ -266,11 +267,19 @@ def test_auth_login_uppercase_username_normalizes_session(
     with db_engine.connect() as connection:
         new_access_owner = connection.execute(
             text("SELECT username FROM access_tokens WHERE token = :token"),
-            {"token": refresh_answer.json()["access_token"]},
+            {
+                "token": hashlib.sha256(
+                    refresh_answer.json()["access_token"].encode()
+                ).hexdigest()
+            },
         ).scalar_one()
         new_refresh_owner = connection.execute(
             text("SELECT username FROM refresh_tokens WHERE token = :token"),
-            {"token": refresh_answer.json()["refresh_token"]},
+            {
+                "token": hashlib.sha256(
+                    refresh_answer.json()["refresh_token"].encode()
+                ).hexdigest()
+            },
         ).scalar_one()
     assert new_access_owner == username
     assert new_refresh_owner == username
