@@ -204,7 +204,7 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
     """Возвращает список Python-файлов проекта (без `.venv` и кэшей).
 
     Args:
-        include_tests: включать ли тестовые файлы (`tests/`, `src/**/tests/`).
+        include_tests: включать ли тесты и conftest (`tests/`, `src/**/tests/`).
 
     Returns:
         Отсортированный список путей к `.py` файлам.
@@ -220,7 +220,9 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
             rel_parts = path.relative_to(SERVER_ROOT).parts
             if "__pycache__" in rel_parts:
                 continue
-            if not include_tests and "tests" in rel_parts:
+            if not include_tests and (
+                "tests" in rel_parts or path.name == "conftest.py"
+            ):
                 continue
             files.append(path)
     return sorted(files)

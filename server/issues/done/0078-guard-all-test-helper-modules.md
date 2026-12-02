@@ -20,3 +20,12 @@ date: 2026-12-02
 - Любой `.py`-модуль в `tests/` и `src/**/tests/` проверяется `guard.py` на моки и `skip`/`xfail`.
 - `src/conftest.py` не учитывается как производственный код в `quality_checks.py` и `cycle_check.py`.
 - `make verify` проходит без ошибок.
+
+## Итог
+
+- **Ветка:** `issue-0078-guard-all-test-helper-modules`
+- **Что сделано:**
+  - В `quality/guard.py` заменены `TEST_FILE_RE` и `TEST_INFRA_EXACT` на обобщённые паттерны `TEST_FILE_RE` (все `*.py` внутри `tests/` и `src/**/tests/`) и `CONFTEST_RE` (`conftest.py` внутри `src/` и в корне `server/`, исключая `quality/tests/`).
+  - В `quality/quality_checks.py` (`iter_source_files(include_tests=False)`) и `quality/cycle_check.py` (`find_import_cycles()`) исключён `conftest.py` из выборки производственного кода.
+  - В `quality/tests/test_quality_scripts.py` добавлены unit-тесты `test_guard_checks_all_test_helper_modules` и `test_src_conftest_excluded_from_prod_checks_and_cycles`.
+- **Причины и решения:** Жёсткий список из 4 файлов в `guard.py` позволял новым вспомогательным модулям в `tests/` и `src/**/tests/` обходить проверки на моки, `skip`/`xfail` и правки существующих хелперов, а `src/conftest.py` учитывался в лимитах размера и проверке циклов как производственный модуль. `quality/tests/` намеренно не включён в `TEST_FILE_RE`, так как тесты самого Quality Gate используют `monkeypatch` и строковые фикстуры для проверки правил.

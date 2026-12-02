@@ -1198,3 +1198,113 @@ def test_openapi_spec_is_independent_of_hash_seed() -> None:
             check=True,
         )
         assert proc.stdout == expected, f"Расхождение при PYTHONHASHSEED={seed}"
+
+
+def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
+    """Guard проверяет все .py в tests/ и src/**/tests/ на моки, skip и правки."""
+    for expected_true in (
+        "tests/routes/utils.py",
+        "tests/routes/sub/helper.py",
+        "src/db/tests/helpers.py",
+        "src/tests/sub/utils.py",
+        "src/conftest.py",
+        "src/db/conftest.py",
+    ):
+        assert is_existing_test_file(expected_true), expected_true
+    for expected_false in (
+        "src/tests_utils.py",
+        "tests_extra/utils.py",
+        "tests/README.md",
+        "quality/tests/test_quality_scripts.py",
+    ):
+        assert not is_existing_test_file(expected_false), expected_false
+
+    _init_git_repo(tmp_path)
+    srv = tmp_path / "server"
+
+    bad_helper = srv / "tests" / "routes" / "utils.py"
+    bad_helper.write_text(
+        'from unittest.mock import patch\npatch("src.db.user.get_user")\n',
+        encoding="utf-8",
+    )
+    violations_mock = find_guard_violations(tmp_path, "server/", None)
+    assert any("tests/routes/utils.py" in v for v in violations_mock), violations_mock
+
+    unit_helper = srv / "src" / "db" / "tests" / "helpers.py"
+    unit_helper.parent.mkdir(parents=True, exist_ok=True)
+    unit_helper.write_text('import pytest\npytest.skip("nope")\n', encoding="utf-8")
+    violations_skip = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "src/db/tests/helpers.py" in v and "skip/xfail" in v for v in violations_skip
+    ), violations_skip
+
+    bad_helper.unlink()
+    unit_helper.unlink()
+
+    clean_helper = srv / "tests" / "routes" / "clean_utils.py"
+    clean_helper.write_text(
+        'def make_name() -> str:\n    return "ok"\n', encoding="utf-8"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    subprocess.run(
+        ["git", "add", "server/tests/routes/clean_utils.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add clean helper"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    clean_helper.write_text(
+        'def make_name() -> str:\n    return "changed"\n', encoding="utf-8"
+    )
+    violations_edit = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "изменена или удалена строка старого теста" in v
+        and "tests/routes/clean_utils.py" in v
+        for v in violations_edit
+    ), violations_edit
+
+    assert (
+        find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_test_changes={"tests/routes/clean_utils.py"},
+        )
+        == []
+    )
+
+
+def test_src_conftest_excluded_from_prod_checks_and_cycles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """src/conftest.py исключён из прод-проверок, но не из подавлений."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
+    (src_dir / "__init__.py").write_text("", encoding="utf-8")
+    (src_dir / "mod.py").write_text("from src import conftest\n", encoding="utf-8")
+    conftest_path = src_dir / "conftest.py"
+    conftest_path.write_text(
+        "from src import mod\nx = 1  # noqa\n" + ("y = 2\n" * 405),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(cycle_check, "SERVER_ROOT", tmp_path)
+
+    prod_files = quality_checks.iter_source_files(include_tests=False)
+    all_files = quality_checks.iter_source_files(include_tests=True)
+    assert conftest_path not in prod_files
+    assert conftest_path in all_files
+
+    assert collect_file_size_findings() == {}
+    assert cycle_check.find_import_cycles() == []
+
+    suppressions = collect_suppression_findings()
+    assert any(f.file == "src/conftest.py" for f in suppressions), suppressions

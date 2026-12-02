@@ -131,6 +131,7 @@ def find_import_cycles() -> list[list[str]]:
         for p in (SERVER_ROOT / "src").rglob("*.py")
         if "__pycache__" not in p.relative_to(SERVER_ROOT).parts
         and "tests" not in p.relative_to(SERVER_ROOT).parts
+        and p.name != "conftest.py"
     ]
     mod_to_path = {_resolve_src_module(p): p for p in src_files}
     known = set(mod_to_path)

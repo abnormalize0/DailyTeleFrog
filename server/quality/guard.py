@@ -41,15 +41,8 @@ PROTECTED_PREFIXES = (
     "quality/",
 )
 
-TEST_FILE_RE = re.compile(
-    r"^(?:src/.+/tests|src/tests|tests(?:/[^/]+)*)/test_[^/]+\.py$"
-)
-TEST_INFRA_EXACT = {
-    "src/conftest.py",
-    "src/tests/helpers.py",
-    "tests/conftest.py",
-    "tests/helpers.py",
-}
+TEST_FILE_RE = re.compile(r"^(?:src/(?:.+/)?tests|tests)(?:/[^/]+)+\.py$")
+CONFTEST_RE = re.compile(r"^(?:src/(?:.+/)?)?conftest\.py$")
 SKIP_OR_XFAIL_RE = re.compile(
     r"(?:@pytest\.mark\.(?:skip|skipif|xfail)"
     r"|pytest\.(?:skip|xfail|importorskip)\("
@@ -76,13 +69,16 @@ def is_protected_file(rel_path: str) -> bool:
 def is_existing_test_file(rel_path: str) -> bool:
     """Проверяет, является ли файл тестом или тестовой инфраструктурой.
 
+    Покрывает все `.py`-модули в `tests/` и `src/**/tests/` (включая хелперы),
+    а также `conftest.py` внутри `src/` и в корне `server/`, но не `quality/tests/`.
+
     Args:
         rel_path: путь файла относительно `server/`.
 
     Returns:
-        `True`, если это тестовый файл.
+        `True`, если это тестовый или инфраструктурный файл.
     """
-    return bool(TEST_FILE_RE.match(rel_path) or rel_path in TEST_INFRA_EXACT)
+    return bool(TEST_FILE_RE.match(rel_path) or CONFTEST_RE.match(rel_path))
 
 
 def inspect_test_diff(
