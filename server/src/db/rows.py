@@ -9,6 +9,29 @@ from sqlalchemy.orm import Session
 
 from . import scheme
 
+# Код ошибки MySQL ER_DUP_ENTRY (нарушение PRIMARY KEY / UNIQUE).
+MYSQL_ER_DUP_ENTRY = 1062
+
+
+def is_duplicate_entry_error(exc: IntegrityError) -> bool:
+    """Проверяет, что IntegrityError вызван именно дубликатом ключа MySQL (1062).
+
+    Драйвер mysqlclient передаёт в exc.orig.args кортеж (errno, message). Проверка
+    кода не позволяет маскировать нарушения FOREIGN KEY (1452), CHECK (3819) или
+    NOT NULL (1048) под безобидный дубликат.
+
+    Args:
+        exc: перехваченное исключение SQLAlchemy IntegrityError.
+
+    Returns:
+        `True`, если исходная ошибка MySQL имеет код 1062 (ER_DUP_ENTRY).
+    """
+    orig = exc.orig
+    if orig is None or not orig.args:
+        return False
+    code: object = orig.args[0]
+    return isinstance(code, int) and code == MYSQL_ER_DUP_ENTRY
+
 
 def add_if_missing(session: Session, model: type, **columns: str | int) -> None:
     """Добавляет строку таблицы со связью или историей, если её ещё нет.
@@ -19,9 +42,9 @@ def add_if_missing(session: Session, model: type, **columns: str | int) -> None:
 
     Вставка идёт в точке сохранения: сбой обычного flush откатил бы всю транзакцию
     вместе с остальными изменениями запроса, а значит нарушил бы атомарность метода
-    (см. decisions/0009-api-atomicity.md). IntegrityError здесь может означать только
-    повтор: внешние ключи ведут на объекты, которые вызывающий уже проверил, а
-    физически они не удаляются (см. decisions/0005-soft-delete.md).
+    (см. decisions/0009-api-atomicity.md). Подавляется только MySQL-код 1062
+    (ER_DUP_ENTRY); прочие IntegrityError (например, нарушение FOREIGN KEY 1452 или
+    CHECK 3819) пробрасываются наверх, чтобы не маскировать реальные сбои целостности.
 
     Args:
         session: сессия SQLAlchemy.
@@ -36,8 +59,9 @@ def add_if_missing(session: Session, model: type, **columns: str | int) -> None:
     try:
         with session.begin_nested():
             session.add(model(**columns))
-    except IntegrityError:
-        pass
+    except IntegrityError as exc:
+        if not is_duplicate_entry_error(exc):
+            raise
 
 
 def lock_user(session: Session, username: str) -> None:

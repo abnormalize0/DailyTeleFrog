@@ -4,7 +4,7 @@
 """
 
 from . import article_feed, scheme
-from .rows import add_if_missing
+from .rows import add_if_missing, is_duplicate_entry_error
 from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
@@ -115,9 +115,11 @@ def add_tags(
 ) -> request_status.Status:
     """Создает по строке в article_tags для каждого тега из tags.
 
-    Дубликаты ловятся по первичному ключу, а не сравнением в Python: одинаковость
-    тегов определяет правило сравнения колонки в БД (например, без учёта регистра),
-    и повторять его в коде значило бы рано или поздно разойтись с ним.
+    Дубликаты ловятся по первичному ключу (MySQL-код 1062 ER_DUP_ENTRY), а не
+    сравнением в Python: одинаковость тегов определяет правило сравнения колонки в БД
+    (например, без учёта регистра), и повторять его в коде значило бы рано или поздно
+    разойтись с ним. Прочие IntegrityError (например, нарушение FOREIGN KEY 1452)
+    пробрасываются наверх, чтобы не маскироваться под дубликат тега.
 
     Args:
         session: сессия SQLAlchemy.
@@ -135,7 +137,9 @@ def add_tags(
     )
     try:
         session.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
+        if not is_duplicate_entry_error(exc):
+            raise
         return request_status.Status.error(
             request_status.ErrorType.InvalidParameters,
             "Article tags must be unique",

@@ -475,8 +475,14 @@ def get_user_data(
             description, creation_date, rating).
 
     Returns:
-        Кортеж (`Status`, dict) — OK и словарь с запрошенными полями.
+        Кортеж (`Status`, dict):
+            - OK и словарь с запрошенными полями.
+            - NotFound и `None` — если пользователь не найден или удалён.
     """
+    # Проверка сразу, см. комментарий в get_comment_data: при requested_data=[]
+    # без неё метод вернул бы (OK, {}) для несуществующего или удалённого аккаунта.
+    if user.is_user_not_exist(session, username=username):
+        return request_status.not_found("user with username", username.lower()), None
     accessors: dict[str, _Accessor] = {
         "avatar": lambda: user.get_avatar(session, username),
         "name_history": lambda: user.get_name_history(session, username),

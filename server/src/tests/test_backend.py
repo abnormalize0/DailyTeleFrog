@@ -493,3 +493,29 @@ def test_requested_data_deduplicates_sql_queries(
     assert data_dup is not None
     assert list(data_dup.keys()) == ["rating", "likes"]
     assert queries_dup == queries_single
+
+
+def test_user_data_empty_requested_data_checks_user_existence(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("frog")
+    add_user("deleted_user")
+    assert not user.delete(session, "deleted_user").is_error
+
+    status_ok, data_ok = backend.get_user_data(session, "frog", [])
+    assert not status_ok.is_error
+    assert data_ok == {}
+
+    status_missing, data_missing = backend.get_user_data(session, "nobody", [])
+    assert_error_status(
+        status_missing, ErrorType.NotFound, "Cannot find user with username: nobody"
+    )
+    assert data_missing is None
+
+    status_deleted, data_deleted = backend.get_user_data(session, "DELETED_USER", [])
+    assert_error_status(
+        status_deleted,
+        ErrorType.NotFound,
+        "Cannot find user with username: deleted_user",
+    )
+    assert data_deleted is None

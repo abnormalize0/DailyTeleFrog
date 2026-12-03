@@ -5,6 +5,8 @@
 
 from collections.abc import Callable
 
+import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.conftest import CommitRows
@@ -46,3 +48,30 @@ def test_add_if_missing_lost_race_keeps_transaction(
     assert updated_user is not None
     assert updated_user.nickname == "changed_before_insert"
     assert session.query(scheme.UserNameHistory).count() == 1
+
+
+def test_add_if_missing_reraises_non_duplicate_integrity_error(
+    session: Session,
+) -> None:
+    # Нарушение FOREIGN KEY (код 1452) не должно маскироваться под дубликат (1062).
+    with pytest.raises(IntegrityError) as exc_info:
+        rows.add_if_missing(
+            session, scheme.UserNameHistory, username="missing_user", old_name="old"
+        )
+    assert exc_info.value.orig is not None
+    assert exc_info.value.orig.args[0] == 1452
+
+
+def test_is_duplicate_entry_error_checks_mysql_errno() -> None:
+    dup = IntegrityError("INSERT ...", {}, Exception(1062, "Duplicate entry"))
+    fk = IntegrityError("INSERT ...", {}, Exception(1452, "Foreign key fails"))
+    check = IntegrityError("INSERT ...", {}, Exception(3819, "Check constraint"))
+    empty_args = IntegrityError("INSERT ...", {}, Exception())
+    no_orig = IntegrityError("INSERT ...", {}, BaseException())
+    no_orig.orig = None
+
+    assert rows.is_duplicate_entry_error(dup) is True
+    assert rows.is_duplicate_entry_error(fk) is False
+    assert rows.is_duplicate_entry_error(check) is False
+    assert rows.is_duplicate_entry_error(empty_args) is False
+    assert rows.is_duplicate_entry_error(no_orig) is False

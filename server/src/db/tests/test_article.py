@@ -6,6 +6,7 @@
 from collections.abc import Callable, Mapping, Sequence
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.db import article, scheme, user
@@ -428,3 +429,12 @@ def test_feed_author_filters_ignore_deleted_account(
     assert _feed(session, exclude={"authors": ["deleted_author", "active_author"]}) == [
         deleted_article
     ]
+
+
+def test_add_tags_reraises_foreign_key_integrity_error(session: Session) -> None:
+    # Нарушение FOREIGN KEY (код 1452) для несуществующей статьи не должно
+    # маскироваться под ошибку уникальности тегов (код 1062).
+    with pytest.raises(IntegrityError) as exc_info:
+        article.add_tags(session, ["games"], article_id=999_999)
+    assert exc_info.value.orig is not None
+    assert exc_info.value.orig.args[0] == 1452
