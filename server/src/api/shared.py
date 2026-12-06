@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 import json
 import os
 
-from flask import Flask, Response, request
+from flask import Flask, Response, g, request
 from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from sqlalchemy import Engine, create_engine
@@ -56,7 +56,13 @@ def parse_cors_origins(raw: str | None) -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+# Жёсткий предел размера входящего HTTP-запроса (20 МБ): покрывает максимум
+# articles.body (16 МБ) + preview (64 КБ) + метаданные и отсекает гигантские
+# запросы до разбора JSON (см. decisions/0022-sensible-request-logging.md).
+MAX_CONTENT_LENGTH = 20 * 1024 * 1024
+
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
 app.json = _StrictJSONProvider(app)
 # Разрешённые origin берутся из CORS_ORIGINS; пустой список даёт fail-closed.
 cors = CORS(app, origins=parse_cors_origins(os.getenv("CORS_ORIGINS")))
@@ -137,6 +143,8 @@ def require_auth(
         status, username = auth.resolve_access_token(session, token)
         if status.is_error or username is None:
             return None, problem_response(status)
+    # Сохраняем актора в flask.g, чтобы log_request записал, кто выполнил операцию.
+    g.actor = username
     return username, None
 
 
@@ -155,6 +163,8 @@ def optional_auth(session: Session | None) -> tuple[str | None, Response | None]
     status, username = auth.resolve_access_token(session, token)
     if status.is_error:
         return None, problem_response(status)
+    if username is not None:
+        g.actor = username
     return username, None
 
 

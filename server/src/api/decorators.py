@@ -1,8 +1,9 @@
 """
-Этот файл служит для хранения HTTP-декораторов API-маршрутов: логирования
-запросов (`log_request`) с маскированием секретов и перехвата необработанных
-исключений (`safe_api`). Вынесен из `src/log.py`, чтобы базовый модуль
-логирования не зависел от Flask и слоя `src/api/`.
+Этот файл служит для хранения HTTP-декораторов API-маршрутов: компактного
+логирования метаданных запросов (`log_request`) без дампа содержимого тела
+и заголовков (см. decisions/0022-sensible-request-logging.md) и перехвата
+необработанных исключений (`safe_api`). Вынесен из `src/log.py`, чтобы базовый
+модуль логирования не зависел от Flask и слоя `src/api/`.
 """
 
 import functools
@@ -11,66 +12,91 @@ import traceback
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
-from flask import Response, make_response, request
-from werkzeug.datastructures import Headers
+from flask import Response, g, make_response, request
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from .. import config, request_status
 from .errors import problem_response
 
-# Поля тела запроса и заголовок, которые нельзя писать в лог в открытом виде.
-_SENSITIVE_BODY_FIELDS = {
-    "password",
-    "previous_password",
-    "new_password",
-    "refresh_token",
-}
-_REDACTED = "***"
+# Защитные пределы длины фрагментов в логе: гарантируют, что даже аномальный
+# запрос (тысячи ключей, длинная query-строка или объёмное тело ошибки) не
+# раздует запись лога (см. decisions/0022-sensible-request-logging.md).
+_MAX_QUERY_LOG_LENGTH = 512
+_MAX_BODY_LOG_LENGTH = 512
+_MAX_BODY_KEYS_LOG = 50
+_MAX_ERROR_BODY_LOG_LENGTH = 2048
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 
-def _redact_body(body: object) -> object:
-    """Маскирует чувствительные поля тела запроса перед логированием.
+def _truncate(text: str, limit: int) -> str:
+    """Обрезает строку до `limit` символов, добавляя `...` при усечении.
 
     Args:
-        body: тело запроса (dict) или None/что угодно ещё.
+        text: исходная строка.
+        limit: максимальное число символов до суффикса `...`.
 
     Returns:
-        dict с теми же ключами, но значениями "***" у полей из
-        _SENSITIVE_BODY_FIELDS; если body не dict, возвращается как есть.
+        Исходная или усечённая строка.
     """
-    if not isinstance(body, dict):
-        return body
-    return {
-        key: (_REDACTED if key in _SENSITIVE_BODY_FIELDS else value)
-        for key, value in body.items()
-    }
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "..."
 
 
-def _redact_headers(headers: Headers) -> dict[str, str]:
-    """Маскирует заголовок Authorization (токен) перед логированием.
+def _summarize_body() -> str:
+    """Собирает компактную сводку тела запроса без его значений.
 
-    Args:
-        headers: request.headers (Werkzeug Headers).
+    Логирует только размер в байтах и список верхнеуровневых ключей JSON-объекта,
+    поэтому 16 МБ тело статьи и секретные поля физически не попадают в лог.
 
     Returns:
-        dict заголовков с замаскированным Authorization, если он есть.
+        Строка вида `body_bytes=48 body_keys=['password', 'username']` или маркер
+        `<empty>` / `<non-dict>` / `<non-json-or-invalid>` / `<too-deeply-nested>`.
     """
-    redacted = dict(headers)
-    if "Authorization" in redacted:
-        redacted["Authorization"] = _REDACTED
-    return redacted
+    body_bytes = request.content_length
+    size_part = (
+        f"body_bytes={body_bytes}" if body_bytes is not None else "body_bytes=unknown"
+    )
+    # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
+    # parse_body клиент получит 500. На экстремально глубоком JSON `get_json`
+    # может поднять RecursionError — не роняем запрос до валидации в parse_body.
+    # RequestEntityTooLarge намеренно не глотается, чтобы Flask отдал 413.
+    try:
+        body = request.get_json(silent=True)
+    except RecursionError:
+        return f"{size_part} body=<too-deeply-nested>"
+
+    if body is None:
+        raw_empty = body_bytes == 0 or (body_bytes is None and not request.get_data())
+        marker = "<empty>" if raw_empty else "<non-json-or-invalid>"
+        return f"{size_part} body={marker}"
+
+    if isinstance(body, dict):
+        keys = sorted(str(key) for key in body)
+        if len(keys) > _MAX_BODY_KEYS_LOG:
+            extra = len(keys) - _MAX_BODY_KEYS_LOG
+            keys_desc = f"body_keys={keys[:_MAX_BODY_KEYS_LOG]!r} (+{extra} more)"
+        else:
+            keys_desc = f"body_keys={keys!r}"
+        return f"{size_part} {_truncate(keys_desc, _MAX_BODY_LOG_LENGTH)}"
+
+    return f"{size_part} body=<non-dict>"
 
 
 def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
-    """Оборачивает func логированием тела, заголовков запроса и результата.
+    """Оборачивает func компактным логированием метаданных запроса и результата.
+
+    Значения полей тела и заголовки запроса в лог не пишутся: так исключаются
+    многомегабайтные записи и утечка секретов (включая `Authorization` в любом
+    регистре).
 
     Args:
         func: оборачиваемая функция.
 
     Returns:
-        Обертка над func.
+        Обёртка над func.
     """
     func_name = str(getattr(func, "__name__", ""))
 
@@ -79,27 +105,52 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
     @functools.wraps(func)
     def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> Response:
         logger = logging.getLogger(config.log_server_api.path)
-        logger.info(f"Got request {func_name}")
-        # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
-        # parse_body клиент получит 500 от safe_api. На экстремально глубоком
-        # JSON `get_json` или `repr` тоже могут поднять RecursionError — не даём
-        # декоратору логирования уронить запрос до валидации в parse_body.
+        query_raw = request.query_string.decode("utf-8", errors="replace")
+        query_part = (
+            f" query={_truncate(query_raw, _MAX_QUERY_LOG_LENGTH)}" if query_raw else ""
+        )
         try:
-            body = request.get_json(silent=True)
-            body_log = f"{_redact_body(body) if body is not None else 'Empty'}"
-        except RecursionError:
-            body_log = "<too deeply nested>"
-        logger.info(f"Body: {body_log}")
-        logger.info(f"Query: {request.args.to_dict(flat=False)}")
-        logger.info(f"Headers: {_redact_headers(request.headers)}")
+            body_summary = _summarize_body()
+        except RequestEntityTooLarge:
+            size_part = (
+                f"body_bytes={request.content_length}"
+                if request.content_length is not None
+                else "body_bytes=unknown"
+            )
+            logger.info(
+                f"Request {request.method} {request.path} ({func_name}) "
+                f"{size_part} body=<payload-too-large>{query_part}"
+            )
+            logger.info(
+                f"Result: 413 Request Entity Too Large "
+                f"({request.method} {request.path} actor=anonymous)"
+            )
+            raise
+
+        logger.info(
+            f"Request {request.method} {request.path} ({func_name}) "
+            f"{body_summary}{query_part}"
+        )
         # Приводим нативный возврат Flask (dict, кортеж со статусом/заголовками)
         # к Response, чтобы логирование ниже работало единообразно, а маршруты
         # не строили Response вручную.
         result = make_response(func(*args, **kwargs))
+        actor = str(getattr(g, "actor", None) or "anonymous")
+        location = result.headers.get("Location")
+        location_part = f" location={location}" if location else ""
         # Тело пишем только у ошибок: успешные ответы /auth/login и /auth/refresh
         # содержат токены, которым в логе не место.
-        details = result.get_data(as_text=True) if result.status_code >= 400 else ""
-        logger.info(f"Result: {result.status} {details}\n\n\n\n")
+        details = (
+            _truncate(result.get_data(as_text=True), _MAX_ERROR_BODY_LOG_LENGTH)
+            if result.status_code >= 400
+            else ""
+        )
+        details_part = f" {details}" if details else ""
+        logger.info(
+            f"Result: {result.status} "
+            f"({request.method} {request.path} actor={actor}{location_part})"
+            f"{details_part}"
+        )
         return result
 
     return wrapper
@@ -112,7 +163,7 @@ def safe_api(func: Callable[_P, _R]) -> Callable[_P, _R | Response]:
         func: оборачиваемая функция.
 
     Returns:
-        Обертка над func: при исключении логирует traceback и возвращает
+        Обёртка над func: при исключении логирует traceback и возвращает
         ответ 500 в формате Problem Details вместо повторного выброса исключения.
     """
 
@@ -121,6 +172,10 @@ def safe_api(func: Callable[_P, _R]) -> Callable[_P, _R | Response]:
         try:
             result = func(*args, **kwargs)
             return result
+        except HTTPException:
+            # HTTP-исключения Werkzeug (например, 413 RequestEntityTooLarge)
+            # должны дойти до handle_http_exception, а не превращаться в 500.
+            raise
         except Exception:
             logger = logging.getLogger(config.log_server_api.path)
             logger.error(traceback.format_exc())

@@ -27,3 +27,15 @@ date: 2026-11-01
 - По логу можно понять, кто и какую операцию выполнил и чем она закончилась.
 - Запрос больше `MAX_CONTENT_LENGTH` отклоняется с ответом в формате Problem Details.
 - Секреты по-прежнему не попадают в лог (включая заголовок `authorization` в любом регистре), это проверено e2e-тестами.
+
+## Итог
+
+- **Ветка:** `issue-0007-sensible-logging`
+- **Что сделано:**
+  - Оформлено решение [0022-sensible-request-logging.md](../decisions/0022-sensible-request-logging.md) (`status: accepted`, `implementation: done`).
+  - В `src/api/shared.py` задан жёсткий лимит `MAX_CONTENT_LENGTH = 20 * 1024 * 1024` (20 МБ) на `app.config["MAX_CONTENT_LENGTH"]`, а в `require_auth` и `optional_auth` добавлена запись `g.actor = username`.
+  - В `src/api/decorators.py` `log_request` переведён на компактное логирование метаданных каждого HTTP-запроса (метод, путь, имя обработчика, размер тела и верхнеуровневые ключи JSON без значений, query с усечением до 512 символов, `actor`, статус, `Location` и тело ответа только при `>= 400` с усечением до 2048 символов); удалены дамп заголовков и неиспользуемые `_redact_body`/`_redact_headers`; в `safe_api` добавлен проброс `HTTPException`, чтобы `413 RequestEntityTooLarge` обрабатывался через `handle_http_exception` (`application/problem+json`).
+  - Обновлены unit-тесты в `src/api/tests/test_decorators.py` (по согласованию через `ALLOW_TEST_CHANGES_PATHS`) и добавлены e2e-тесты в `tests/routes/test_logging.py`.
+- **Причины и решения:**
+  - Отказ от логирования значений полей тела и сырых заголовков одновременно исключает многомегабайтные записи (16 МБ `articles.body`) и физически предотвращает утечку секретов (пароли, токены, `authorization` в любом регистре) без поддержки ручного списка маскирования.
+  - Лимит 20 МБ покрывает максимальную статью (`16_777_215` байт `body` + `preview` + метаданные) с запасом и отклоняет гигантские запросы через существующий `handle_http_exception` (`413`, `type: "about:blank"`, `application/problem+json`). Примечание ревьюера (MINOR): при не-JSON `Content-Type` и `Content-Length > 20 МБ` ручки с `parse_body` отдадут 400 без чтения потока, а на ручках без тела 413 из `func()` не допишет `Result: 413` в лог.

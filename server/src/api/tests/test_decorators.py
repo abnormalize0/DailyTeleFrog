@@ -13,50 +13,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from flask import Flask, Response
-from werkzeug.datastructures import Headers
+from flask import Flask, Response, g
 
 from src import config
 from src import log
-from src.api import decorators
+from src.api import decorators, shared
 
 SECRET = "secret-value"
-
-
-def test_redact_body_masks_every_sensitive_field() -> None:
-    body = {
-        "username": "frog",
-        "password": SECRET,
-        "previous_password": SECRET,
-        "new_password": SECRET,
-        "refresh_token": SECRET,
-    }
-
-    assert decorators._redact_body(body) == {
-        "username": "frog",
-        "password": "***",
-        "previous_password": "***",
-        "new_password": "***",
-        "refresh_token": "***",
-    }
-
-
-def test_redact_body_keeps_non_dict() -> None:
-    assert decorators._redact_body(["password"]) == ["password"]
-    assert decorators._redact_body(None) is None
-
-
-def test_redact_headers() -> None:
-    headers = Headers({"Authorization": f"Bearer {SECRET}", "Accept": "*/*"})
-
-    assert decorators._redact_headers(headers) == {
-        "Authorization": "***",
-        "Accept": "*/*",
-    }
-
-
-def test_redact_headers_without_authorization() -> None:
-    assert decorators._redact_headers(Headers({"Accept": "*/*"})) == {"Accept": "*/*"}
 
 
 def _run_logged_request(
@@ -75,8 +38,10 @@ def _run_logged_request(
     with (
         caplog.at_level(logging.INFO, logger=config.log_server_api.path),
         Flask(__name__).test_request_context(
+            path="/auth/login",
+            method="POST",
             json={"username": "frog", "password": SECRET},
-            headers={"Authorization": f"Bearer {SECRET}"},
+            headers={"authorization": f"Bearer {SECRET}"},
         ),
     ):
         return decorators.log_request(handler)()
@@ -91,9 +56,128 @@ def test_log_request_hides_secrets_and_success_body(
     response = _run_logged_request(caplog, handler)
 
     assert response.status_code == 200
-    assert "frog" in caplog.text
+    assert "POST /auth/login" in caplog.text
+    assert "body_keys=['password', 'username']" in caplog.text
+    assert "frog" not in caplog.text
     assert SECRET not in caplog.text
     assert "issued-token" not in caplog.text
+
+
+def test_log_request_logs_metadata_actor_location_without_body_or_headers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    large_text = "ARTICLE_MARKER_" + ("x" * 10_000)
+
+    def handler() -> Response:
+        g.actor = "alice"
+        return Response(
+            json.dumps({"article_id": 42}),
+            status=201,
+            headers={"Location": "/articles/42"},
+            mimetype="application/json",
+        )
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        Flask(__name__).test_request_context(
+            path="/articles",
+            method="POST",
+            json={"title": "TitleSecret", "body": {"text": large_text}},
+            headers={
+                "AUTHORIZATION": f"Bearer {SECRET}",
+                "X-Custom-Header": "custom-header-value",
+            },
+        ),
+    ):
+        response = decorators.log_request(handler)()
+
+    assert response.status_code == 201
+    assert "POST /articles" in caplog.text
+    assert "actor=alice" in caplog.text
+    assert "body_keys=['body', 'title']" in caplog.text
+    assert "location=/articles/42" in caplog.text
+    assert "ARTICLE_MARKER_" not in caplog.text
+    assert "TitleSecret" not in caplog.text
+    assert SECRET not in caplog.text
+    assert "custom-header-value" not in caplog.text
+    assert len(caplog.text) < 1000
+
+
+def test_log_request_truncates_long_query_and_defaults_to_anonymous(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    long_value = ("q" * 600) + "TAIL_MARKER"
+
+    def handler() -> Response:
+        return Response(status=200)
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        Flask(__name__).test_request_context(
+            path="/articles",
+            method="GET",
+            query_string={"indexes": "0", "tag": long_value},
+        ),
+    ):
+        response = decorators.log_request(handler)()
+
+    assert response.status_code == 200
+    assert "GET /articles" in caplog.text
+    assert "actor=anonymous" in caplog.text
+    assert "..." in caplog.text
+    assert "TAIL_MARKER" not in caplog.text
+
+
+def test_log_request_handles_non_dict_and_empty_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def handler() -> Response:
+        return Response(status=204)
+
+    app = Flask(__name__)
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        app.test_request_context(
+            path="/items",
+            method="POST",
+            json=["non-dict-secret"],
+        ),
+    ):
+        assert decorators.log_request(handler)().status_code == 204
+
+    assert "non-dict-secret" not in caplog.text
+    assert "<non-dict>" in caplog.text
+
+
+def test_app_max_content_length_is_20_mb_and_returns_413_problem_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Импорт src.api.api регистрирует все маршруты на shared.app.
+    from src.api import api as api_module
+
+    assert api_module.routes is not None
+
+    expected_limit = 20 * 1024 * 1024
+    assert shared.app.config["MAX_CONTENT_LENGTH"] == expected_limit
+
+    # Отправляем запрос больше лимита: Werkzeug отклоняет его с 413 до разбора
+    # JSON, а handle_http_exception оборачивает в Problem Details.
+    client = shared.app.test_client()
+    with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
+        response = client.post(
+            "/articles",
+            data=b"x" * (expected_limit + 1),
+            content_type="application/json",
+        )
+    assert response.status_code == 413
+    assert response.mimetype == "application/problem+json"
+    problem = response.get_json()
+    assert problem["type"] == "about:blank"
+    assert problem["status"] == 413
+    assert problem["title"]
+    assert problem["detail"]
+    assert "413 Request Entity Too Large" in caplog.text
+    assert "<payload-too-large>" in caplog.text
 
 
 def test_log_request_writes_error_body(caplog: pytest.LogCaptureFixture) -> None:
