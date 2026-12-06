@@ -69,9 +69,9 @@ register_contract(
 
 
 @app.route("/users/me", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_me_get() -> ResponseReturnValue:
     """Возвращает выбранные поля данных собственного профиля авторизованного
     пользователя.
@@ -131,9 +131,9 @@ def api_users_me_get() -> ResponseReturnValue:
 
 
 @app.route("/users/me", methods=["PATCH"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_me_patch() -> ResponseReturnValue:
     """Частично обновляет данные авторизованного пользователя: только те поля,
     что переданы в запросе.
@@ -200,9 +200,9 @@ def api_users_me_patch() -> ResponseReturnValue:
 
 
 @app.route("/users/me", methods=["DELETE"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_me_delete() -> ResponseReturnValue:
     """Удаляет аккаунт авторизованного пользователя.
 

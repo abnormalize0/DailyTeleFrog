@@ -40,9 +40,9 @@ register_contract(
 
 
 @app.route("/comments/<int:comment_id>/like", methods=["PUT"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_comments_like_put(comment_id: int) -> ResponseReturnValue:
     """Ставит лайк авторизованного пользователя на комментарий.
 
@@ -71,9 +71,9 @@ def api_comments_like_put(comment_id: int) -> ResponseReturnValue:
 
 
 @app.route("/comments/<int:comment_id>/like", methods=["DELETE"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_comments_like_delete(comment_id: int) -> ResponseReturnValue:
     """Снимает лайк авторизованного пользователя с комментария.
 

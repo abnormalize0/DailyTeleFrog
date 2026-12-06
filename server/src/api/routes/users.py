@@ -29,9 +29,9 @@ register_contract(
 
 
 @app.route("/users", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_post() -> ResponseReturnValue:
     """Регистрирует нового пользователя.
 

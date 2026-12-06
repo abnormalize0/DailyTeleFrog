@@ -51,9 +51,9 @@ register_contract(
 
 
 @app.route("/comments/<int:comment_id>", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
     """Возвращает выбранные поля данных о комментарии.
 
@@ -114,9 +114,9 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
 
 
 @app.route("/comments/<int:comment_id>", methods=["DELETE"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_comments_item_delete(comment_id: int) -> ResponseReturnValue:
     """Удаляет комментарий авторизованного пользователя.
 

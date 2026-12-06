@@ -27,9 +27,9 @@ register_contract(
 
 
 @app.route("/users/me/password", methods=["PUT"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_me_password_put() -> ResponseReturnValue:
     """Меняет пароль авторизованного пользователя.
 

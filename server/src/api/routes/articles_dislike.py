@@ -40,9 +40,9 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>/dislike", methods=["PUT"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_dislike_put(article_id: int) -> ResponseReturnValue:
     """Ставит дизлайк авторизованного пользователя на статью.
 
@@ -87,9 +87,9 @@ def api_articles_dislike_put(article_id: int) -> ResponseReturnValue:
 
 
 @app.route("/articles/<int:article_id>/dislike", methods=["DELETE"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_dislike_delete(article_id: int) -> ResponseReturnValue:
     """Снимает дизлайк авторизованного пользователя с статьи.
 

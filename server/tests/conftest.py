@@ -81,13 +81,14 @@ def db_engine() -> Engine:
     return create_engine(os.environ["MVP_DB_URL_TEST"])
 
 
-def _wait_for_server(process: subprocess.Popen[bytes]) -> None:
+def _wait_for_server(process: subprocess.Popen[bytes], log_path: str) -> None:
     """Ждёт, пока сервер начнёт отвечать по HTTP. Настоящий запрос вместо чтения
     его вывода: так тест не зависает, если сервер упал при запуске, и не ждёт
     лишнего, если сервер поднялся быстро.
 
     Args:
         process: процесс тестового сервера.
+        log_path: путь к файлу перенаправленного вывода процесса сервера.
 
     Returns:
         None; если сервер упал или не поднялся вовремя, тест проваливается.
@@ -95,8 +96,12 @@ def _wait_for_server(process: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + SERVER_START_TIMEOUT_S
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            _, stderr = process.communicate()
-            pytest.fail(f"Server exited on startup:\n{stderr.decode('utf8')}")
+            output = (
+                Path(log_path).read_text(encoding="utf-8", errors="replace")
+                if os.path.exists(log_path)
+                else ""
+            )
+            pytest.fail(f"Server exited on startup:\n{output}")
         try:
             requests.options(LOCALHOST + "/users", timeout=1)
             return
@@ -144,40 +149,45 @@ def server(
     scheme.Base.metadata.drop_all(db_engine)
     scheme.Base.metadata.create_all(db_engine)
     shutil.rmtree(os.path.join(WORKDIR, "log"), ignore_errors=True)
+    log_dir = os.path.join(WORKDIR, "log")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "server_api.log")
 
     # Явно задаём CORS_ORIGINS для тестового сервера: assert_preflight_allows
     # и e2e-тесты CORS проверяют работу с http://client.test независимо от .env.
+    # Сервер пишет логи в StreamHandler (stdout/stderr), поэтому перенаправляем
+    # вывод процесса в файл внутри WORKDIR для read_server_log() и test_logs/.
     server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            str(SERVER_ROOT / "start.py"),
-            "-t",
-            "--working-directory",
-            WORKDIR,
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=server_env,
-    )
-    try:
-        _wait_for_server(process)
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(SERVER_ROOT / "start.py"),
+                "-t",
+                "--working-directory",
+                WORKDIR,
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=server_env,
+        )
+        try:
+            _wait_for_server(process, log_path)
 
-        with open(os.path.join(WORKDIR, "lastpid.txt"), "w+") as pid_file:
-            pid_file.write(str(process.pid))
+            with open(os.path.join(WORKDIR, "lastpid.txt"), "w+") as pid_file:
+                pid_file.write(str(process.pid))
 
-        yield process
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                _, stderr = process.communicate(timeout=SERVER_STOP_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                # Следующий тест не сможет занять порт, пока этот сервер жив.
-                process.kill()
-                _, stderr = process.communicate()
-            print(stderr.decode("utf8"))
-        _save_test_log(request.node.nodeid)
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=SERVER_STOP_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    # Следующий тест не сможет занять порт, пока этот сервер жив.
+                    process.kill()
+                    process.wait()
+    _save_test_log(request.node.nodeid)
 
 
 @pytest.fixture

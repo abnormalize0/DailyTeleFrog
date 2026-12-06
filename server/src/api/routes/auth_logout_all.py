@@ -25,9 +25,9 @@ register_contract(
 
 
 @app.route("/auth/logout-all", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_auth_logout_all_post() -> ResponseReturnValue:
     """Завершает все сессии пользователя: отзывает все его access и refresh токены.
 

@@ -36,9 +36,9 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>/comments", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_comments_post(article_id: int) -> ResponseReturnValue:
     """Добавляет комментарий (или ответ на комментарий) к статье от имени
     авторизованного пользователя.

@@ -32,3 +32,18 @@ date: 2026-11-23
 - Декораторы в `src/log.py` и `src/api/decorators.py` сохраняют `__doc__` и сигнатуру (`functools.wraps`).
 - `FileHandler` заменён на `StreamHandler`, а e2e-тесты чтения логов (`read_server_log`) работают с выводом процесса.
 - Прогнан `black` и полный `make test` проходит.
+
+## Итог
+
+- **Ветка:** `issue-0040-logging-decorators-and-stdout-stream`
+- **Что сделано:**
+  - В `src/log.py` (`timer`) и `src/api/decorators.py` (`log_request`, `safe_api`) ручное присваивание `wrapper.__name__` заменено на `@functools.wraps(func)`.
+  - Во всех 18 файлах маршрутов `src/api/routes/*.py` (27 обработчиков) переставлены декораторы в порядок `@app.route(...)` → `@log_request` → `@log.timer(config.log_server_api)` → `@safe_api`.
+  - Порядок декораторов зафиксирован в докстринге `src/api/api.py` и в скиле `.agents/skills/dailytelefrog-new-api-method/SKILL.md`.
+  - В `start.py` `logging.FileHandler` заменён на `logging.StreamHandler(sys.stdout)`, убрано создание директории `log/`, CLI-запуск вынесен в `main()` под `if __name__ == "__main__":`.
+  - В `tests/conftest.py` вывод (`stdout` и `stderr`) процесса тестового сервера перенаправлен в `WORKDIR/log/server_api.log`, а диагностика падения на старте читает этот файл.
+  - Добавлены unit-тесты в `src/api/tests/test_decorators.py` и `src/tests/test_log.py` (метаданные `functools.wraps`, логирование traceback + времени + `Result: 500` на исключении, AST-проверка порядка декораторов во всех маршрутах, `StreamHandler` в `start.set_up_loggers()`).
+  - Дополнительно по запросу пользователя в `AGENTS.md` зафиксировано правило зачёркивать выполненные пункты в `issues/ROADMAP.md`, и зачёркнуты выполненные пункты `0037`, `0039`, `0040`.
+- **Причины и решения:**
+  - `@safe_api` перенесён внутрь `@log.timer` и `@log_request`, чтобы 500-ответ после перехвата исключения возвращался через внешние декораторы и не терял время выполнения и `Result: 500 ...`.
+  - `StreamHandler(sys.stdout)` выбран для совместимости с Docker/Gunicorn (12-factor, без гонок записи и ручной ротации); в `tests/conftest.py` сохранён путь `WORKDIR/log/server_api.log`, благодаря чему `tests/helpers.py::read_server_log()`, `tests/routes/test_errors.py` и `Makefile` (`test_logs/`) работают без изменений.

@@ -37,9 +37,9 @@ register_contract(
 
 
 @app.route("/auth/login", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_auth_login_post() -> ResponseReturnValue:
     """Проверяет пароль пользователя и выпускает пару токенов авторизации
     (используется при входе в систему).

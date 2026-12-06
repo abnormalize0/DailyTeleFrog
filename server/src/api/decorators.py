@@ -5,6 +5,7 @@
 логирования не зависел от Flask и слоя `src/api/`.
 """
 
+import functools
 import logging
 import traceback
 from collections.abc import Callable
@@ -73,6 +74,9 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
     """
     func_name = str(getattr(func, "__name__", ""))
 
+    # @functools.wraps сохраняет __name__ (для регистрации маршрута во Flask),
+    # __doc__, __annotations__ и сигнатуру обработчика.
+    @functools.wraps(func)
     def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> Response:
         logger = logging.getLogger(config.log_server_api.path)
         logger.info(f"Got request {func_name}")
@@ -98,8 +102,6 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
         logger.info(f"Result: {result.status} {details}\n\n\n\n")
         return result
 
-    # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
-    wrapper.__name__ = func_name
     return wrapper
 
 
@@ -113,8 +115,8 @@ def safe_api(func: Callable[_P, _R]) -> Callable[_P, _R | Response]:
         Обертка над func: при исключении логирует traceback и возвращает
         ответ 500 в формате Problem Details вместо повторного выброса исключения.
     """
-    func_name = str(getattr(func, "__name__", ""))
 
+    @functools.wraps(func)
     def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R | Response:
         try:
             result = func(*args, **kwargs)
@@ -129,5 +131,4 @@ def safe_api(func: Callable[_P, _R]) -> Callable[_P, _R | Response]:
                 )
             )
 
-    wrapper.__name__ = func_name
     return wrapper

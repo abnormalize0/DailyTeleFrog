@@ -29,9 +29,9 @@ register_contract(
 
 
 @app.route("/auth/refresh", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_auth_refresh_post() -> ResponseReturnValue:
     """Выпускает новую пару токенов взамен истёкшего access token, по refresh token.
 

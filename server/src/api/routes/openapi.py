@@ -27,9 +27,9 @@ register_contract(
 
 
 @app.route("/openapi.json", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_openapi_get() -> ResponseReturnValue:
     """Возвращает спецификацию OpenAPI 3.1.0 текущего REST API.
 

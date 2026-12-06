@@ -4,7 +4,9 @@
 """
 
 import ast
+import inspect
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -73,3 +75,42 @@ def test_timer_keeps_function_name() -> None:
     timer = log.timer(config.log_server_api)
 
     assert timer(api_example).__name__ == "api_example"
+
+
+def test_timer_preserves_metadata_and_signature() -> None:
+    def api_example(article_id: int, verbose: bool = True) -> str:
+        """Документация обработчика."""
+        return f"{article_id}:{verbose}"
+
+    wrapped = log.timer(config.log_server_api)(api_example)
+
+    assert wrapped.__name__ == "api_example"
+    assert wrapped.__doc__ == "Документация обработчика."
+    assert getattr(wrapped, "__wrapped__", None) is api_example
+    assert inspect.signature(wrapped) == inspect.signature(api_example)
+
+
+def test_start_logging_uses_stream_handler_without_creating_log_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import start
+
+    monkeypatch.chdir(tmp_path)
+    logger_name = config.log_server_api.path
+    logger = logging.getLogger(logger_name)
+    original_handlers = list(logger.handlers)
+    original_level = logger.level
+    logger.handlers.clear()
+    try:
+        start.set_up_loggers()
+        assert not (tmp_path / "log").exists()
+        assert len(logger.handlers) == 1
+        handler = logger.handlers[0]
+        assert isinstance(handler, logging.StreamHandler)
+        assert not isinstance(handler, logging.FileHandler)
+        assert handler.stream is sys.stdout
+    finally:
+        logger.handlers.clear()
+        for existing in original_handlers:
+            logger.addHandler(existing)
+        logger.setLevel(original_level)

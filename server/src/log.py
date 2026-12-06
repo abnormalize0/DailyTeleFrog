@@ -3,6 +3,7 @@
 на сервере (без привязки к Flask и слою `src/api/`).
 """
 
+import functools
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -29,6 +30,9 @@ def timer(
     def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
         func_name = str(getattr(func, "__name__", ""))
 
+        # @functools.wraps сохраняет __name__ (по нему @app.route регистрирует
+        # endpoint), __doc__, __annotations__ и сигнатуру оборачиваемой функции.
+        @functools.wraps(func)
         def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             logger = logging.getLogger(log_file.path)
             start = datetime.now()
@@ -41,8 +45,6 @@ def timer(
             logger.info(f"Processed request in {exec_time_str}: {func_name}")
             return result
 
-        # @app.route регистрирует url по имени wrapper, поэтому копируем имя func.
-        wrapper.__name__ = func_name
         return wrapper
 
     return decorator

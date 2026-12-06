@@ -28,9 +28,9 @@ register_contract(
 
 
 @app.route("/users/me/email", methods=["PUT"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_users_me_email_put() -> ResponseReturnValue:
     """Меняет email авторизованного пользователя.
 

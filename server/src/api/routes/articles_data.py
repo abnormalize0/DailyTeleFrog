@@ -35,9 +35,9 @@ register_contract(
 
 
 @app.route("/articles/<int:article_id>/data", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_data_get(article_id: int) -> ResponseReturnValue:
     """Возвращает выбранные поля данных о статье.
 

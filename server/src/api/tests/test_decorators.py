@@ -5,15 +5,19 @@ test_request_context: декораторам нужен только конте�
 сервер.
 """
 
+import ast
+import inspect
 import json
 import logging
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from flask import Flask, Response
 from werkzeug.datastructures import Headers
 
 from src import config
+from src import log
 from src.api import decorators
 
 SECRET = "secret-value"
@@ -174,3 +178,78 @@ def test_http_decorators_keep_function_name() -> None:
 
     assert decorators.log_request(api_example).__name__ == "api_example"
     assert decorators.safe_api(api_example).__name__ == "api_example"
+
+
+def test_http_decorators_preserve_metadata_and_signature() -> None:
+    def api_example(item_id: int, flag: bool = False) -> str:
+        """Документация обработчика."""
+        return f"{item_id}:{flag}"
+
+    for decorator in (decorators.log_request, decorators.safe_api):
+        wrapped = decorator(api_example)
+        assert wrapped.__name__ == "api_example"
+        assert wrapped.__doc__ == "Документация обработчика."
+        assert getattr(wrapped, "__wrapped__", None) is api_example
+        assert inspect.signature(wrapped) == inspect.signature(api_example)
+
+
+def test_decorator_chain_logs_traceback_duration_and_500_on_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    @decorators.log_request
+    @log.timer(config.log_server_api)
+    @decorators.safe_api
+    def failing_handler() -> Response:
+        raise RuntimeError("boom-500")
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        Flask(__name__).test_request_context(),
+    ):
+        response = failing_handler()
+
+    assert response.status_code == 500
+    assert response.mimetype == "application/problem+json"
+    assert "boom-500" in caplog.text
+    assert "Processed request in" in caplog.text
+    assert "failing_handler" in caplog.text
+    assert "Result: 500 INTERNAL SERVER ERROR" in caplog.text
+
+
+def _decorator_name(node: ast.expr) -> str:
+    """Возвращает короткое имя декоратора из AST-узла.
+
+    Args:
+        node: AST-узел декоратора.
+
+    Returns:
+        Имя вида `safe_api`, `log_request`, `log.timer`, `app.route`.
+    """
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+        return f"{target.value.id}.{target.attr}"
+    return ast.dump(target)
+
+
+def test_all_route_handlers_place_safe_api_innermost() -> None:
+    routes_dir = Path(__file__).resolve().parent.parent / "routes"
+    route_files = sorted(
+        path for path in routes_dir.glob("*.py") if path.name != "__init__.py"
+    )
+    assert route_files
+    checked = 0
+    for route_file in route_files:
+        tree = ast.parse(route_file.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("api_"):
+                names = [_decorator_name(dec) for dec in node.decorator_list]
+                assert names == [
+                    "app.route",
+                    "log_request",
+                    "log.timer",
+                    "safe_api",
+                ], f"{route_file.name}:{node.name} has decorators {names}"
+                checked += 1
+    assert checked > 0

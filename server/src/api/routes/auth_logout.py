@@ -35,9 +35,9 @@ register_contract(
 
 
 @app.route("/auth/logout", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_auth_logout_post() -> ResponseReturnValue:
     """Завершает текущую сессию: отзывает access и refresh токены.
 

@@ -57,9 +57,9 @@ register_contract(
 
 
 @app.route("/articles", methods=["POST"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_post() -> ResponseReturnValue:
     """Публикует новую статью от имени авторизованного пользователя.
 
@@ -132,9 +132,9 @@ def api_articles_post() -> ResponseReturnValue:
 
 
 @app.route("/articles", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_get() -> ResponseReturnValue:
     """Возвращает одну или несколько страниц ленты статей с превью каждой статьи.
 

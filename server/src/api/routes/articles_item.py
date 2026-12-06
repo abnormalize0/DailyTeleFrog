@@ -110,9 +110,9 @@ def _dump_comment_tree_json(raw_roots: object) -> str:
 
 
 @app.route("/articles/<int:article_id>", methods=["GET"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_item_get(article_id: int) -> ResponseReturnValue:
     """Возвращает полную информацию о статье для отображения страницы статьи.
 
@@ -184,9 +184,9 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
 
 
 @app.route("/articles/<int:article_id>", methods=["DELETE"])
-@safe_api
 @log_request
 @log.timer(config.log_server_api)
+@safe_api
 def api_articles_item_delete(article_id: int) -> ResponseReturnValue:
     """Удаляет статью авторизованного пользователя.
 
