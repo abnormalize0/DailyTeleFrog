@@ -54,8 +54,9 @@ def run_server(server_mode: str = "production") -> None:
     Returns:
         None
     """
-    if server_mode == "test":
-        shared.db_url = os.getenv("MVP_DB_URL_TEST")
-    else:
-        shared.db_url = os.getenv("MVP_DB_URL_PRODUCTION")
+    env_name = "MVP_DB_URL_TEST" if server_mode == "test" else "MVP_DB_URL_PRODUCTION"
+    url = os.getenv(env_name)
+    if not url:
+        raise RuntimeError(f"{env_name} is not set")
+    shared.init_db(url)
     shared.app.run(host="0.0.0.0", port=5000)

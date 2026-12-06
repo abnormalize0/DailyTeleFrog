@@ -27,3 +27,12 @@ date: 2026-11-23
 - В `create_engine` заданы `pool_pre_ping=True` и `pool_recycle=3600`.
 - Есть unit-проверки инициализации и параметров `Engine`.
 - Прогнан `black` и полный `make test` проходит.
+
+
+## Итог
+- **Ветка:** `issue-0037-sqlalchemy-pool-and-engine-init`
+- **Что сделано:**
+  - `src/api/shared.py`: добавлена `init_db(url)` (`create_engine` с `isolation_level="READ COMMITTED"`, `pool_pre_ping=True`, `pool_recycle=3600`; прежний Engine при повторном вызове закрывается); `get_session()` больше не создаёт Engine лениво и бросает `RuntimeError`, если `init_db` не вызывалась; удалён глобал `db_url`.
+  - `src/api/api.py`: `run_server` читает `MVP_DB_URL_*`, падает с `RuntimeError` при пустой переменной и вызывает `shared.init_db(url)` до `app.run`.
+  - Добавлен `src/api/tests/test_engine_init.py` (4 теста: без init, параметры пула, переиспользование Engine, невалидный URL).
+- **Причины и решения:** гонка и поздняя ошибка конфигурации возникали из-за ленивой инициализации; теперь fail-fast на старте, а `pool_pre_ping`/`pool_recycle` защищают от соединений, закрытых MySQL по `wait_timeout`. Комментарий про запрет `gunicorn --preload` без `post_fork` с `engine.dispose()` лежит в докстринге `init_db`; для [0036](0036-gunicorn-wsgi-server.md) вызов `init_db` надо будет перенести в WSGI-фабрику/`post_fork`. Независимое ревью (`dailytelefrog-self-review`): `APPROVE`, проблем не обнаружено.

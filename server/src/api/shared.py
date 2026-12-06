@@ -1,6 +1,6 @@
 """
 Этот файл служит для хранения общего для всех API-методов: Flask-приложения
-`app`, чтения текущего db_url, хелперов авторизации и делегирования разбора
+`app`, инициализации Engine БД, хелперов авторизации и делегирования разбора
 запросов в единый модуль `validation.py` (см. decisions/0020-contract-first-openapi.md).
 """
 
@@ -42,8 +42,7 @@ app = Flask(__name__)
 app.json = _StrictJSONProvider(app)
 cors = CORS(app)
 
-# Устанавливается run_server() (см. api.py) перед запуском сервера.
-db_url: str | None = None
+# Создаётся явно через init_db() на старте приложения (см. api.run_server).
 _engine: Engine | None = None
 
 
@@ -64,14 +63,36 @@ def handle_http_exception(error: HTTPException) -> WerkzeugResponse:
     return response
 
 
+def init_db(url: str) -> None:
+    """Создаёт общий Engine SQLAlchemy; вызывается один раз на старте приложения.
+
+    Явная инициализация ловит ошибку конфигурации БД при старте и исключает гонку
+    создания пула при одновременных первых запросах.
+
+    Нельзя запускать gunicorn с `--preload` без `post_fork`-хука с
+    `engine.dispose()`: иначе пул соединений разделится между форкнутыми воркерами.
+
+    Args:
+        url: SQLAlchemy DB URL.
+    """
+    global _engine
+    # READ COMMITTED вместо REPEATABLE READ: см. decisions/0009-api-atomicity.md.
+    # pre_ping и recycle защищают от соединений, закрытых MySQL по wait_timeout.
+    engine = create_engine(
+        url,
+        isolation_level="READ COMMITTED",
+        pool_pre_ping=True,
+        pool_recycle=3600,
+    )
+    previous, _engine = _engine, engine
+    if previous is not None:
+        previous.dispose()
+
+
 def get_session() -> Session:
     """Открывает сессию SQLAlchemy, переиспользуя общий Engine между запросами."""
-    global _engine
     if _engine is None:
-        if db_url is None:
-            raise RuntimeError("db_url is not configured")
-        # READ COMMITTED вместо REPEATABLE READ: см. decisions/0009-api-atomicity.md.
-        _engine = create_engine(db_url, isolation_level="READ COMMITTED")
+        raise RuntimeError("Engine is not initialized: call init_db(url) on startup")
     return Session(_engine)
 
 
@@ -183,12 +204,12 @@ __all__ = [
     "app",
     "check_structure",
     "cors",
-    "db_url",
     "error_response",
     "fill_default",
     "get_bearer_token",
     "get_session",
     "handle_http_exception",
+    "init_db",
     "optional_auth",
     "parse_body",
     "parse_query",
