@@ -21,6 +21,7 @@ pip install -r deployment/requirements.txt
 - `MVP_DB_URL_PRODUCTION` — SQLAlchemy DB URL для продакшн-режима.
 - `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов.
 - `MVP_PATH` — корень рабочей директории для e2e-тестов (внутри Docker-контейнеров — `/app`).
+- `CORS_ORIGINS` — список разрешённых origin для CORS через запятую (например, `http://localhost:5173`). Если переменная не задана или пуста, CORS закрыт для всех внешних origin (fail-closed); при локальной разработке и деплое нужно явно прописать origin фронтенда в `.env`.
 - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнера `mysql:1.0` (`make run`, `make test-env`).
 
 Схема базы данных не создаётся через `start.py` — она должна уже существовать (тестовый набор пересоздаёт таблицы из `scheme.Base.metadata`).

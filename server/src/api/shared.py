@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import json
+import os
 
 from flask import Flask, Response, request
 from flask.json.provider import DefaultJSONProvider
@@ -38,9 +39,27 @@ class _StrictJSONProvider(DefaultJSONProvider):
         return super().dumps(obj, **kwargs)
 
 
+def parse_cors_origins(raw: str | None) -> list[str]:
+    """Разбирает список разрешённых CORS origin из строки через запятую.
+
+    При отсутствии или пустом значении возвращает `[]` (fail-closed), чтобы
+    случайно не открыть CORS для всех доменов (`*`) в продакшне.
+
+    Args:
+        raw: значение переменной окружения `CORS_ORIGINS` или `None`.
+
+    Returns:
+        Список непустых origin с обрезанными пробелами.
+    """
+    if not raw:
+        return []
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
 app = Flask(__name__)
 app.json = _StrictJSONProvider(app)
-cors = CORS(app)
+# Разрешённые origin берутся из CORS_ORIGINS; пустой список даёт fail-closed.
+cors = CORS(app, origins=parse_cors_origins(os.getenv("CORS_ORIGINS")))
 
 # Создаётся явно через init_db() на старте приложения (см. api.run_server).
 _engine: Engine | None = None
@@ -212,6 +231,7 @@ __all__ = [
     "init_db",
     "optional_auth",
     "parse_body",
+    "parse_cors_origins",
     "parse_query",
     "problem_response",
     "read_body",

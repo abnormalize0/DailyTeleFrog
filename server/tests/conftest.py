@@ -145,6 +145,9 @@ def server(
     scheme.Base.metadata.create_all(db_engine)
     shutil.rmtree(os.path.join(WORKDIR, "log"), ignore_errors=True)
 
+    # Явно задаём CORS_ORIGINS для тестового сервера: assert_preflight_allows
+    # и e2e-тесты CORS проверяют работу с http://client.test независимо от .env.
+    server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
     process = subprocess.Popen(
         [
             sys.executable,
@@ -155,6 +158,7 @@ def server(
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        env=server_env,
     )
     try:
         _wait_for_server(process)
