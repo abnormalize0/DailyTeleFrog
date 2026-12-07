@@ -5,25 +5,15 @@ Pydantic-схем (`schemas/`), без ручного дублирования �
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from functools import partial
 
 from flask import Blueprint, Flask
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from . import registry, schemas, validation
+from . import registry, validation
 
 info = Blueprint("info", __name__)
-
-# Фабрики значений по умолчанию для совместимости с legacy-хелпером fill_default.
-type_defaults: dict[str, Callable[[], object]] = {
-    "int": lambda: None,
-    "str": str,
-    "list": list,
-    "dict": dict,
-    "bool": lambda: True,
-}
 
 _EXTRA_KEYS = (
     "max_bytes",
@@ -76,21 +66,6 @@ def model_to_options_fields(
         _field_to_option_dict(name, field_info, container)
         for name, field_info in model_cls.model_fields.items()
     ]
-
-
-# Проекции схем для unit-тестов (единый источник правды — Pydantic-модели).
-articles_post = model_to_options_fields(schemas.ArticlesPostRequest, "body")
-articles_get = model_to_options_fields(schemas.ArticlesGetQuery, "query")
-articles_comments_post = model_to_options_fields(
-    schemas.ArticlesCommentsPostRequest, "body"
-)
-users_post = model_to_options_fields(schemas.UsersPostRequest, "body")
-users_me_patch = model_to_options_fields(schemas.UsersMePatchRequest, "body")
-users_me_email_put = model_to_options_fields(schemas.UsersMeEmailPutRequest, "body")
-users_me_password_put = model_to_options_fields(
-    schemas.UsersMePasswordPutRequest, "body"
-)
-auth_login_post = model_to_options_fields(schemas.AuthLoginPostRequest, "body")
 
 
 def _build_path_options_payload(

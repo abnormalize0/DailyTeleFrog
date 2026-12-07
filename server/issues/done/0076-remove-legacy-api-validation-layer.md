@@ -22,3 +22,15 @@ date: 2026-12-02
 ## Готово, когда
 - В `src/api/` отсутствует `legacy_schema.py` и неиспользуемые роутами legacy-обёртки в `shared.py`/`api_info.py`.
 - Все unit- и e2e-тесты переведены на актуальный слой валидации, `make verify` и `make test` проходят без ошибок.
+
+## Итог
+- **Ветка:** `issue-0076-remove-legacy-api-validation-layer`
+- **Что сделано:**
+  - Удалён модуль `src/api/legacy_schema.py`.
+  - Из `src/api/shared.py` удалены legacy-обёртки (`_stored_size`, `_parse_query_value`, `_check_limits`, `check_structure`, `read_body`, `read_query`, `fill_default`), их экспорты из `__all__` и лишние импорты.
+  - Из `src/api/api_info.py` удалены `type_defaults` и 8 ручных проекций схем (`articles_post`..`auth_login_post`), сохранены `model_to_options_fields` и `register_options_routes`.
+  - В `src/db/scheme/{article,comment,user}.py` обновлены устаревшие ссылки в комментариях на `src/api/schemas/base.py::{ARTICLE_BODY_MAX_BYTES,TEXT_MAX_BYTES}`.
+  - Тесты в `src/api/tests/test_shared.py` переведены на актуальные интерфейсы `text_rules`, `validation`, `shared.parse_body`/`parse_query` и Pydantic-схемы `src/api/schemas/`; 3 теста удалённой `fill_default` заменены на `test_schema_defaults_return_independent_collections`.
+- **Причины и решения:**
+  - После миграции на Contract-First Pydantic v2 (`0056` / `decisions/0020`) legacy-слой поддерживался только ради старых unit-тестов и создавал второй параллельный путь валидации.
+  - Для unit-проверок валидатора вместо динамической генерации моделей (`model_from_pattern`) используются явные локальные наследники `StrictBodyModel`/`StrictQueryModel` и боевые схемы из `src/api/schemas/`, что проверяет ровно тот же код, который работает на боевых маршрутах.

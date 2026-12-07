@@ -35,7 +35,7 @@ class Article(Base):
     # String(n). MEDIUMTEXT, а не Text: в 65 535 байт Text блочная разметка
     # оставляет примерно 34 000 русских символов, а лонгрид бывает длиннее. Предел
     # MEDIUMTEXT — 16 777 215 байт, API проверяет его до записи (см.
-    # api_info.ARTICLE_BODY_MAX_BYTES).
+    # src/api/schemas/base.py::ARTICLE_BODY_MAX_BYTES).
     body: Mapped[str] = mapped_column(MEDIUMTEXT)
 
     # FK на users.username — у статьи всегда есть автор, поле обязательное

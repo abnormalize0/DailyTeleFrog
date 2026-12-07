@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 import json
 import os
 
@@ -21,7 +20,6 @@ from werkzeug.wrappers import Response as WerkzeugResponse
 
 from ..db import auth, rows
 from ..request_status import ErrorType
-from . import api_info, legacy_schema, text_rules, validation
 from .errors import problem_response
 from .validation import (
     error_response,
@@ -207,74 +205,11 @@ def optional_auth(session: Session | None) -> tuple[str | None, Response | None]
     return username, None
 
 
-_stored_size = text_rules.stored_size
-_parse_query_value = validation.parse_query_value
-
-
-def _check_limits(value: object, element: Mapping[str, object]) -> str | None:
-    """Делегирует проверку ограничений поля в единый валидатор `validation.py`."""
-    min_len = element.get("min_length")
-    max_len = element.get("max_length")
-    return text_rules.check_field_limits(
-        value,
-        element,
-        min_len=min_len if isinstance(min_len, int) else None,
-        max_len=max_len if isinstance(max_len, int) else None,
-    )
-
-
-def check_structure(
-    data: dict[str, object], pattern: Sequence[Mapping[str, object]]
-) -> list[dict[str, str]]:
-    """Делегирует проверку словаря по legacy-схеме в единый валидатор Pydantic."""
-    model_cls = legacy_schema.model_from_pattern(pattern)
-    return validation.collect_field_errors(model_cls, data)
-
-
-def read_body(
-    pattern: Sequence[Mapping[str, object]],
-) -> tuple[dict[str, object] | None, Response | None]:
-    """Читает и валидирует JSON-тело по legacy-схеме через Pydantic."""
-    model_cls = legacy_schema.model_from_pattern(pattern)
-    parsed, err = parse_body(model_cls)
-    if err is not None or parsed is None:
-        return None, err
-    return parsed.model_dump(exclude_unset=True), None
-
-
-def read_query(
-    pattern: Sequence[Mapping[str, object]],
-) -> tuple[dict[str, object] | None, Response | None]:
-    """Читает и валидирует query-строку по legacy-схеме через Pydantic."""
-    model_cls = legacy_schema.model_from_pattern(pattern)
-    parsed, err = parse_query(model_cls)
-    if err is not None or parsed is None:
-        return None, err
-    return parsed.model_dump(exclude_unset=True), None
-
-
-def fill_default(
-    data: dict[str, object], pattern: Sequence[Mapping[str, object]]
-) -> dict[str, object]:
-    """Дополняет data значениями по умолчанию (для legacy-тестов)."""
-    for value in pattern:
-        name = str(value["name"])
-        if name not in data:
-            type_name = str(value["type"])
-            data[name] = api_info.type_defaults[type_name]()
-    return data
-
-
 __all__ = [
-    "_check_limits",
-    "_parse_query_value",
-    "_stored_size",
     "app",
-    "check_structure",
     "configure_cors",
     "cors",
     "error_response",
-    "fill_default",
     "get_bearer_token",
     "get_session",
     "handle_http_exception",
@@ -284,8 +219,6 @@ __all__ = [
     "parse_cors_origins",
     "parse_query",
     "problem_response",
-    "read_body",
-    "read_query",
     "require_auth",
     "require_no_params",
 ]

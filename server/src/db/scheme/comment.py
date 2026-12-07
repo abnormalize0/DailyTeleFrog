@@ -40,7 +40,7 @@ class Comment(Base):
 
     # Текст комментария — свободный текст, поэтому Text, а не String(n). Предел
     # Text в MySQL — 65 535 байт, API проверяет его до записи (см.
-    # api_info.TEXT_MAX_BYTES).
+    # src/api/schemas/base.py::TEXT_MAX_BYTES).
     text: Mapped[str] = mapped_column(Text)
 
     # Мс с 1970 года — единый формат времени по проекту.

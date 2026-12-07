@@ -53,7 +53,7 @@ class User(Base):
     # Optional — описание профиля необязательно. Text, а не String(n): это
     # свободный текст, в отличие от коротких полей вроде username/nickname.
     # Предел Text в MySQL — 65 535 байт, API проверяет его до записи (см.
-    # api_info.TEXT_MAX_BYTES).
+    # src/api/schemas/base.py::TEXT_MAX_BYTES).
     description: Mapped[str | None] = mapped_column(Text)
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, потому
