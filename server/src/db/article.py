@@ -9,6 +9,7 @@ from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -34,12 +35,12 @@ def is_article_not_exist(session: Session, article_id: int) -> bool:
     Returns:
         `True`, если статьи не существует или она удалена, иначе `False`.
     """
-    article = (
-        session.query(scheme.Article)
+    article_id_row = (
+        session.query(scheme.Article.id)
         .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
         .scalar()
     )
-    return article is None
+    return article_id_row is None
 
 
 def post(
@@ -154,7 +155,11 @@ def add_tags(
 
 
 def is_liked(
-    session: Session, article_id: int, username: str | None
+    session: Session,
+    article_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
 ) -> tuple[request_status.Status, bool]:
     """Проверяет, лайкнул ли username статью.
 
@@ -162,13 +167,15 @@ def is_liked(
         session: сессия SQLAlchemy.
         article_id: id статьи.
         username: имя пользователя.
+        check_exists: проверять ли существование статьи (можно отключить,
+            если вызывающий уже проверил её в текущей транзакции).
 
     Returns:
         Кортеж (`Status`, bool):
             - OK и `True`/`False` — лайкнул ли username статью.
             - OK и `False` — если статья не существует.
     """
-    if username is None or is_article_not_exist(session, article_id):
+    if username is None or (check_exists and is_article_not_exist(session, article_id)):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -184,7 +191,11 @@ def is_liked(
 
 
 def is_disliked(
-    session: Session, article_id: int, username: str | None
+    session: Session,
+    article_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
 ) -> tuple[request_status.Status, bool]:
     """Проверяет, дизлайкнул ли username статью.
 
@@ -192,13 +203,15 @@ def is_disliked(
         session: сессия SQLAlchemy.
         article_id: id статьи.
         username: имя пользователя.
+        check_exists: проверять ли существование статьи (можно отключить,
+            если вызывающий уже проверил её в текущей транзакции).
 
     Returns:
         Кортеж (`Status`, bool):
             - OK и `True`/`False` — дизлайкнул ли username статью.
             - OK и `False` — если статья не существует.
     """
-    if username is None or is_article_not_exist(session, article_id):
+    if username is None or (check_exists and is_article_not_exist(session, article_id)):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -247,53 +260,62 @@ def _count_dislikes(session: Session, article_id: int) -> int:
     )
 
 
-def likes_count(session: Session, article_id: int) -> _StatusInt:
+def likes_count(
+    session: Session, article_id: int, *, check_exists: bool = True
+) -> _StatusInt:
     """Считает количество лайков статьи.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и количество лайков — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), _count_likes(session, article_id)
 
 
-def dislikes_count(session: Session, article_id: int) -> _StatusInt:
+def dislikes_count(
+    session: Session, article_id: int, *, check_exists: bool = True
+) -> _StatusInt:
     """Считает количество дизлайков статьи.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и количество дизлайков — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), _count_dislikes(session, article_id)
 
 
-def rating(session: Session, article_id: int) -> _StatusInt:
+def rating(
+    session: Session, article_id: int, *, check_exists: bool = True
+) -> _StatusInt:
     """Вычисляет рейтинг статьи (лайки минус дизлайки).
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и рейтинг — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     rating_value = _count_likes(session, article_id) - _count_dislikes(
         session, article_id
@@ -301,20 +323,23 @@ def rating(session: Session, article_id: int) -> _StatusInt:
     return request_status.Status.ok(), rating_value
 
 
-def comments_count(session: Session, article_id: int) -> _StatusInt:
+def comments_count(
+    session: Session, article_id: int, *, check_exists: bool = True
+) -> _StatusInt:
     """Считает количество комментариев статьи, не считая удалённые: заглушка
     нужна только для сохранения ветки ответов.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и количество комментариев — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     comments_count = (
         session.query(scheme.Comment)
@@ -327,10 +352,32 @@ def comments_count(session: Session, article_id: int) -> _StatusInt:
     return request_status.Status.ok(), comments_count
 
 
+def creation_date(session: Session, article_id: int) -> _StatusInt:
+    """Возвращает дату создания статьи без загрузки `Article.body`.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+
+    Returns:
+        Кортеж (`Status`, int):
+            - OK и дата создания (мс с 1970 года) — если статья найдена.
+            - NotFound и `None` — если статья не найдена или удалена.
+    """
+    value = (
+        session.query(scheme.Article.creation_date)
+        .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
+        .scalar()
+    )
+    if value is None:
+        return request_status.not_found("article with id", article_id), None
+    return request_status.Status.ok(), value
+
+
 def get(
     session: Session, article_id: int
 ) -> tuple[request_status.Status, scheme.Article | None]:
-    """Возвращает ORM-объект статьи.
+    """Возвращает ORM-объект статьи за один запрос.
 
     Args:
         session: сессия SQLAlchemy.
@@ -341,29 +388,32 @@ def get(
             - OK и объект статьи — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id), None
     article = (
-        session.query(scheme.Article).where(scheme.Article.id == article_id).scalar()
+        session.query(scheme.Article)
+        .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
+        .scalar()
     )
+    if article is None:
+        return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), article
 
 
 def preview(
-    session: Session, article_id: int
+    session: Session, article_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, dict[str, object] | None]:
     """Возвращает содержимое предпоказа статьи.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, dict):
             - OK и содержимое предпоказа — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     preview_raw = (
         session.query(scheme.ArticlePreview.preview_content)
@@ -378,20 +428,21 @@ def preview(
 
 
 def tags(
-    session: Session, article_id: int
+    session: Session, article_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает теги статьи.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        check_exists: проверять ли существование статьи.
 
     Returns:
         Кортеж (`Status`, list[str]):
             - OK и список тегов — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
-    if is_article_not_exist(session, article_id):
+    if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     tags = (
         session.query(scheme.ArticleTag.tag_name)
@@ -613,3 +664,141 @@ def pages_get(
             pages_by_index[page_index] = rows[slice_start : slice_start + page_size]
 
     return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}
+
+
+def previews_by_ids(
+    session: Session, article_ids: Sequence[int], username: str | None
+) -> dict[int, dict[str, object]]:
+    """Загружает превью статей пакетом за константное число SQL-запросов O(1).
+
+    Колонка `articles.body` не запрашивается. Удалённые или отсутствующие статьи
+    не включаются в результат: при `READ COMMITTED` между выборкой ID в
+    `pages_get` и сборкой превью статья может быть мягко удалена, и лента
+    должна её пропустить, а не падать с 404.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_ids: список id статей.
+        username: пользователь, от чьего имени просматриваются превью
+            (для `is_liked`/`is_disliked`), либо `None` для гостя.
+
+    Returns:
+        Словарь `{article_id: preview_dict}` только для существующих
+        неудалённых статей.
+    """
+    unique_ids = list(dict.fromkeys(article_ids))
+    if not unique_ids:
+        return {}
+
+    article_rows = (
+        session.query(
+            scheme.Article.id,
+            scheme.Article.title,
+            scheme.Article.creation_date,
+            scheme.ArticlePreview.preview_content,
+            scheme.User.username,
+            scheme.User.avatar,
+            scheme.User.nickname,
+            scheme.User.description,
+            scheme.User.is_deleted.label("author_is_deleted"),
+        )
+        .join(
+            scheme.ArticlePreview,
+            scheme.ArticlePreview.article_id == scheme.Article.id,
+        )
+        .join(scheme.User, scheme.User.username == scheme.Article.author_username)
+        .where(scheme.Article.id.in_(unique_ids), scheme.Article.is_deleted.is_(False))
+        .all()
+    )
+    if not article_rows:
+        return {}
+
+    existing_ids = [int(row.id) for row in article_rows]
+
+    likes_by_id: dict[int, int] = {
+        int(art_id): int(cnt)
+        for art_id, cnt in session.query(scheme.ArticleLike.article_id, func.count())
+        .where(scheme.ArticleLike.article_id.in_(existing_ids))
+        .group_by(scheme.ArticleLike.article_id)
+        .all()
+    }
+    dislikes_by_id: dict[int, int] = {
+        int(art_id): int(cnt)
+        for art_id, cnt in session.query(scheme.ArticleDislike.article_id, func.count())
+        .where(scheme.ArticleDislike.article_id.in_(existing_ids))
+        .group_by(scheme.ArticleDislike.article_id)
+        .all()
+    }
+    comments_by_id: dict[int, int] = {
+        int(art_id): int(cnt)
+        for art_id, cnt in session.query(scheme.Comment.article_id, func.count())
+        .where(
+            scheme.Comment.article_id.in_(existing_ids),
+            scheme.Comment.is_deleted.is_(False),
+        )
+        .group_by(scheme.Comment.article_id)
+        .all()
+    }
+    tags_by_id: dict[int, list[str]] = {aid: [] for aid in existing_ids}
+    for art_id, tag_name in (
+        session.query(scheme.ArticleTag.article_id, scheme.ArticleTag.tag_name)
+        .where(scheme.ArticleTag.article_id.in_(existing_ids))
+        .all()
+    ):
+        tags_by_id[int(art_id)].append(str(tag_name))
+
+    liked_ids: set[int] = set()
+    disliked_ids: set[int] = set()
+    if username is not None:
+        normalized_user = username.lower()
+        liked_ids = {
+            int(row[0])
+            for row in session.query(scheme.ArticleLike.article_id)
+            .where(
+                scheme.ArticleLike.article_id.in_(existing_ids),
+                scheme.ArticleLike.username == normalized_user,
+            )
+            .all()
+        }
+        disliked_ids = {
+            int(row[0])
+            for row in session.query(scheme.ArticleDislike.article_id)
+            .where(
+                scheme.ArticleDislike.article_id.in_(existing_ids),
+                scheme.ArticleDislike.username == normalized_user,
+            )
+            .all()
+        }
+
+    result: dict[int, dict[str, object]] = {}
+    for row in article_rows:
+        art_id = int(row.id)
+        if not isinstance(loaded_preview := json.loads(row.preview_content), dict):
+            raise TypeError("Article preview must be a JSON object")
+        if row.author_is_deleted:
+            author_preview: dict[str, object] = {"is_deleted": True}
+        else:
+            author_preview = {
+                "avatar": row.avatar,
+                "nickname": row.nickname,
+                "description": row.description,
+                "username": str(row.username).lower(),
+                "is_deleted": False,
+            }
+        likes_val = likes_by_id.get(art_id, 0)
+        dislikes_val = dislikes_by_id.get(art_id, 0)
+        result[art_id] = {
+            "id": art_id,
+            "title": row.title,
+            "creation_date": row.creation_date,
+            "author_preview": author_preview,
+            "preview_content": loaded_preview,
+            "likes": likes_val,
+            "dislikes": dislikes_val,
+            "rating": likes_val - dislikes_val,
+            "comments_count": comments_by_id.get(art_id, 0),
+            "tags": tags_by_id[art_id],
+            "is_liked": art_id in liked_ids,
+            "is_disliked": art_id in disliked_ids,
+        }
+    return result

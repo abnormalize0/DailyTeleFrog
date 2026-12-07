@@ -57,15 +57,23 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
     }
     accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
-        "preview": lambda: article.preview(session, article_id),
-        "likes": lambda: article.likes_count(session, article_id),
-        "dislikes": lambda: article.dislikes_count(session, article_id),
-        "rating": lambda: article.rating(session, article_id),
-        "comments_count": lambda: article.comments_count(session, article_id),
+        "preview": lambda: article.preview(session, article_id, check_exists=False),
+        "likes": lambda: article.likes_count(session, article_id, check_exists=False),
+        "dislikes": lambda: article.dislikes_count(
+            session, article_id, check_exists=False
+        ),
+        "rating": lambda: article.rating(session, article_id, check_exists=False),
+        "comments_count": lambda: article.comments_count(
+            session, article_id, check_exists=False
+        ),
         "comments": lambda: comment.from_article(session, article_id),
-        "is_liked": lambda: article.is_liked(session, article_id, username),
-        "is_disliked": lambda: article.is_disliked(session, article_id, username),
-        "tags": lambda: article.tags(session, article_id),
+        "is_liked": lambda: article.is_liked(
+            session, article_id, username, check_exists=False
+        ),
+        "is_disliked": lambda: article.is_disliked(
+            session, article_id, username, check_exists=False
+        ),
+        "tags": lambda: article.tags(session, article_id, check_exists=False),
     }
     return _collect_fields(accessors, accessors, data)
 
@@ -430,36 +438,37 @@ def get_article_data(
             - OK и словарь с запрошенными полями.
             - NotFound и `None` — если статьи нет.
     """
-    # Проверка сразу, см. комментарий в get_comment_data.
-    if article.is_article_not_exist(session, article_id):
+    # Проверка существования выполняется один раз: если запрошена creation_date,
+    # читаем её тем же запросом (без Article.body), иначе проверяем только id.
+    unique_keys = list(dict.fromkeys(requested_data))
+    cached_creation_date: int | None = None
+    if "creation_date" in unique_keys:
+        status, cached_creation_date = article.creation_date(session, article_id)
+        if status.is_error:
+            return status, None
+    elif article.is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
 
-    def get_creation_date() -> tuple[request_status.Status, int | None]:
-        """Возвращает creation_date статьи как аксессор в формате (Status, значение).
-
-        Args:
-            None
-
-        Returns:
-            Кортеж (`Status`, int): OK и дата создания, либо NotFound и `None`.
-        """
-        status, article_info = article.get(session, article_id)
-        if status.is_error or article_info is None:
-            return status, None
-        return status, article_info.creation_date
-
     accessors: dict[str, _Accessor] = {
-        "likes": lambda: article.likes_count(session, article_id),
-        "dislikes": lambda: article.dislikes_count(session, article_id),
-        "rating": lambda: article.rating(session, article_id),
-        "comments_count": lambda: article.comments_count(session, article_id),
-        "creation_date": get_creation_date,
-        "tags": lambda: article.tags(session, article_id),
-        "is_liked": lambda: article.is_liked(session, article_id, username),
-        "is_disliked": lambda: article.is_disliked(session, article_id, username),
+        "likes": lambda: article.likes_count(session, article_id, check_exists=False),
+        "dislikes": lambda: article.dislikes_count(
+            session, article_id, check_exists=False
+        ),
+        "rating": lambda: article.rating(session, article_id, check_exists=False),
+        "comments_count": lambda: article.comments_count(
+            session, article_id, check_exists=False
+        ),
+        "creation_date": lambda: (request_status.Status.ok(), cached_creation_date),
+        "tags": lambda: article.tags(session, article_id, check_exists=False),
+        "is_liked": lambda: article.is_liked(
+            session, article_id, username, check_exists=False
+        ),
+        "is_disliked": lambda: article.is_disliked(
+            session, article_id, username, check_exists=False
+        ),
     }
     data: dict[str, object] = {}
-    return _collect_fields(accessors, requested_data, data)
+    return _collect_fields(accessors, unique_keys, data)
 
 
 def get_user_data(
@@ -479,31 +488,45 @@ def get_user_data(
             - OK и словарь с запрошенными полями.
             - NotFound и `None` — если пользователь не найден или удалён.
     """
-    # Проверка сразу, см. комментарий в get_comment_data: при requested_data=[]
-    # без неё метод вернул бы (OK, {}) для несуществующего или удалённого аккаунта.
-    if user.is_user_not_exist(session, username=username):
-        return request_status.not_found("user with username", username.lower()), None
+    # Одним SELECT проверяем существование пользователя (в т.ч. при
+    # requested_data=[]) и вычитываем все запрошенные скалярные поля User.
+    unique_keys = list(dict.fromkeys(requested_data))
+    status, scalar_values = user.get_scalar_fields(session, username, unique_keys)
+    if status.is_error or scalar_values is None:
+        return status, None
     accessors: dict[str, _Accessor] = {
-        "avatar": lambda: user.get_avatar(session, username),
-        "name_history": lambda: user.get_name_history(session, username),
-        "sub_tags": lambda: user.get_sub_tag(session, username),
-        "blocked_tags": lambda: user.get_blacklist_tag(session, username),
-        "sub_users": lambda: user.get_sub_user(session, username),
-        "blocked_users": lambda: user.get_blacklist_user(session, username),
-        "nickname": lambda: user.get_nickname(session, username),
-        "email": lambda: user.get_email(session, username),
-        "description": lambda: user.get_description(session, username),
-        "creation_date": lambda: user.get_creation_date(session, username),
-        "rating": lambda: user.get_rating(session, username),
+        "avatar": lambda: (request_status.Status.ok(), scalar_values["avatar"]),
+        "name_history": lambda: user.get_name_history(
+            session, username, check_exists=False
+        ),
+        "sub_tags": lambda: user.get_sub_tag(session, username, check_exists=False),
+        "blocked_tags": lambda: user.get_blacklist_tag(
+            session, username, check_exists=False
+        ),
+        "sub_users": lambda: user.get_sub_user(session, username, check_exists=False),
+        "blocked_users": lambda: user.get_blacklist_user(
+            session, username, check_exists=False
+        ),
+        "nickname": lambda: (request_status.Status.ok(), scalar_values["nickname"]),
+        "email": lambda: (request_status.Status.ok(), scalar_values["email"]),
+        "description": lambda: (
+            request_status.Status.ok(),
+            scalar_values["description"],
+        ),
+        "creation_date": lambda: (
+            request_status.Status.ok(),
+            scalar_values["creation_date"],
+        ),
+        "rating": lambda: user.get_rating(session, username, check_exists=False),
     }
     data: dict[str, object] = {}
-    return _collect_fields(accessors, requested_data, data)
+    return _collect_fields(accessors, unique_keys, data)
 
 
 def get_article_preview(
     session: Session, article_id: int, username: str | None
 ) -> _StatusDict:
-    """Собирает превью статьи для ленты.
+    """Собирает превью статьи для ленты без загрузки `Article.body`.
 
     Args:
         session: сессия SQLAlchemy.
@@ -514,29 +537,13 @@ def get_article_preview(
     Returns:
         Кортеж (`Status`, dict) — OK и превью статьи (id, title, creation_date,
         author_preview, preview_content, likes, dislikes, rating,
-        comments_count, tags, is_liked, is_disliked).
+        comments_count, tags, is_liked, is_disliked), либо NotFound и `None`.
     """
-    status, article_info = article.get(session, article_id)
-    if status.is_error or article_info is None:
-        return status, None
-
-    data: dict[str, object] = {
-        "id": article_id,
-        "title": article_info.title,
-        "creation_date": article_info.creation_date,
-    }
-    accessors: dict[str, _Accessor] = {
-        "author_preview": lambda: user.preview(session, article_info.author_username),
-        "preview_content": lambda: article.preview(session, article_id),
-        "likes": lambda: article.likes_count(session, article_id),
-        "dislikes": lambda: article.dislikes_count(session, article_id),
-        "rating": lambda: article.rating(session, article_id),
-        "comments_count": lambda: article.comments_count(session, article_id),
-        "tags": lambda: article.tags(session, article_id),
-        "is_liked": lambda: article.is_liked(session, article_id, username),
-        "is_disliked": lambda: article.is_disliked(session, article_id, username),
-    }
-    return _collect_fields(accessors, accessors, data)
+    previews = article.previews_by_ids(session, [article_id], username)
+    preview = previews.get(article_id)
+    if preview is None:
+        return request_status.not_found("article with id", article_id), None
+    return request_status.Status.ok(), preview
 
 
 def pages_get(
@@ -550,7 +557,7 @@ def pages_get(
     exclude: _FilterMap,
     bounds: Mapping[str, int | float | None],
 ) -> tuple[request_status.Status, dict[int, list[dict[str, object]]] | None]:
-    """Собирает страницы ленты статей с превью каждой статьи.
+    """Собирает страницы ленты статей с пакетной загрузкой превью (O(1) запросов).
 
     Args:
         session: сессия SQLAlchemy.
@@ -580,13 +587,18 @@ def pages_get(
         bounds,
     )
 
-    pages: dict[int, list[dict[str, object]]] = {}
-    for index, article_ids in page_ids.items():
-        previews: list[dict[str, object]] = []
-        for article_id in article_ids:
-            status, preview = get_article_preview(session, article_id, username)
-            if status.is_error or preview is None:
-                return status, None
-            previews.append(preview)
-        pages[index] = previews
+    all_article_ids = [
+        article_id for article_ids in page_ids.values() for article_id in article_ids
+    ]
+    previews_by_id = article.previews_by_ids(session, all_article_ids, username)
+    # Статьи, мягко удалённые под READ COMMITTED между выборкой ID и пакетной
+    # загрузкой превью, отсутствуют в previews_by_id и пропускаются без 404.
+    pages: dict[int, list[dict[str, object]]] = {
+        index: [
+            previews_by_id[article_id]
+            for article_id in article_ids
+            if article_id in previews_by_id
+        ]
+        for index, article_ids in page_ids.items()
+    }
     return request_status.Status.ok(), pages

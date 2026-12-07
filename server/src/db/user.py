@@ -6,6 +6,7 @@
 from . import scheme
 from .rows import add_if_missing
 from .scheme.base import RelationType
+from collections.abc import Sequence
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -18,6 +19,18 @@ import time
 from .. import request_status
 
 _T = TypeVar("_T")
+_UserScalarColumn = (
+    InstrumentedAttribute[str]
+    | InstrumentedAttribute[str | None]
+    | InstrumentedAttribute[int]
+)
+_USER_SCALAR_COLUMNS: dict[str, _UserScalarColumn] = {
+    "avatar": scheme.User.avatar,
+    "nickname": scheme.User.nickname,
+    "email": scheme.User.email,
+    "description": scheme.User.description,
+    "creation_date": scheme.User.creation_date,
+}
 
 # PBKDF2-HMAC-SHA256 — хеш пароля из стандартной библиотеки (hashlib), без
 # сторонней зависимости (bcrypt/argon2 не в stdlib). 600 000 итераций — текущая
@@ -96,12 +109,12 @@ def is_user_not_exist(
     # перезаписывал результат первого и пустой вызов не маскировался под NotFound.
     if bool(username) == bool(email):
         raise ValueError("Specify exactly one of username or email")
-    query = session.query(scheme.User).where(scheme.User.is_deleted.is_(False))
+    query = session.query(scheme.User.username).where(scheme.User.is_deleted.is_(False))
     if username:
-        user = query.where(scheme.User.username == username.lower()).scalar()
+        found = query.where(scheme.User.username == username.lower()).scalar()
     else:
-        user = query.where(scheme.User.email == email).scalar()
-    return user is None
+        found = query.where(scheme.User.email == email).scalar()
+    return found is None
 
 
 def add_user(
@@ -641,7 +654,7 @@ def block_tag(session: Session, username: str, tag_name: str) -> request_status.
 
 
 def get_rating(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
     """Вычисляет рейтинг пользователя по лайкам/дизлайкам его статей и комментариев.
     Удалённые статьи и комментарии, включая комментарии удалённых статей, не считаются.
@@ -649,6 +662,8 @@ def get_rating(
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя (можно отключить,
+            если вызывающий уже проверил его в текущей транзакции).
 
     Returns:
         Кортеж (`Status`, int):
@@ -656,7 +671,7 @@ def get_rating(
             - NotFound и `None` — если пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    if check_exists and is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
     user_articles = [
         row[0]
@@ -704,6 +719,43 @@ def get_rating(
     )
 
 
+def get_scalar_fields(
+    session: Session, username: str, fields: Sequence[str]
+) -> tuple[request_status.Status, dict[str, object] | None]:
+    """Проверяет существование пользователя и за один SELECT читает запрошенные
+    скалярные колонки таблицы `users` (без `password` и ненужных полей).
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: имя пользователя.
+        fields: имена скалярных полей (`avatar`, `nickname`, `email`,
+            `description`, `creation_date`). При пустом списке выполняется
+            только проверка существования по `users.username`.
+
+    Returns:
+        Кортеж (`Status`, dict):
+            - OK и словарь `{имя_поля: значение}` — если пользователь найден.
+            - NotFound и `None` — если пользователь не найден или удалён.
+    """
+    username = username.lower()
+    selected = [name for name in dict.fromkeys(fields) if name in _USER_SCALAR_COLUMNS]
+    columns: list[_UserScalarColumn] = [
+        scheme.User.username,
+        *(_USER_SCALAR_COLUMNS[name] for name in selected),
+    ]
+    row = (
+        session.query(*columns)
+        .where(scheme.User.username == username, scheme.User.is_deleted.is_(False))
+        .first()
+    )
+    if row is None:
+        return request_status.not_found("user with username", username), None
+    values: dict[str, object] = {
+        name: row[idx] for idx, name in enumerate(selected, start=1)
+    }
+    return request_status.Status.ok(), values
+
+
 def _get_user_field(
     session: Session, username: str, column: InstrumentedAttribute[_T]
 ) -> tuple[request_status.Status, _T | None]:
@@ -733,6 +785,8 @@ def _get_user_list_field(
     where_column: InstrumentedAttribute[str],
     relation_type: RelationType | None = None,
     type_column: InstrumentedAttribute[str] | None = None,
+    *,
+    check_exists: bool = True,
 ) -> tuple[request_status.Status, list[_T] | None]:
     """Возвращает список значений одной колонки таблицы, связанной с пользователем.
 
@@ -743,6 +797,7 @@ def _get_user_list_field(
         where_column: колонка связанной таблицы с username для фильтрации.
         relation_type: опциональный фильтр по типу связи.
         type_column: колонка типа связи для фильтрации по relation_type.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list):
@@ -752,7 +807,7 @@ def _get_user_list_field(
     if (relation_type is None) != (type_column is None):
         raise ValueError("Specify both relation_type and type_column or neither")
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    if check_exists and is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
     query = session.query(column).where(where_column == username)
     if relation_type is not None and type_column is not None:
@@ -779,13 +834,14 @@ def get_email(
 
 
 def get_name_history(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает историю nickname пользователя.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list[str]):
@@ -798,6 +854,7 @@ def get_name_history(
         username,
         scheme.UserNameHistory.old_name,
         scheme.UserNameHistory.username,
+        check_exists=check_exists,
     )
 
 
@@ -853,13 +910,14 @@ def get_avatar(
 
 
 def get_sub_user(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает username'ы, на которых подписан пользователь.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list[str]):
@@ -873,6 +931,7 @@ def get_sub_user(
         scheme.UserRelation.username,
         RelationType.SUBSCRIPTION,
         scheme.UserRelation.relation_type,
+        check_exists=check_exists,
     )
     if status.is_error or users is None:
         return status, None
@@ -880,13 +939,14 @@ def get_sub_user(
 
 
 def get_blacklist_user(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает username'ы, заблокированные пользователем.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list[str]):
@@ -900,6 +960,7 @@ def get_blacklist_user(
         scheme.UserRelation.username,
         RelationType.BLACKLIST,
         scheme.UserRelation.relation_type,
+        check_exists=check_exists,
     )
     if status.is_error or users is None:
         return status, None
@@ -907,13 +968,14 @@ def get_blacklist_user(
 
 
 def get_sub_tag(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает теги, на которые подписан пользователь.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list[str]):
@@ -927,17 +989,19 @@ def get_sub_tag(
         scheme.TagRelation.username,
         RelationType.SUBSCRIPTION,
         scheme.TagRelation.relation_type,
+        check_exists=check_exists,
     )
 
 
 def get_blacklist_tag(
-    session: Session, username: str
+    session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
     """Возвращает теги, заблокированные пользователем.
 
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
 
     Returns:
         Кортеж (`Status`, list[str]):
@@ -951,6 +1015,7 @@ def get_blacklist_tag(
         scheme.TagRelation.username,
         RelationType.BLACKLIST,
         scheme.TagRelation.relation_type,
+        check_exists=check_exists,
     )
 
 

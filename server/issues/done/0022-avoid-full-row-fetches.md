@@ -34,3 +34,16 @@ date: 2026-11-23
 - Число SQL-запросов при сборке ленты в `GET /articles` не растёт линейно с числом статей (O(1) пакетных запросов).
 - В `GET /users/me`, `GET /articles/{id}/data` и `GET /articles/{id}` убраны повторные проверки существования и поколоночные `SELECT` по `User`.
 - Всё подтверждено unit-тестами с подсчётом SQL-запросов (например, через `before_cursor_execute`), полный `make test` проходит.
+
+## Итог
+
+- **Ветка:** `issue-0022-avoid-full-row-fetches`
+- **Что сделано:**
+  - В `src/db/article.py` переведена `is_article_not_exist` на выборку только `Article.id`, убрана лишняя проверка в `article.get`, добавлена `article.creation_date` (без `Article.body`), добавлен опциональный флаг `check_exists: bool = True` у аксессоров статьи и реализована пакетная функция `article.previews_by_ids` (метаданные + `preview_content` + `author_preview` без `body`, `GROUP BY` по лайкам/дизлайкам/комментариям, теги и реакции пользователя за O(1) запросов).
+  - В `src/db/user.py` переведена `is_user_not_exist` на выборку только `User.username`, добавлена `user.get_scalar_fields` (один `SELECT` для проверки существования и чтения запрошенных скалярных колонок без `password`), добавлен флаг `check_exists: bool = True` для списковых аксессоров и `get_rating`.
+  - В `src/backend.py` переведены `pages_get` и `get_article_preview` на `article.previews_by_ids` (с пропуском статей, мягко удалённых под `READ COMMITTED` между выборкой ID и загрузкой превью), а `get_article`, `get_article_data` и `get_user_data` — на однократную проверку существования и пакетное чтение скалярных полей `User`.
+  - Добавлен набор unit-тестов `src/tests/test_query_efficiency.py` с перехватом SQL через `before_cursor_execute` / `after_cursor_execute`.
+- **Причины и решения:**
+  - `check_exists: bool = True` сохранён со значением по умолчанию `True`, чтобы прямые вызовы функций `src/db/` (и существующие unit-тесты) сохранили прежний контракт `404 NotFound`, а составные методы `backend.py` не дублировали проверку существования.
+  - В `article.previews_by_ids` для `ArticlePreview` и `User` используется `INNER JOIN` с фильтром `Article.is_deleted.is_(False)`: удалённые авторы возвращают заглушку `{"is_deleted": True}`, а мягко удалённые статьи просто не попадают в словарь, что исключает ложный `404` на всю ленту под `READ COMMITTED`.
+  - При возврате позже к оптимизации `user.get_rating` (`0027`) и согласованному подсчёту реакций (`0023`) можно опираться на те же тесты подсчёта SQL в `test_query_efficiency.py`.
