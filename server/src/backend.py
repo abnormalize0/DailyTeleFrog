@@ -66,7 +66,9 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
         "comments_count": lambda: article.comments_count(
             session, article_id, check_exists=False
         ),
-        "comments": lambda: comment.from_article(session, article_id),
+        "comments": lambda: comment.from_article(
+            session, article_id, username, check_exists=False
+        ),
         "is_liked": lambda: article.is_liked(
             session, article_id, username, check_exists=False
         ),

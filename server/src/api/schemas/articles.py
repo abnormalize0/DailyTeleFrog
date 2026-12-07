@@ -159,6 +159,12 @@ class CommentTreeNodeResponse(ApiResponseModel):
     answers: list[CommentTreeNodeResponse]
     author_username: str | None = None
     text: str | None = None
+    creation_date: int | None = None
+    likes: int | None = None
+    dislikes: int | None = None
+    rating: int | None = None
+    is_liked: bool | None = None
+    is_disliked: bool | None = None
 
 
 class ArticleFullPayload(ApiResponseModel):

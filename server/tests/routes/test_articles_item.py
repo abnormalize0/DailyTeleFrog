@@ -298,3 +298,134 @@ def test_articles_item_get_deep_comment_tree(
         else:
             assert len(current["answers"]) == 1
             current = current["answers"][0]
+
+
+def test_articles_item_get_comment_metadata_and_reactions(
+    add_user, add_article
+) -> None:
+    author, _, _, _, author_token, _ = add_user()
+    _, _, _, _, viewer_token, _ = add_user()
+    other, _, _, _, other_token, _ = add_user()
+    article_id = add_article(author_token)
+
+    def post_comment(token: str, text: str, parent: int = -1) -> int:
+        response = requests.post(
+            f"{LOCALHOST}/articles/{article_id}/comments",
+            json={"text": text, "parent": parent},
+            headers=auth_headers(token),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(response, 201)
+        return int(response.json()["id"])
+
+    root_id = post_comment(author_token, "root comment")
+    reply_id = post_comment(other_token, "reply comment", parent=root_id)
+    deleted_id = post_comment(author_token, "to be deleted", parent=root_id)
+
+    # Проверка, что реакции и удаление комментария отражаются
+    # в дереве GET /articles/{id}.
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{root_id}/like",
+            headers=auth_headers(viewer_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{root_id}/like",
+            headers=auth_headers(other_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{reply_id}/dislike",
+            headers=auth_headers(viewer_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{deleted_id}/like",
+            headers=auth_headers(viewer_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.delete(
+            f"{LOCALHOST}/comments/{deleted_id}",
+            headers=auth_headers(author_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+
+    expected_root_date = read_field(f"/comments/{root_id}", "creation_date")
+    expected_reply_date = read_field(f"/comments/{reply_id}", "creation_date")
+
+    # Проверка, что авторизованный пользователь получает метаданные
+    # и свои флаги реакций.
+    answer = requests.get(
+        f"{LOCALHOST}/articles/{article_id}",
+        headers=auth_headers(viewer_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer)
+    comments = answer.json()["article"]["comments"]
+    assert len(comments) == 1
+
+    root_node = comments[0]
+    assert root_node["id"] == root_id
+    assert root_node["parent_id"] == -1
+    assert root_node["is_deleted"] is False
+    assert root_node["author_username"] == author
+    assert root_node["text"] == "root comment"
+    assert root_node["creation_date"] == expected_root_date
+    assert root_node["likes"] == 2
+    assert root_node["dislikes"] == 0
+    assert root_node["rating"] == 2
+    assert root_node["is_liked"] is True
+    assert root_node["is_disliked"] is False
+
+    answers_list = root_node["answers"]
+    assert [node["id"] for node in answers_list] == [reply_id, deleted_id]
+
+    reply_node = answers_list[0]
+    assert reply_node["author_username"] == other
+    assert reply_node["text"] == "reply comment"
+    assert reply_node["creation_date"] == expected_reply_date
+    assert reply_node["likes"] == 0
+    assert reply_node["dislikes"] == 1
+    assert reply_node["rating"] == -1
+    assert reply_node["is_liked"] is False
+    assert reply_node["is_disliked"] is True
+
+    # Проверка, что удалённый комментарий отдаётся только заглушкой без даты и реакций.
+    deleted_node = answers_list[1]
+    assert deleted_node == {
+        "id": deleted_id,
+        "parent_id": root_id,
+        "is_deleted": True,
+        "answers": [],
+    }
+
+    # Проверка, что гость получает счётчики и дату, а is_liked/is_disliked равны False.
+    guest_answer = requests.get(
+        f"{LOCALHOST}/articles/{article_id}",
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(guest_answer)
+    guest_root = guest_answer.json()["article"]["comments"][0]
+    assert guest_root["creation_date"] == expected_root_date
+    assert guest_root["likes"] == 2
+    assert guest_root["dislikes"] == 0
+    assert guest_root["rating"] == 2
+    assert guest_root["is_liked"] is False
+    assert guest_root["is_disliked"] is False
+    assert guest_root["answers"][0]["is_liked"] is False
+    assert guest_root["answers"][0]["is_disliked"] is False

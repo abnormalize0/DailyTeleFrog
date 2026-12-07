@@ -689,6 +689,14 @@
             "title": "Author Username",
             "type": "string"
           },
+          "creation_date": {
+            "title": "Creation Date",
+            "type": "integer"
+          },
+          "dislikes": {
+            "title": "Dislikes",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -697,8 +705,24 @@
             "title": "Is Deleted",
             "type": "boolean"
           },
+          "is_disliked": {
+            "title": "Is Disliked",
+            "type": "boolean"
+          },
+          "is_liked": {
+            "title": "Is Liked",
+            "type": "boolean"
+          },
+          "likes": {
+            "title": "Likes",
+            "type": "integer"
+          },
           "parent_id": {
             "title": "Parent Id",
+            "type": "integer"
+          },
+          "rating": {
+            "title": "Rating",
             "type": "integer"
           },
           "text": {

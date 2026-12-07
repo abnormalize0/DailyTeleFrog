@@ -3,11 +3,13 @@
 комментариев (без БД) и добавления, удаления и реакций на настоящей MySQL.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from src.db import article, comment, scheme
@@ -16,14 +18,18 @@ from src.tests.helpers import assert_error_status
 
 
 def _row(
-    id: int, parent_id: int | None = None, is_deleted: bool = False
+    id: int,
+    parent_id: int | None = None,
+    is_deleted: bool = False,
+    creation_date: int = 1000,
 ) -> comment._CommentRow:
     """Строит заменитель строки из comment.from_article: дереву нужны только поля.
 
     Args:
         id: id комментария.
-        parent_id: id родителя или `None` для верхнего уровня.
+        parent_id: id родительского комментария или `None` для верхнего уровня.
         is_deleted: удалён ли комментарий.
+        creation_date: дата создания комментария (мс с 1970 года).
 
     Returns:
         Объект с теми же атрибутами, что и строка запроса.
@@ -36,18 +42,25 @@ def _row(
             is_deleted=is_deleted,
             author_username="frog",
             text=f"text {id}",
+            creation_date=creation_date,
         ),
     )
 
 
 def test_tree_node_top_level_uses_minus_one() -> None:
-    assert comment.answers(None, [_row(1)])[0] == {
+    assert comment.answers(None, [_row(1, creation_date=12345)])[0] == {
         "id": 1,
         "parent_id": -1,
         "is_deleted": False,
         "answers": [],
         "author_username": "frog",
         "text": "text 1",
+        "creation_date": 12345,
+        "likes": 0,
+        "dislikes": 0,
+        "rating": 0,
+        "is_liked": False,
+        "is_disliked": False,
     }
 
 
@@ -87,6 +100,7 @@ def test_from_article_returns_only_this_article(
     comment.add(session, other_id, -1, "other", "author")
 
     _, tree = comment.from_article(session, article_id)
+    assert tree is not None
 
     assert [node["id"] for node in tree] == [parent]
     answers_list = tree[0]["answers"]
@@ -308,6 +322,7 @@ def test_from_article_deep_branch_no_recursion_error(
     status, tree = comment.from_article(session, article_id)
 
     assert not status.is_error
+    assert tree is not None
     assert len(tree) == 1
     current = tree[0]
     for level, expected_id in enumerate(created_ids):
@@ -396,6 +411,7 @@ def test_from_article_orders_by_creation_date_then_id(
     status, tree = comment.from_article(session, article_id)
 
     assert not status.is_error
+    assert tree is not None
     assert [node["id"] for node in tree] == [
         root_early.id,
         root_tie_1.id,
@@ -458,3 +474,173 @@ def test_delete_already_deleted_comment_returns_not_found_for_stranger(
         ErrorType.NotFound,
         f"Cannot find comment with id: {comment_id}",
     )
+
+
+@contextmanager
+def _capture_sql(session: Session) -> Generator[list[str], None, None]:
+    """Перехватывает тексты SQL-запросов, выполняемых в текущей сессии."""
+    statements: list[str] = []
+
+    def on_execute(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        *_rest: object,
+    ) -> None:
+        statements.append(statement)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", on_execute)
+    try:
+        yield statements
+    finally:
+        event.remove(bind, "before_cursor_execute", on_execute)
+
+
+def test_from_article_returns_not_found_for_deleted_or_unknown_article(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    article_id = article.post(session, "t", {}, "author", {})
+    _, comment_id = comment.add(session, article_id, -1, "visible", "author")
+    assert comment_id is not None
+
+    # Несуществующая статья -> NotFound.
+    status_missing, tree_missing = comment.from_article(session, article_id + 100)
+    assert_error_status(
+        status_missing,
+        ErrorType.NotFound,
+        f"Cannot find article with id: {article_id + 100}",
+    )
+    assert tree_missing is None
+
+    # Мягко удалённая статья -> NotFound, даже если у неё были комментарии.
+    assert not article.delete(session, article_id, "author").is_error
+    status_deleted, tree_deleted = comment.from_article(session, article_id)
+    assert_error_status(
+        status_deleted,
+        ErrorType.NotFound,
+        f"Cannot find article with id: {article_id}",
+    )
+    assert tree_deleted is None
+
+
+def test_from_article_enriches_active_comments_and_keeps_deleted_as_stub(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("viewer")
+    add_user("other")
+    article_id = article.post(session, "t", {}, "author", {})
+
+    _, root_id = comment.add(session, article_id, -1, "root text", "author")
+    assert root_id is not None
+    _, reply_id = comment.add(session, article_id, root_id, "reply text", "other")
+    assert reply_id is not None
+    _, deleted_id = comment.add(session, article_id, root_id, "will delete", "author")
+    assert deleted_id is not None
+
+    # Ставим реакции на активные комментарии и на комментарий, который затем удалим.
+    assert not comment.like(session, root_id, "viewer").is_error
+    assert not comment.like(session, root_id, "other").is_error
+    assert not comment.dislike(session, reply_id, "viewer").is_error
+    assert not comment.like(session, deleted_id, "viewer").is_error
+    assert not comment.delete(session, deleted_id, "author").is_error
+
+    root_date = comment.creation_date(session, root_id)[1]
+    reply_date = comment.creation_date(session, reply_id)[1]
+
+    # Авторизованный пользователь (проверяем также регистронезависимость username).
+    status, tree = comment.from_article(session, article_id, "VIEWER")
+    assert not status.is_error
+    assert tree is not None
+    assert len(tree) == 1
+
+    root_node = tree[0]
+    assert root_node["id"] == root_id
+    assert root_node["creation_date"] == root_date
+    assert root_node["likes"] == 2
+    assert root_node["dislikes"] == 0
+    assert root_node["rating"] == 2
+    assert root_node["is_liked"] is True
+    assert root_node["is_disliked"] is False
+
+    answers_list = root_node["answers"]
+    assert isinstance(answers_list, list)
+    assert [node["id"] for node in answers_list] == [reply_id, deleted_id]
+
+    reply_node = answers_list[0]
+    assert reply_node["creation_date"] == reply_date
+    assert reply_node["likes"] == 0
+    assert reply_node["dislikes"] == 1
+    assert reply_node["rating"] == -1
+    assert reply_node["is_liked"] is False
+    assert reply_node["is_disliked"] is True
+
+    deleted_node = answers_list[1]
+    assert deleted_node == {
+        "id": deleted_id,
+        "parent_id": root_id,
+        "is_deleted": True,
+        "answers": [],
+    }
+
+    # Гость (username=None): счётчики и creation_date есть, флаги реакций False.
+    status_guest, guest_tree = comment.from_article(session, article_id, None)
+    assert not status_guest.is_error
+    assert guest_tree is not None
+    guest_root = guest_tree[0]
+    assert guest_root["likes"] == 2
+    assert guest_root["dislikes"] == 0
+    assert guest_root["rating"] == 2
+    assert guest_root["is_liked"] is False
+    assert guest_root["is_disliked"] is False
+    guest_answers = guest_root["answers"]
+    assert isinstance(guest_answers, list)
+    assert guest_answers[0]["is_liked"] is False
+    assert guest_answers[0]["is_disliked"] is False
+
+
+def test_from_article_uses_constant_query_count(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("viewer")
+    article_id = article.post(session, "t", {}, "author", {})
+
+    # Для статьи без активных комментариев таблицы реакций вообще не опрашиваются.
+    _, only_deleted_id = comment.add(session, article_id, -1, "deleted", "author")
+    assert only_deleted_id is not None
+    assert not comment.delete(session, only_deleted_id, "author").is_error
+
+    with _capture_sql(session) as sql_no_active:
+        status_empty, tree_empty = comment.from_article(session, article_id, "viewer")
+    assert not status_empty.is_error
+    assert tree_empty is not None
+    assert all(
+        "comment_likes" not in stmt and "comment_dislikes" not in stmt
+        for stmt in sql_no_active
+    )
+
+    # 1 активный комментарий с реакцией.
+    _, c1 = comment.add(session, article_id, -1, "c1", "author")
+    assert c1 is not None
+    assert not comment.like(session, c1, "viewer").is_error
+
+    with _capture_sql(session) as sql_one:
+        status_one, _ = comment.from_article(session, article_id, "viewer")
+    assert not status_one.is_error
+
+    # Добавляем ещё 5 активных комментариев с реакциями: число SQL-запросов не растёт.
+    for idx in range(5):
+        _, cid = comment.add(session, article_id, c1, f"reply {idx}", "author")
+        assert cid is not None
+        if idx % 2 == 0:
+            assert not comment.like(session, cid, "viewer").is_error
+        else:
+            assert not comment.dislike(session, cid, "viewer").is_error
+
+    with _capture_sql(session) as sql_six:
+        status_six, _ = comment.from_article(session, article_id, "viewer")
+    assert not status_six.is_error
+    assert len(sql_six) == len(sql_one)

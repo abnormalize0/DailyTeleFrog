@@ -28,3 +28,16 @@ date: 2026-11-23
 - `comment.from_article` проверяет `Article.is_deleted.is_(False)` и возвращает `NotFound` для мягко удалённой статьи.
 - Обновлён `CommentTreeNodeResponse` в `src/api/schemas/articles.py`, перегенерирован `server/openapi.json` (`make openapi`), обновлены докстринг `api_articles_item_get` и тесты (`src/db/tests/test_comment.py`, `tests/routes/test_articles_item.py`); описаны новые поля для клиента.
 - Полный `make test` проходит.
+
+## Итог
+
+- **Ветка:** `issue-0026-enrich-article-comments-tree`
+- **Что сделано:**
+  - В `src/db/comment.py` обновлена `answers` (добавляет `creation_date`, `likes`, `dislikes`, `rating`, `is_liked`, `is_disliked` для неудалённых комментариев и сохраняет заглушку для удалённых) и `from_article` (принимает `username` и `check_exists=True`, проверяет `Article.is_deleted.is_(False)` и возвращает `NotFound` для отсутствующей/удалённой статьи, пакетно собирает счётчики и флаги реакций за O(1) SQL-запросов через `JOIN comments`).
+  - В `src/backend.py::get_article` передаются `username` и `check_exists=False` в `comment.from_article`.
+  - В `src/api/schemas/articles.py` расширен `CommentTreeNodeResponse`, в `src/api/routes/articles_item.py` обновлён докстринг `api_articles_item_get`, перегенерирован `server/openapi.json`.
+  - Добавлены unit-тесты в `src/db/tests/test_comment.py` (метаданные, заглушка, гость vs авторизованный, `NotFound` на удалённую/несуществующую статью, константное число SQL-запросов) и e2e-тест в `tests/routes/test_articles_item.py`.
+- **Причины и решения:**
+  - Пакетные запросы реакций построены через `JOIN comments ON comment_id = comments.id WHERE comments.article_id = :id AND comments.is_deleted = FALSE` вместо `IN (...)`, чтобы размер SQL оставался постоянным при большом числе комментариев и использовался индекс `ix_comments_article_id_creation_date_id`. При отсутствии активных комментариев таблицы реакций не опрашиваются.
+  - В `from_article` существование статьи проверяется напрямую через `scheme.Article` (без импорта `src/db/article.py`, чтобы не создавать циклический импорт), а `backend.get_article` передаёт `check_exists=False` единообразно с остальными аксессорами (после `article.get`).
+  - При работе на клиенте теперь достаточно одного `GET /articles/{id}` для отрисовки дерева комментариев с датами, счётчиками и состоянием реакций; `GET /comments/{id}` сохранён для точечного обновления.

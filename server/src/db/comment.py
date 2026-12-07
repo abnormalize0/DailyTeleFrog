@@ -3,10 +3,12 @@
 лайки/дизлайки и построение дерева ответов для статьи.
 """
 
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from . import scheme
 from .rows import add_if_missing
 import time
-from sqlalchemy import Row
+from sqlalchemy import Row, func
 from sqlalchemy.orm import Session
 
 from .. import request_status
@@ -286,11 +288,22 @@ def remove_dislike(
     return request_status.Status.ok()
 
 
-_CommentRow = Row[str, int, int | None, str, bool]
+_CommentRow = Row[str, int, int | None, str, bool, int]
 
 
-def answers(id: int | None, comments: list[_CommentRow]) -> list[dict[str, object]]:
+def answers(
+    id: int | None,
+    comments: list[_CommentRow],
+    likes_by_id: Mapping[int, int] | None = None,
+    dislikes_by_id: Mapping[int, int] | None = None,
+    liked_ids: AbstractSet[int] | None = None,
+    disliked_ids: AbstractSet[int] | None = None,
+) -> list[dict[str, object]]:
     """Итеративно за O(N) строит дерево ответов на id (при любом порядке строк).
+
+    Неудалённый узел включает автора, текст, дату создания, счётчики реакций и
+    флаги реакций вызывающего. Удалённый узел отдаётся только заглушкой без этих
+    полей (см. decisions/0005-soft-delete.md).
 
     Экстремальная глубина (5000+ уровней) осознанно не ограничивается на этапе
     прототипа: на сервере сериализация итеративна, риск остаётся на клиенте.
@@ -298,6 +311,10 @@ def answers(id: int | None, comments: list[_CommentRow]) -> list[dict[str, objec
     Args:
         id: id родительского комментария (или None для верхнего уровня).
         comments: плоский список всех комментариев статьи.
+        likes_by_id: карта `{comment_id: likes}` для неудалённых комментариев.
+        dislikes_by_id: карта `{comment_id: dislikes}` для неудалённых комментариев.
+        liked_ids: множество id комментариев, лайкнутых вызывающим.
+        disliked_ids: множество id комментариев, дизлайкнутых вызывающим.
 
     Returns:
         Дерево ответов (list[dict]).
@@ -313,25 +330,63 @@ def answers(id: int | None, comments: list[_CommentRow]) -> list[dict[str, objec
             "answers": children,
         }
         if not item.is_deleted:
+            likes_val = likes_by_id.get(item.id, 0) if likes_by_id is not None else 0
+            dislikes_val = (
+                dislikes_by_id.get(item.id, 0) if dislikes_by_id is not None else 0
+            )
             author = item.author_username
             node["author_username"] = author.lower() if author is not None else None
             node["text"] = item.text
+            node["creation_date"] = item.creation_date
+            node["likes"] = likes_val
+            node["dislikes"] = dislikes_val
+            node["rating"] = likes_val - dislikes_val
+            node["is_liked"] = liked_ids is not None and item.id in liked_ids
+            node["is_disliked"] = disliked_ids is not None and item.id in disliked_ids
         children_by_parent.setdefault(item.parent_id, []).append(node)
     return children_by_parent.get(id, [])
 
 
 def from_article(
-    session: Session, article_id: int
-) -> tuple[request_status.Status, list[dict[str, object]]]:
-    """Строит дерево комментариев статьи (итеративно за O(N)).
+    session: Session,
+    article_id: int,
+    username: str | None = None,
+    check_exists: bool = True,
+) -> tuple[request_status.Status, list[dict[str, object]] | None]:
+    """Строит дерево комментариев статьи с метаданными и реакциями за O(1) SQL-запросов.
+
+    Счётчики и флаги реакций собираются пакетно через JOIN с `comments`
+    (размер SQL не зависит от числа комментариев). Если у статьи нет неудалённых
+    комментариев, таблицы реакций не опрашиваются.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
+        username: имя пользователя для расчёта `is_liked`/`is_disliked`
+            или `None` для гостя (см. decisions/0008-anonymous-user.md).
+        check_exists: проверять ли существование и `is_deleted=False` у статьи.
+            Из `backend.get_article` передаётся `False`, так как `article.get`
+            уже проверил статью в начале транзакции.
 
     Returns:
-        (`Status`, list[dict]) — OK и список корней (creation_date ASC, id ASC).
+        Кортеж (`Status`, list[dict] | None):
+            - OK и список корней (creation_date ASC, id ASC) — при успехе.
+            - NotFound и `None` — если статья не найдена или удалена.
     """
+    if check_exists:
+        # Проверяем существование статьи напрямую через scheme.Article, чтобы
+        # не вводить циклический импорт между db/comment.py и db/article.py.
+        article_exists = (
+            session.query(scheme.Article.id)
+            .where(
+                scheme.Article.id == article_id,
+                scheme.Article.is_deleted.is_(False),
+            )
+            .scalar()
+        )
+        if article_exists is None:
+            return request_status.not_found("article with id", article_id), None
+
     comments = (
         session.query(
             scheme.Comment.author_username,
@@ -339,12 +394,72 @@ def from_article(
             scheme.Comment.parent_id,
             scheme.Comment.text,
             scheme.Comment.is_deleted,
+            scheme.Comment.creation_date,
         )
         .where(scheme.Comment.article_id == article_id)
         .order_by(scheme.Comment.creation_date.asc(), scheme.Comment.id.asc())
         .all()
     )
-    return request_status.Status.ok(), answers(None, comments)
+    if not any(not row.is_deleted for row in comments):
+        return request_status.Status.ok(), answers(None, comments)
+
+    likes_by_id: dict[int, int] = {
+        int(comment_id): int(cnt)
+        for comment_id, cnt in session.query(
+            scheme.CommentLike.comment_id, func.count()
+        )
+        .join(scheme.Comment, scheme.CommentLike.comment_id == scheme.Comment.id)
+        .where(
+            scheme.Comment.article_id == article_id,
+            scheme.Comment.is_deleted.is_(False),
+        )
+        .group_by(scheme.CommentLike.comment_id)
+        .all()
+    }
+    dislikes_by_id: dict[int, int] = {
+        int(comment_id): int(cnt)
+        for comment_id, cnt in session.query(
+            scheme.CommentDislike.comment_id, func.count()
+        )
+        .join(scheme.Comment, scheme.CommentDislike.comment_id == scheme.Comment.id)
+        .where(
+            scheme.Comment.article_id == article_id,
+            scheme.Comment.is_deleted.is_(False),
+        )
+        .group_by(scheme.CommentDislike.comment_id)
+        .all()
+    }
+
+    liked_ids: set[int] = set()
+    disliked_ids: set[int] = set()
+    if username is not None:
+        normalized_user = username.lower()
+        liked_ids = {
+            int(row[0])
+            for row in session.query(scheme.CommentLike.comment_id)
+            .join(scheme.Comment, scheme.CommentLike.comment_id == scheme.Comment.id)
+            .where(
+                scheme.Comment.article_id == article_id,
+                scheme.Comment.is_deleted.is_(False),
+                scheme.CommentLike.username == normalized_user,
+            )
+            .all()
+        }
+        disliked_ids = {
+            int(row[0])
+            for row in session.query(scheme.CommentDislike.comment_id)
+            .join(scheme.Comment, scheme.CommentDislike.comment_id == scheme.Comment.id)
+            .where(
+                scheme.Comment.article_id == article_id,
+                scheme.Comment.is_deleted.is_(False),
+                scheme.CommentDislike.username == normalized_user,
+            )
+            .all()
+        }
+
+    return request_status.Status.ok(), answers(
+        None, comments, likes_by_id, dislikes_by_id, liked_ids, disliked_ids
+    )
 
 
 def _count_likes(session: Session, comment_id: int) -> int:
