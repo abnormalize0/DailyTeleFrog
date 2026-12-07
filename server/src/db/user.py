@@ -89,9 +89,16 @@ def is_user_not_exist(
     session: Session, username: str | None = None, email: str | None = None
 ) -> bool:
     """Проверяет, существует ли пользователь с указанным username или email.
-    Удалённый аккаунт считается несуществующим: через эту проверку идут вход, подписки
-    и чтение профиля, поэтому к нему нельзя обратиться (см.
+    Удалённый аккаунт считается несуществующим: к нему нельзя обратиться через
+    подписки, чтение профиля и связанные таблицы (см.
     decisions/0005-soft-delete.md).
+
+    Граница применения: использовать только когда сама строка `users` не нужна,
+    а операция идёт с другой (дочерней/связующей) таблицей (например,
+    `_set_tag_relation`, `_get_user_list_field`, `get_rating` или проверки из
+    `backend.py`). Если функция и так читает или изменяет строку/колонку `users`,
+    нужно делать одиночный `SELECT ... WHERE is_deleted IS FALSE` и проверять
+    `row is None` вместо предварительного вызова `is_user_not_exist`.
 
     Args:
         session: сессия SQLAlchemy.
@@ -182,6 +189,28 @@ def add_user(
     return request_status.Status.ok()
 
 
+def _get_active_user(session: Session, username: str) -> scheme.User | None:
+    """Возвращает ORM-объект неудалённого пользователя за один SELECT.
+
+    Используется в операциях изменения строки `users`, чтобы совместить проверку
+    существования и загрузку записи без лишнего `is_user_not_exist`.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: имя пользователя в нижнем регистре.
+
+    Returns:
+        Объект `scheme.User`, если пользователь существует и не удалён,
+        иначе `None`.
+    """
+    user: scheme.User | None = (
+        session.query(scheme.User)
+        .where(scheme.User.username == username, scheme.User.is_deleted.is_(False))
+        .scalar()
+    )
+    return user
+
+
 def delete(session: Session, username: str) -> request_status.Status:
     """Мягко удаляет аккаунт и убирает подписки и блокировки других пользователей
     на него: иначе в их списках остался бы недоступный аккаунт. Его собственные
@@ -197,11 +226,9 @@ def delete(session: Session, username: str) -> request_status.Status:
             - NotFound — пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     user.is_deleted = True
     session.query(scheme.UserRelation).where(
         scheme.UserRelation.target_username == username
@@ -270,18 +297,17 @@ def authenticate(
     stored_hash = _DUMMY_PASSWORD_HASH
     if username:
         target_username = username.lower()
-        if not is_user_not_exist(session=session, username=target_username):
-            user_row = (
-                session.query(scheme.User.username, scheme.User.password)
-                .where(
-                    scheme.User.username == target_username,
-                    scheme.User.is_deleted.is_(False),
-                )
-                .with_for_update(read=not for_update)
-                .first()
+        user_row = (
+            session.query(scheme.User.username, scheme.User.password)
+            .where(
+                scheme.User.username == target_username,
+                scheme.User.is_deleted.is_(False),
             )
-            if user_row is not None:
-                auth_username, stored_hash = user_row.username, user_row.password
+            .with_for_update(read=not for_update)
+            .first()
+        )
+        if user_row is not None:
+            auth_username, stored_hash = user_row.username, user_row.password
     else:
         # Сначала находим username без блокировки, а блокируем строго по PRIMARY KEY
         # без email в WHERE: иначе оптимизатор пошёл бы по индексу email (email ->
@@ -373,11 +399,9 @@ def change_password(
             - NotFound — пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     user.password = _hash_password(password)
     session.flush()
     return request_status.Status.ok()
@@ -399,7 +423,8 @@ def update_email(session: Session, username: str, email: str) -> request_status.
               API-метод.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
     email_taken = request_status.Status.error(
         request_status.ErrorType.Conflict,
@@ -409,9 +434,6 @@ def update_email(session: Session, username: str, email: str) -> request_status.
     owner = get_username_by_email(session, email)
     if owner is not None and owner.lower() != username:
         return email_taken
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     user.email = email
     # Проверка выше не защищает от параллельного запроса с тем же email.
     try:
@@ -437,11 +459,9 @@ def update_nickname(
             - NotFound — пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     # Повторный PATCH с тем же nickname не смена: в истории только прошлые значения.
     if user.nickname != nickname:
         # При повторной смене на ранее использованный nickname запись уже есть.
@@ -469,11 +489,9 @@ def update_description(
             - NotFound — пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     user.description = description
     session.flush()
     return request_status.Status.ok()
@@ -495,14 +513,44 @@ def update_avatar(
             - NotFound — пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    user = _get_active_user(session, username)
+    if user is None:
         return request_status.not_found("user with username", username)
-    user: scheme.User = (
-        session.query(scheme.User).where(scheme.User.username == username).scalar()
-    )
     user.avatar = avatar
     session.flush()
     return request_status.Status.ok()
+
+
+def _existing_usernames(
+    session: Session, username: str, target_username: str
+) -> set[str]:
+    """Проверяет существование пары пользователей за один SELECT.
+
+    Используется в операциях с `user_relations`, чтобы не делать два отдельных
+    запроса `is_user_not_exist` для `username` и `target_username`.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: инициатор операции (в нижнем регистре).
+        target_username: целевой пользователь (в нижнем регистре, может быть пустым).
+
+    Returns:
+        Множество существующих неудалённых username в нижнем регистре.
+    """
+    usernames_to_check = (
+        [username]
+        if not target_username or target_username == username
+        else [username, target_username]
+    )
+    rows = (
+        session.query(scheme.User.username)
+        .where(
+            scheme.User.username.in_(usernames_to_check),
+            scheme.User.is_deleted.is_(False),
+        )
+        .all()
+    )
+    return {row[0].lower() for row in rows}
 
 
 def _set_user_relation(
@@ -526,16 +574,15 @@ def _set_user_relation(
     """
     username = username.lower()
     target_username = target_username.lower()
-    if is_user_not_exist(session=session, username=username):
+    existing = _existing_usernames(session, username, target_username)
+    if username not in existing:
         return request_status.not_found("user with username", username)
     if target_username == username:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
             "User cannot subscribe to or block themselves",
         )
-    if not target_username or is_user_not_exist(
-        session=session, username=target_username
-    ):
+    if not target_username or target_username not in existing:
         return request_status.not_found("user with username", target_username)
     # Единый INSERT ... ON DUPLICATE KEY UPDATE в user_relations гарантирует
     # взаимоисключение подписки и блокировки даже при параллельных запросах
@@ -575,11 +622,10 @@ def _remove_user_relation(
     """
     username = username.lower()
     target_username = target_username.lower()
-    if is_user_not_exist(session=session, username=username):
+    existing = _existing_usernames(session, username, target_username)
+    if username not in existing:
         return request_status.not_found("user with username", username)
-    if not target_username or is_user_not_exist(
-        session=session, username=target_username
-    ):
+    if not target_username or target_username not in existing:
         return request_status.not_found("user with username", target_username)
     session.query(scheme.UserRelation).where(
         scheme.UserRelation.username == username,
@@ -902,10 +948,16 @@ def _get_user_field(
             - NotFound и `None` — если пользователь не найден.
     """
     username = username.lower()
-    if is_user_not_exist(session=session, username=username):
+    # Используем .first(), а не .scalar(), чтобы отличать отсутствующую строку
+    # (row is None -> NotFound) от NULL-значения колонки (avatar/description).
+    row = (
+        session.query(column)
+        .where(scheme.User.username == username, scheme.User.is_deleted.is_(False))
+        .first()
+    )
+    if row is None:
         return request_status.not_found("user with username", username), None
-    row = session.query(column).where(scheme.User.username == username).first()
-    return request_status.Status.ok(), (None if row is None else row[0])
+    return request_status.Status.ok(), row[0]
 
 
 def _get_user_list_field(

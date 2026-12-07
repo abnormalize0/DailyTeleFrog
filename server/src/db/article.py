@@ -25,8 +25,13 @@ _MYSQL_MAX_BIGINT_UNSIGNED = (1 << 64) - 1
 
 def is_article_not_exist(session: Session, article_id: int) -> bool:
     """Проверяет, существует ли статья с указанным id. Удалённая статья считается
-    несуществующей: все методы работы со статьёй идут через эту проверку, поэтому к
-    ней нельзя обратиться (см. decisions/0005-soft-delete.md).
+    несуществующей (см. decisions/0005-soft-delete.md).
+
+    Граница применения: использовать только когда сама строка `articles` не
+    нужна, а операция идёт с другой (дочерней/связующей) таблицей (например,
+    `remove_like`, `remove_dislike`, `likes_count`, `tags`, `backend.add_comment`).
+    Если функция и так читает или изменяет строку/колонку `articles`, нужно делать
+    одиночный `SELECT ... WHERE is_deleted IS FALSE` и проверять `row is None`.
 
     Args:
         session: сессия SQLAlchemy.
@@ -468,13 +473,14 @@ def like(session: Session, article_id: int, username: str) -> request_status.Sta
             - Forbidden — username является её автором.
     """
     username = username.lower()
-    if is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id)
-    author_username = (
+    row = (
         session.query(scheme.Article.author_username)
-        .where(scheme.Article.id == article_id)
-        .scalar()
+        .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
+        .first()
     )
+    if row is None:
+        return request_status.not_found("article with id", article_id)
+    author_username = row[0]
     if author_username is not None and author_username.lower() == username:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
@@ -507,13 +513,14 @@ def dislike(session: Session, article_id: int, username: str) -> request_status.
             - Forbidden — username является её автором.
     """
     username = username.lower()
-    if is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id)
-    author_username = (
+    row = (
         session.query(scheme.Article.author_username)
-        .where(scheme.Article.id == article_id)
-        .scalar()
+        .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
+        .first()
     )
+    if row is None:
+        return request_status.not_found("article with id", article_id)
+    author_username = row[0]
     if author_username is not None and author_username.lower() == username:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,

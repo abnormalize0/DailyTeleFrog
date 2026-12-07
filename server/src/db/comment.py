@@ -16,8 +16,16 @@ from .. import request_status
 
 def is_comment_not_exist(session: Session, comment_id: int) -> bool:
     """Проверяет, существует ли комментарий с указанным id. Удалённый комментарий и
-    комментарий удалённой статьи считаются несуществующими: лайкать их нельзя (см.
+    комментарий удалённой статьи считаются несуществующими (см.
     decisions/0005-soft-delete.md).
+
+    Граница применения: использовать только когда сама строка `comments` не
+    нужна, а операция идёт с другой (дочерней/связующей) таблицей (например,
+    `remove_like`, `remove_dislike`, `likes_count`, `dislikes_count`, `rating`,
+    `is_liked`, `is_disliked`). Если функция и так читает или изменяет
+    строку/колонку `comments`, нужно делать одиночный `SELECT ... JOIN articles
+    WHERE Comment.is_deleted IS FALSE AND Article.is_deleted IS FALSE` и
+    проверять `row is None`.
 
     Args:
         session: сессия SQLAlchemy.
@@ -175,13 +183,19 @@ def like(session: Session, comment_id: int, username: str) -> request_status.Sta
             - Forbidden — username является его автором.
     """
     username = username.lower()
-    if is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id)
-    author_username = (
+    row = (
         session.query(scheme.Comment.author_username)
-        .where(scheme.Comment.id == comment_id)
-        .scalar()
+        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
+        .where(
+            scheme.Comment.id == comment_id,
+            scheme.Comment.is_deleted.is_(False),
+            scheme.Article.is_deleted.is_(False),
+        )
+        .first()
     )
+    if row is None:
+        return request_status.not_found("comment with id", comment_id)
+    author_username = row[0]
     if author_username is not None and author_username.lower() == username:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
@@ -214,13 +228,19 @@ def dislike(session: Session, comment_id: int, username: str) -> request_status.
             - Forbidden — username является его автором.
     """
     username = username.lower()
-    if is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id)
-    author_username = (
+    row = (
         session.query(scheme.Comment.author_username)
-        .where(scheme.Comment.id == comment_id)
-        .scalar()
+        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
+        .where(
+            scheme.Comment.id == comment_id,
+            scheme.Comment.is_deleted.is_(False),
+            scheme.Article.is_deleted.is_(False),
+        )
+        .first()
     )
+    if row is None:
+        return request_status.not_found("comment with id", comment_id)
+    author_username = row[0]
     if author_username is not None and author_username.lower() == username:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
@@ -572,13 +592,18 @@ def creation_date(
             - OK и дата создания (мс с 1970 года) — если комментарий найден.
             - NotFound и `None` — если комментарий не найден.
     """
-    if is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id), None
     date = (
         session.query(scheme.Comment.creation_date)
-        .where(scheme.Comment.id == comment_id)
+        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
+        .where(
+            scheme.Comment.id == comment_id,
+            scheme.Comment.is_deleted.is_(False),
+            scheme.Article.is_deleted.is_(False),
+        )
         .scalar()
     )
+    if date is None:
+        return request_status.not_found("comment with id", comment_id), None
     return request_status.Status.ok(), date
 
 
@@ -597,7 +622,7 @@ def is_liked(
             - OK и `True`/`False` — лайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if is_comment_not_exist(session, comment_id) or username is None:
+    if username is None or is_comment_not_exist(session, comment_id):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -627,7 +652,7 @@ def is_disliked(
             - OK и `True`/`False` — дизлайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if is_comment_not_exist(session, comment_id) or username is None:
+    if username is None or is_comment_not_exist(session, comment_id):
         return request_status.Status.ok(), False
     username = username.lower()
     return (

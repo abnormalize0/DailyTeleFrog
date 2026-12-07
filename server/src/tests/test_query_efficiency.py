@@ -288,3 +288,214 @@ def test_get_user_data_single_select_for_scalars_and_no_redundant_checks(
     assert list(data_all.keys()) == all_fields
     users_table_queries = [stmt for stmt in all_sql if "FROM users" in stmt]
     assert len(users_table_queries) == 1
+
+
+def _selects_from(statements: list[str], table: str) -> list[str]:
+    """Возвращает SELECT-запросы, обращающиеся к указанной таблице."""
+    needle = f"FROM {table}"
+    return [
+        stmt
+        for stmt in statements
+        if stmt.lstrip().upper().startswith("SELECT") and needle in stmt
+    ]
+
+
+def test_user_single_query_existence_reads_and_updates(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("frog")
+    add_user("toad")
+    # Регистрируем пользователя без avatar и description (NULL в БД), чтобы
+    # проверить отличие NULL-колонки от отсутствующей строки.
+    assert not user.add_user(
+        session,
+        username="minimal",
+        nickname="Minimal",
+        password="Password1!",
+        email="minimal@test.test",
+    ).is_error
+
+    # Чтение одиночных скалярных полей (_get_user_field) — строго 1 SELECT.
+    for getter in (
+        user.get_email,
+        user.get_nickname,
+        user.get_description,
+        user.get_avatar,
+        user.get_creation_date,
+    ):
+        with _capture_sql(session) as sql:
+            status, _ = getter(session, "frog")
+        assert not status.is_error
+        assert len(_selects_from(sql, "users")) == 1
+
+    # Граничный случай: NULL в колонке avatar/description -> OK и None за 1 SELECT.
+    for nullable_getter in (user.get_avatar, user.get_description):
+        with _capture_sql(session) as sql:
+            status, val = nullable_getter(session, "minimal")
+        assert not status.is_error
+        assert val is None
+        assert len(_selects_from(sql, "users")) == 1
+
+    # Аутентификация по username — строго 1 SELECT (без лишнего is_user_not_exist).
+    with _capture_sql(session) as sql:
+        status, authed = user.authenticate(session, "Password1!", username="minimal")
+    assert not status.is_error
+    assert authed == "minimal"
+    assert len(_selects_from(sql, "users")) == 1
+
+    # Обновления одиночной строки User — по 1 SELECT по users.username.
+    with _capture_sql(session) as sql:
+        assert not user.change_password(session, "NewPass2!", "minimal").is_error
+    assert len(_selects_from(sql, "users")) == 1
+
+    with _capture_sql(session) as sql:
+        assert not user.update_nickname(session, "minimal", "Minimal2").is_error
+    assert len(_selects_from(sql, "users")) == 1
+
+    with _capture_sql(session) as sql:
+        assert not user.update_description(session, "minimal", "desc").is_error
+    assert len(_selects_from(sql, "users")) == 1
+
+    with _capture_sql(session) as sql:
+        assert not user.update_avatar(session, "minimal", "https://a.test/1").is_error
+    assert len(_selects_from(sql, "users")) == 1
+
+    # update_email делает 1 SELECT пользователя + 1 SELECT проверки занятости email.
+    with _capture_sql(session) as sql:
+        assert not user.update_email(session, "minimal", "min2@test.test").is_error
+    assert len(_selects_from(sql, "users")) == 2
+
+    # _set_user_relation / _remove_user_relation проверяют обоих за 1 SELECT.
+    for rel_op in (user.sub_user, user.block_user, user.unblock_user, user.unsub_user):
+        with _capture_sql(session) as sql:
+            assert not rel_op(session, "frog", "toad").is_error
+        assert len(_selects_from(sql, "users")) == 1
+
+    # Граничный случай: подписка на себя -> Forbidden за 1 SELECT.
+    with _capture_sql(session) as sql:
+        self_status = user.sub_user(session, "frog", "frog")
+    assert_error_status(
+        self_status, ErrorType.Forbidden, "User cannot subscribe to or block themselves"
+    )
+    assert len(_selects_from(sql, "users")) == 1
+
+    # Мягкое удаление пользователя — 1 SELECT.
+    with _capture_sql(session) as sql:
+        assert not user.delete(session, "minimal").is_error
+    assert len(_selects_from(sql, "users")) == 1
+
+    # Негативный случай: мягко удалённый пользователь -> NotFound за 1 SELECT.
+    with _capture_sql(session) as sql:
+        del_status, del_val = user.get_email(session, "minimal")
+    assert_error_status(
+        del_status, ErrorType.NotFound, "Cannot find user with username: minimal"
+    )
+    assert del_val is None
+    assert len(_selects_from(sql, "users")) == 1
+
+    with _capture_sql(session) as sql:
+        upd_status = user.update_nickname(session, "minimal", "Ghost")
+    assert_error_status(
+        upd_status, ErrorType.NotFound, "Cannot find user with username: minimal"
+    )
+    assert len(_selects_from(sql, "users")) == 1
+
+    with _capture_sql(session) as sql:
+        auth_status, auth_res = user.authenticate(
+            session, "NewPass2!", username="minimal"
+        )
+    assert not auth_status.is_error
+    assert auth_res is None
+    assert len(_selects_from(sql, "users")) == 1
+
+
+def test_article_single_query_existence_reactions(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("reader")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+
+    with _capture_sql(session) as sql:
+        assert not article.like(session, article_id, "reader").is_error
+    assert len(_selects_from(sql, "articles")) == 1
+
+    with _capture_sql(session) as sql:
+        assert not article.dislike(session, article_id, "reader").is_error
+    assert len(_selects_from(sql, "articles")) == 1
+
+    # Негативный случай: реакция на свою статью -> Forbidden за 1 SELECT.
+    with _capture_sql(session) as sql:
+        own_status = article.like(session, article_id, "author")
+    assert_error_status(
+        own_status,
+        ErrorType.Forbidden,
+        "User cannot like or dislike their own article",
+    )
+    assert len(_selects_from(sql, "articles")) == 1
+
+    # Негативный случай: мягко удалённая статья -> NotFound за 1 SELECT.
+    assert not article.delete(session, article_id, "author").is_error
+    with _capture_sql(session) as sql:
+        deleted_status = article.dislike(session, article_id, "reader")
+    assert_error_status(
+        deleted_status,
+        ErrorType.NotFound,
+        f"Cannot find article with id: {article_id}",
+    )
+    assert len(_selects_from(sql, "articles")) == 1
+
+
+def test_comment_single_query_existence_reactions_and_date(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("commenter")
+    add_user("reader")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
+    assert comment_id is not None
+
+    with _capture_sql(session) as sql:
+        assert not comment.like(session, comment_id, "reader").is_error
+    assert len(_selects_from(sql, "comments")) == 1
+
+    with _capture_sql(session) as sql:
+        assert not comment.dislike(session, comment_id, "reader").is_error
+    assert len(_selects_from(sql, "comments")) == 1
+
+    with _capture_sql(session) as sql:
+        date_status, date_val = comment.creation_date(session, comment_id)
+    assert not date_status.is_error
+    assert date_val is not None
+    assert len(_selects_from(sql, "comments")) == 1
+
+    # Граничный случай: для гостя (username=None) is_liked/is_disliked не ходят в БД.
+    with _capture_sql(session) as sql:
+        st_l, val_l = comment.is_liked(session, comment_id, None)
+        st_d, val_d = comment.is_disliked(session, comment_id, None)
+    assert not st_l.is_error and val_l is False
+    assert not st_d.is_error and val_d is False
+    assert sql == []
+
+    # Негативный случай: реакция на свой комментарий -> Forbidden за 1 SELECT.
+    with _capture_sql(session) as sql:
+        own_status = comment.like(session, comment_id, "commenter")
+    assert_error_status(
+        own_status,
+        ErrorType.Forbidden,
+        "User cannot like or dislike their own comment",
+    )
+    assert len(_selects_from(sql, "comments")) == 1
+
+    # Негативный случай: комментарий удалённой статьи -> NotFound за 1 SELECT.
+    assert not article.delete(session, article_id, "author").is_error
+    with _capture_sql(session) as sql:
+        hidden_status, hidden_date = comment.creation_date(session, comment_id)
+    assert_error_status(
+        hidden_status,
+        ErrorType.NotFound,
+        f"Cannot find comment with id: {comment_id}",
+    )
+    assert hidden_date is None
+    assert len(_selects_from(sql, "comments")) == 1
