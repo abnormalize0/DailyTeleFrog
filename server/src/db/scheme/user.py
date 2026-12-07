@@ -3,7 +3,7 @@
 пользователя, на которую по username ссылаются все остальные таблицы.
 """
 
-from sqlalchemy import String, Text, BigInteger
+from sqlalchemy import BigInteger, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -58,4 +58,7 @@ class User(Base):
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, потому
     # что на неё ссылаются статьи и комментарии. username и email остаются занятыми.
-    is_deleted: Mapped[bool] = mapped_column(default=False)
+    # server_default=false() дублирует default=False на уровне MySQL, чтобы
+    # прямые SQL-вставки в строгом sql_mode без явного is_deleted тоже
+    # получали FALSE вместо ошибки 1364.
+    is_deleted: Mapped[bool] = mapped_column(default=False, server_default=false())

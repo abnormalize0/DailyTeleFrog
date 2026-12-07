@@ -3,7 +3,7 @@
 на них.
 """
 
-from sqlalchemy import ForeignKey, Text, BigInteger
+from sqlalchemy import BigInteger, ForeignKey, Index, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -24,8 +24,11 @@ class Comment(Base):
     # при удалении статьи удаляем и все её комментарии вместе (в отличие от
     # авторства, тут нет продуктового вопроса «а вдруг захотим оставить»).
     # API удаляет статьи мягко, это правило работает при удалении строки вручную.
+    # Отдельный index=True не нужен: article_id — лидирующая колонка составного
+    # индекса ix_comments_article_id_creation_date_id, которым InnoDB покрывает
+    # и внешний ключ, и выборку комментариев статьи.
     article_id: Mapped[int] = mapped_column(
-        ForeignKey("articles.id", ondelete="CASCADE"), index=True
+        ForeignKey("articles.id", ondelete="CASCADE")
     )
 
     # FK на users.username — у комментария всегда есть автор, обязательное
@@ -63,4 +66,21 @@ class Comment(Base):
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, чтобы не
     # разрывать ветку ответов. В дереве такой комментарий отдаётся заглушкой, без
     # автора и текста.
-    is_deleted: Mapped[bool] = mapped_column(default=False)
+    # server_default=false() дублирует default=False на уровне MySQL, чтобы
+    # прямые SQL-вставки в строгом sql_mode без явного is_deleted тоже
+    # получали FALSE вместо ошибки 1364.
+    is_deleted: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    __table_args__ = (
+        # Покрывает `comment.from_article` (`WHERE article_id = ? ORDER BY
+        # creation_date ASC, id ASC`) без `Using filesort`, а за счёт
+        # лидирующего `article_id` также обслуживает FK на articles.id и
+        # подсчёт комментариев статьи (см.
+        # decisions/0002-db-write-pattern-and-indexes.md).
+        Index(
+            "ix_comments_article_id_creation_date_id",
+            "article_id",
+            "creation_date",
+            "id",
+        ),
+    )

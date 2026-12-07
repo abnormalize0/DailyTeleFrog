@@ -3,7 +3,7 @@
 статьи.
 """
 
-from sqlalchemy import ForeignKey, String, BigInteger
+from sqlalchemy import BigInteger, ForeignKey, Index, String, false
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,10 +23,12 @@ class Article(Base):
     title: Mapped[str] = mapped_column(String(512))
 
     # Мс с 1970 года — единый формат времени по проекту; используется для
-    # сортировки и границ дат ленты (article.py::pages_get). index=True —
-    # именно по этой колонке лента сортируется/фильтруется по умолчанию, без
-    # индекса это был бы full scan/filesort по мере роста числа статей.
-    creation_date: Mapped[int] = mapped_column(BigInteger, index=True)
+    # сортировки и границ дат ленты (article.py::pages_get). Отдельный
+    # одиночный индекс на колонку не нужен: все запросы ленты фильтруют по
+    # is_deleted = FALSE и обслуживаются составным индексом
+    # ix_articles_is_deleted_creation_date_id (см. __table_args__ и
+    # decisions/0002-db-write-pattern-and-indexes.md).
+    creation_date: Mapped[int] = mapped_column(BigInteger)
 
     # Тело статьи — JSON произвольной, определяемой frontend'ом структуры
     # (блочный редактор), сервер её не разбирает, поэтому текстовый тип, а не
@@ -40,11 +42,35 @@ class Article(Base):
     # (без Optional): статья без автора не имеет смысла в модели проекта.
     # ondelete не задан (по умолчанию RESTRICT/запрет): аккаунт удаляется мягко,
     # строка users остаётся, а статьи автора продолжают отображаться (см.
-    # decisions/0005-soft-delete.md).
-    author_username: Mapped[str] = mapped_column(
-        ForeignKey("users.username"), index=True
-    )
+    # decisions/0005-soft-delete.md). Отдельный index=True не нужен:
+    # author_username — лидирующая колонка составного индекса
+    # ix_articles_author_username_is_deleted, которым InnoDB покрывает и FK, и
+    # выборки статей автора.
+    author_username: Mapped[str] = mapped_column(ForeignKey("users.username"))
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): удалённая статья не видна
     # ни в одном методе, вместе с ней скрыто всё, что находится внутри неё.
-    is_deleted: Mapped[bool] = mapped_column(default=False)
+    # server_default=false() дублирует default=False на уровне MySQL, чтобы
+    # прямые SQL-вставки в строгом sql_mode без явного is_deleted тоже
+    # получали FALSE вместо ошибки 1364.
+    is_deleted: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    __table_args__ = (
+        # Покрывает ленту по умолчанию (`WHERE is_deleted = FALSE ORDER BY
+        # creation_date DESC, id DESC` и диапазон дат в `article.pages_get`)
+        # без filesort (см. decisions/0002-db-write-pattern-and-indexes.md).
+        Index(
+            "ix_articles_is_deleted_creation_date_id",
+            "is_deleted",
+            "creation_date",
+            "id",
+        ),
+        # Покрывает подсчёт рейтинга автора (`user.get_rating`: `WHERE
+        # author_username = ? AND is_deleted = FALSE`), фильтры по автору и FK
+        # на users.username (см. decisions/0002-db-write-pattern-and-indexes.md).
+        Index(
+            "ix_articles_author_username_is_deleted",
+            "author_username",
+            "is_deleted",
+        ),
+    )

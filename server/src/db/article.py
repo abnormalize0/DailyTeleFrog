@@ -9,7 +9,7 @@ from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
-from sqlalchemy import func
+from sqlalchemy import false, func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -641,7 +641,11 @@ def pages_get(
     if not executable_ranges:
         return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}
 
-    query = session.query(scheme.Article.id).where(scheme.Article.is_deleted.is_(False))
+    # Используем `== false()`, а не `.is_(False)`: в диалекте MySQL 8
+    # `.is_(False)` компилируется в `IS false`, из-за чего оптимизатор не может
+    # зафиксировать префикс `is_deleted` в составном индексе
+    # `ix_articles_is_deleted_creation_date_id` и уходит в `Using filesort`.
+    query = session.query(scheme.Article.id).where(scheme.Article.is_deleted == false())
 
     if username is not None:
         username = username.lower()

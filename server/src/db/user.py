@@ -7,6 +7,7 @@ from . import scheme
 from .rows import add_if_missing
 from .scheme.base import RelationType
 from collections.abc import Sequence
+from sqlalchemy import false
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -673,12 +674,15 @@ def get_rating(
     username = username.lower()
     if check_exists and is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
+    # `== false()`, а не `.is_(False)`: в MySQL 8 `IS false` не позволяет
+    # использовать вторую колонку составного индекса
+    # `ix_articles_author_username_is_deleted` для ref-поиска.
     user_articles = [
         row[0]
         for row in session.query(scheme.Article.id)
         .where(
             scheme.Article.author_username == username,
-            scheme.Article.is_deleted.is_(False),
+            scheme.Article.is_deleted == false(),
         )
         .all()
     ]
