@@ -108,7 +108,7 @@ def test_pages_get_uses_constant_query_count_and_no_body(
     assert not article.dislike(session, second_id, "viewer").is_error
     _, deleted_cid = comment.add(session, second_id, -1, "removed", "viewer")
     assert deleted_cid is not None
-    assert not comment.delete(session, deleted_cid, "viewer").is_error
+    assert not comment.delete(session, deleted_cid, "deleted_author").is_error
     assert not user.delete(session, "deleted_author").is_error
 
     create_article("author", "Third", "guides")

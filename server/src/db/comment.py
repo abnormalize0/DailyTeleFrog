@@ -119,8 +119,12 @@ def add(
 
 
 def delete(session: Session, comment_id: int, username: str) -> request_status.Status:
-    """Мягко удаляет комментарий. Идемпотентно (это DELETE): автор может повторить
-    вызов.
+    """Мягко удаляет комментарий. Идемпотентно (это DELETE): автор статьи может
+    повторить вызов.
+
+    Удалять комментарии под статьёй имеет право только автор статьи (см.
+    decisions/0016-comments-inline-and-author-bans.md): автор самого комментария
+    не может удалить собственную реплику под чужой статьёй.
 
     Args:
         session: сессия SQLAlchemy.
@@ -130,27 +134,25 @@ def delete(session: Session, comment_id: int, username: str) -> request_status.S
     Returns:
         `Status`:
             - OK — комментарий удалён.
-            - NotFound — комментария нет, удалена его статья или он удалён (для чужих).
-            - Forbidden — комментарий не удалён и вызывающий не его автор.
+            - NotFound — комментария нет, удалена его статья или он уже удалён
+              (для всех, кроме автора статьи).
+            - Forbidden — комментарий не удалён и вызывающий не автор статьи.
     """
     username = username.lower()
-    comment = (
-        session.query(scheme.Comment)
+    row = (
+        session.query(scheme.Comment, scheme.Article.author_username)
         .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
         .where(scheme.Comment.id == comment_id, scheme.Article.is_deleted.is_(False))
-        .scalar()
+        .one_or_none()
     )
-    is_author = (
-        comment is not None
-        and comment.author_username is not None
-        and comment.author_username.lower() == username
-    )
-    if comment is None or (comment.is_deleted and not is_author):
+    comment = row[0] if row is not None else None
+    is_article_author = row is not None and row[1].lower() == username
+    if comment is None or (comment.is_deleted and not is_article_author):
         return request_status.not_found("comment with id", comment_id)
-    if not is_author:
+    if not is_article_author:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
-            "User cannot delete someone else's comment",
+            "Only the article author can delete comments",
         )
     comment.is_deleted = True
     session.flush()

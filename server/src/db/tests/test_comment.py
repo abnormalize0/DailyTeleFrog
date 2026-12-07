@@ -166,7 +166,7 @@ def test_delete_errors_and_idempotency(
     assert_error_status(
         comment.delete(session, comment_id, "reader"),
         ErrorType.Forbidden,
-        "User cannot delete someone else's comment",
+        "Only the article author can delete comments",
     )
     assert not comment.delete(session, comment_id, "author").is_error
     assert not comment.delete(session, comment_id, "author").is_error
@@ -471,6 +471,44 @@ def test_delete_already_deleted_comment_returns_not_found_for_stranger(
 
     assert_error_status(
         comment.delete(session, comment_id, "reader"),
+        ErrorType.NotFound,
+        f"Cannot find comment with id: {comment_id}",
+    )
+
+
+def test_delete_allows_only_article_author(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("article_author")
+    add_user("commenter")
+    add_user("stranger")
+    article_id = article.post(session, "t", {}, "article_author", {})
+    _, comment_id = comment.add(session, article_id, -1, "reader comment", "commenter")
+    assert comment_id is not None
+
+    # Посторонний не может удалить чужой комментарий.
+    assert_error_status(
+        comment.delete(session, comment_id, "stranger"),
+        ErrorType.Forbidden,
+        "Only the article author can delete comments",
+    )
+    # Автор комментария тоже не может удалить собственный комментарий под чужой статьёй.
+    assert_error_status(
+        comment.delete(session, comment_id, "commenter"),
+        ErrorType.Forbidden,
+        "Only the article author can delete comments",
+    )
+    assert not comment.is_deleted(session, comment_id)
+
+    # Автор статьи может удалить чужой комментарий (включая регистронезависимо)
+    # и повторно вызвать удаление идемпотентно.
+    assert not comment.delete(session, comment_id, "ARTICLE_AUTHOR").is_error
+    assert comment.is_deleted(session, comment_id)
+    assert not comment.delete(session, comment_id, "article_author").is_error
+
+    # После удаления автор комментария получает NotFound (как любой не-автор статьи).
+    assert_error_status(
+        comment.delete(session, comment_id, "commenter"),
         ErrorType.NotFound,
         f"Cannot find comment with id: {comment_id}",
     )

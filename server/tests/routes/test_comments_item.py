@@ -106,13 +106,13 @@ def test_comments_item_delete(add_user, add_article, add_comment) -> None:
         "Missing or invalid token",
     )
 
-    # Проверка, что удалить комментарий может только автор.
+    # Проверка, что удалить комментарий может только автор статьи.
     answer = requests.delete(
         LOCALHOST + endpoint,
         headers=auth_headers(other_token),
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert_error(answer, "forbidden", "User cannot delete someone else's comment")
+    assert_error(answer, "forbidden", "Only the article author can delete comments")
 
     # Проверка, что несуществующий комментарий не удалить.
     answer = requests.delete(
@@ -209,6 +209,56 @@ def test_comments_item_delete_hides_from_stranger_and_drops_rating(
     answer = requests.delete(
         f"{LOCALHOST}/comments/{comment_id}",
         headers=auth_headers(other_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "not-found", f"Cannot find comment with id: {comment_id}")
+
+
+def test_comments_item_delete_only_article_author(
+    add_user, add_article, add_comment
+) -> None:
+    _, _, _, _, article_author_token, _ = add_user()
+    _, _, _, _, commenter_token, _ = add_user()
+    _, _, _, _, stranger_token, _ = add_user()
+    article_id = add_article(article_author_token)
+    comment_id = add_comment(commenter_token, article_id)
+    endpoint = f"/comments/{comment_id}"
+
+    # Посторонний не может удалить чужой комментарий.
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(stranger_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "forbidden", "Only the article author can delete comments")
+
+    # Автор самого комментария не может удалить свой комментарий под чужой статьёй.
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(commenter_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "forbidden", "Only the article author can delete comments")
+
+    # Автор статьи может удалить чужой комментарий под своей статьёй,
+    # а повторный вызов остаётся идемпотентным.
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(article_author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(article_author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer, 204)
+
+    # После удаления автор комментария получает 404, как любой не-автор статьи.
+    answer = requests.delete(
+        LOCALHOST + endpoint,
+        headers=auth_headers(commenter_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "not-found", f"Cannot find comment with id: {comment_id}")

@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, comments, articles, moderation, ui]
 files: [server/src/db/scheme/comment.py, server/src/db/comment.py, server/src/api/routes/comments_item.py, server/src/api/routes/articles_comments.py]
 date: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-07
 superseded_by:
 supersedes:
 ---
@@ -48,7 +48,7 @@ supersedes:
 
 ## Что осталось сделать
 - [x] [backend] Древовидная структура и мягкое удаление с обезличенной заглушкой `deleted` (`0005`).
-- [ ] [backend] Изменить права `DELETE /comments/{id}` по задаче `0046-comment-delete-permissions.md` (после появления сообществ добавить проверку модератора).
+- [x] [backend] Изменить права `DELETE /comments/{id}` по задаче `0046-comment-delete-permissions.md` (после появления сообществ добавить проверку модератора).
 - [ ] [backend] Добавить инлайн-привязку комментариев, `PATCH /comments/{id}` с окном редактирования, сортировку по рейтингу и новизне корневого комментария, таблицу и API банов от автора.
 - [ ] [frontend] Реализовать инлайн-иконки, мини-ленту, двусторонний прыжок, черновики в `localStorage`, заглушку игнор-листа с кнопкой «Показать» и переключатель инлайн-иконок в настройках.
 
