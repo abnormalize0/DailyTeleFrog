@@ -36,29 +36,10 @@ request_status.py).
 автоматически через импорт пакета routes ниже.
 """
 
-import os
-
 from . import api_info, routes, shared
 
 # Явный реэкспорт `routes` сохраняет side-effect импорт маршрутов видимым для
 # статических AST-проверок (`cycle_check.py`, `import-linter`) без директив подавления.
-__all__ = ["routes", "run_server"]
+__all__ = ["routes"]
 
 api_info.register_options_routes(shared.app)
-
-
-def run_server(server_mode: str = "production") -> None:
-    """Запускает Flask-сервер, выбрав URL базы данных из переменных окружения.
-
-    Args:
-        server_mode: "production" или "test".
-
-    Returns:
-        None
-    """
-    env_name = "MVP_DB_URL_TEST" if server_mode == "test" else "MVP_DB_URL_PRODUCTION"
-    url = os.getenv(env_name)
-    if not url:
-        raise RuntimeError(f"{env_name} is not set")
-    shared.init_db(url)
-    shared.app.run(host="0.0.0.0", port=5000)

@@ -19,7 +19,9 @@ build-db: ## Собрать образ базы данных.
 
 # Команда задаётся здесь, потому что CMD образа code_server только держит контейнер
 # живым: тесты сами запускают и останавливают сервер внутри него.
-RUN_SERVER = docker run --env-file .env -dp 127.0.0.1:5000:5000 --name=server --network=mvp-net -w /app code_server\:1.0 python3 start.py
+# Без --preload: каждый воркер создаёт собственный пул SQLAlchemy после fork
+# (см. decisions/0023-gunicorn-wsgi-server.md).
+RUN_SERVER = docker run --env-file .env -dp 127.0.0.1:5000:5000 --name=server --network=mvp-net -w /app code_server\:1.0 gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"
 
 .PHONY: run
 run: ## Запустить контейнеры базы данных и сервера.

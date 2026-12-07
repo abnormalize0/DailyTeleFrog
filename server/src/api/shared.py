@@ -12,6 +12,7 @@ import os
 
 from flask import Flask, Response, g, request
 from flask.json.provider import DefaultJSONProvider
+from flask.typing import AfterRequestCallable
 from flask_cors import CORS
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
@@ -56,6 +57,43 @@ def parse_cors_origins(raw: str | None) -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+_cors_after_request: AfterRequestCallable[Response] | None = None
+
+
+def _apply_cors(response: Response) -> Response:
+    """Применяет актуальную конфигурацию CORS к каждому HTTP-ответу."""
+    if _cors_after_request is None:
+        return response
+    updated = _cors_after_request(response)
+    if not isinstance(updated, Response):
+        raise TypeError("CORS after_request handler must return a Flask Response")
+    return updated
+
+
+def configure_cors(raw: str | None) -> CORS:
+    """Настраивает политику CORS приложения по значению `CORS_ORIGINS`.
+
+    Создаёт обработчик Flask-CORS на изолированном экземпляре `Flask` и
+    подменяет делегат `_cors_after_request`, чтобы `create_app()` мог безопасно
+    перечитывать `CORS_ORIGINS` без повторной регистрации `app.after_request`
+    после первого запроса.
+
+    Args:
+        raw: значение переменной окружения `CORS_ORIGINS` или `None`.
+
+    Returns:
+        Активный экземпляр `CORS`.
+    """
+    global _cors_after_request, cors
+    origins = parse_cors_origins(raw)
+    scratch = Flask(__name__)
+    cors = CORS(scratch, origins=origins)
+    # Flask-CORS регистрирует единственный синхронный after_request-хук.
+    after_funcs = scratch.after_request_funcs[None]
+    _cors_after_request = after_funcs[-1]
+    return cors
+
+
 # Жёсткий предел размера входящего HTTP-запроса (20 МБ): покрывает максимум
 # articles.body (16 МБ) + preview (64 КБ) + метаданные и отсекает гигантские
 # запросы до разбора JSON (см. decisions/0022-sensible-request-logging.md).
@@ -64,10 +102,11 @@ MAX_CONTENT_LENGTH = 20 * 1024 * 1024
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
 app.json = _StrictJSONProvider(app)
+app.after_request(_apply_cors)
 # Разрешённые origin берутся из CORS_ORIGINS; пустой список даёт fail-closed.
-cors = CORS(app, origins=parse_cors_origins(os.getenv("CORS_ORIGINS")))
+cors: CORS = configure_cors(os.getenv("CORS_ORIGINS"))
 
-# Создаётся явно через init_db() на старте приложения (см. api.run_server).
+# Создаётся явно через init_db() на старте приложения (см. wsgi.create_app).
 _engine: Engine | None = None
 
 
@@ -232,6 +271,7 @@ __all__ = [
     "_stored_size",
     "app",
     "check_structure",
+    "configure_cors",
     "cors",
     "error_response",
     "fill_default",

@@ -5,6 +5,7 @@
 
 import functools
 import logging
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from typing import ParamSpec, TypeVar
@@ -13,6 +14,34 @@ from . import config
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
+
+
+def configure_stream_logger(log_name: str) -> None:
+    """Настраивает потоковый логгер (`stdout`) с форматом времени, уровня и сообщения.
+
+    Вывод в поток вместо файла исключает гонки записи между воркерами WSGI и
+    передаёт ротацию логов контейнеру/оркестратору. Повторный вызов идемпотентен
+    и не добавляет дублирующие хендлеры.
+
+    Args:
+        log_name: имя логгера.
+
+    Returns:
+        None
+    """
+    logger = logging.getLogger(log_name)
+    logger.setLevel(logging.DEBUG)
+    if any(isinstance(handler, logging.StreamHandler) for handler in logger.handlers):
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+
+
+def setup_api_logger() -> None:
+    """Настраивает потоковый логгер API."""
+    configure_stream_logger(config.log_server_api.path)
 
 
 def timer(

@@ -55,6 +55,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         with open(pid_path) as pid_file:
             pid = pid_file.readline()
         with contextlib.suppress(OSError, ValueError):
+            os.killpg(int(pid), signal.SIGKILL)
+        with contextlib.suppress(OSError, ValueError):
             os.kill(int(pid), signal.SIGKILL)
 
     if session.config.option.collectonly:
@@ -105,8 +107,12 @@ def _wait_for_server(process: subprocess.Popen[bytes], log_path: str) -> None:
         try:
             requests.options(LOCALHOST + "/users", timeout=1)
             return
-        except requests.ConnectionError:
+        except (requests.ConnectionError, requests.Timeout):
+            # Master Gunicorn открывает сокет до прогрева воркера: соединение
+            # уже принимается, но первый ответ может задержаться дольше 1 с.
             time.sleep(0.05)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
     process.kill()
     pytest.fail(f"Server did not start in {SERVER_START_TIMEOUT_S} s")
 
@@ -136,8 +142,8 @@ def server(
     db_engine: Engine, request: pytest.FixtureRequest
 ) -> Generator[subprocess.Popen[bytes], None, None]:
     """Пересоздает с нуля тестовую БД, очищает `WORKDIR/log` и поднимает
-    `start.py -t` перед каждым тестом, а после остановки переносит лог в
-    `WORKDIR/per_test/`.
+    тестовый WSGI-сервер Gunicorn перед каждым тестом, а после остановки
+    переносит лог в `WORKDIR/per_test/`.
 
     Args:
         db_engine: fixture engine тестовой БД.
@@ -157,19 +163,32 @@ def server(
     # и e2e-тесты CORS проверяют работу с http://client.test независимо от .env.
     # Сервер пишет логи в StreamHandler (stdout/stderr), поэтому перенаправляем
     # вывод процесса в файл внутри WORKDIR для read_server_log() и test_logs/.
+    # 1 воркер с 8 потоками (gthread) быстро стартует и обеспечивает параллельность
+    # для tests/routes/test_concurrency.py (см. decisions/0023-gunicorn-wsgi-server.md).
     server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
     with open(log_path, "w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             [
                 sys.executable,
-                str(SERVER_ROOT / "start.py"),
-                "-t",
-                "--working-directory",
-                WORKDIR,
+                "-m",
+                "gunicorn",
+                "--workers",
+                "1",
+                "--threads",
+                "8",
+                "--bind",
+                "127.0.0.1:5000",
+                "--error-logfile",
+                "-",
+                "--timeout",
+                "30",
+                "src.api.wsgi:create_app(server_mode='test')",
             ],
+            cwd=str(SERVER_ROOT),
             stdout=log_file,
             stderr=subprocess.STDOUT,
             env=server_env,
+            start_new_session=True,
         )
         try:
             _wait_for_server(process, log_path)
@@ -184,8 +203,9 @@ def server(
                 try:
                     process.wait(timeout=SERVER_STOP_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
-                    # Следующий тест не сможет занять порт, пока этот сервер жив.
-                    process.kill()
+                    # Следующий тест не сможет занять порт, пока воркеры Gunicorn живы.
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
     _save_test_log(request.node.nodeid)
 

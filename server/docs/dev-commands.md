@@ -11,9 +11,13 @@ pip install -r deployment/requirements.txt
 Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). Схема БД через `start.py` не создаётся — она должна уже существовать (тестовый набор пересоздаёт её сам).
 
 ```bash
+# Продакшн-запуск через Gunicorn (без --preload; см. decisions/0023-gunicorn-wsgi-server.md)
+gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"
+
+# Локальная отладка (слушает только 127.0.0.1:5000)
 python3 start.py                                    # продакшн-режим (MVP_DB_URL_PRODUCTION)
-python3 start.py -t                                  # тестовый режим (MVP_DB_URL_TEST)
-python3 start.py -t --working-directory <dir>        # перейти в <dir> (логи в <dir>/log)
+python3 start.py -t                                 # тестовый режим (MVP_DB_URL_TEST)
+python3 start.py -t --working-directory <dir>       # перейти в <dir> перед запуском
 ```
 
 ## Сборка Docker и запуск тестов
@@ -37,5 +41,5 @@ docker cp ./src/. server-test:/app/src/                                         
 
 ## Устройство тестовых слоёв
 - **Unit-тесты** (`src/**/tests/`): вызывают функции напрямую без HTTP; тесты с БД используют `session` из `src/conftest.py` с откатом транзакции.
-- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata`, запускает `start.py -t` и общается с ним по HTTP через `requests`.
+- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata`, запускает Gunicorn (`src.api.wsgi:create_app(server_mode='test')`) и общается с ним по HTTP через `requests`.
 - `src` и `tests` запускаются раздельно, чтобы `autouse`-фикстуры `tests/conftest.py` не срабатывали на unit-тестах. Для файлов тестов обязателен префикс `test_` и уникальные имена (в тестовых папках нет `__init__.py`).

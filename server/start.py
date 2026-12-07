@@ -1,51 +1,21 @@
 """
-Этот файл служит для хранения логики запуска сервера и настройки потокового
-логгера API (`stdout`).
+Этот файл служит для локального запуска dev-сервера Flask (`127.0.0.1:5000`)
+через общую WSGI-фабрику `src.api.wsgi.create_app`. В продакшне и e2e-тестах
+сервер запускается через Gunicorn (см. decisions/0023-gunicorn-wsgi-server.md).
 """
 
 import argparse
-import logging
 import os
 import sys
 
-from src import config
-from src.api import api
+from src import log
+from src.api import wsgi
 
-
-def standard_configuration(log_name: str) -> None:
-    """Настраивает потоковый логгер (`stdout`) с форматом времени, уровня и сообщения.
-
-    Вывод в поток вместо файла исключает гонки записи между воркерами WSGI и
-    передаёт ротацию логов контейнеру/оркестратору.
-
-    Args:
-        log_name: имя логгера.
-
-    Returns:
-        None
-    """
-    logger = logging.getLogger(log_name)
-    logger.setLevel(logging.DEBUG)
-    handler = logging.StreamHandler(sys.stdout)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    handler.setFormatter(formatter)
-    logger.addHandler(handler)
-
-
-def set_up_loggers() -> None:
-    """Настраивает потоковый логгер API.
-
-    Args:
-        None
-
-    Returns:
-        None
-    """
-    standard_configuration(config.log_server_api.path)
+set_up_loggers = log.setup_api_logger
 
 
 def main() -> None:
-    """Разбирает аргументы CLI, настраивает логгер и запускает сервер.
+    """Разбирает аргументы CLI и запускает локальный dev-сервер Flask.
 
     Args:
         None
@@ -68,11 +38,9 @@ def main() -> None:
             os.mkdir(path)
         os.chdir(path)
 
-    set_up_loggers()
-    if flags["test"]:
-        api.run_server(server_mode="test")
-    else:
-        api.run_server()
+    server_mode = "test" if flags["test"] else "production"
+    app = wsgi.create_app(server_mode=server_mode)
+    app.run(host="127.0.0.1", port=5000)
 
 
 if __name__ == "__main__":

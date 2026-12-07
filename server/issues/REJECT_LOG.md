@@ -36,3 +36,4 @@
 | Дата | Задача | Критичность | Область | Файл | Суть | Исправлено |
 |---|---|---|---|---|---|---|
 | 2026-12-06 | 0007 | MINOR | error-handling | src/api/decorators.py | При не-JSON Content-Type и Content-Length > MAX_CONTENT_LENGTH `_summarize_body()` не читает поток, из-за чего ручки с `parse_body` отдают 400 вместо 413, а на ручках без тела 413 из `func()` не логирует строку `Result: 413`. | нет — MINOR при APPROVE, клиент получает корректный 400/413 без вычитывания потока в память |
+| 2026-12-07 | 0036 | MINOR | docs | decisions/0023-gunicorn-wsgi-server.md | В описании локальной отладки упоминалось `api.run_server()`, хотя функция удалена из `src/api/api.py`, а `start.py` напрямую вызывает `wsgi.create_app()` и `app.run(host="127.0.0.1", port=5000)`. | да |

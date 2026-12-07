@@ -6,3 +6,4 @@ requests
 mysqlclient
 pytest
 pydantic
+gunicorn

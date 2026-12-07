@@ -39,8 +39,6 @@ max-complexity = 15
 # Тесты легитимно запускают дочерние процессы через sys.executable.
 "src/tests/test_request_status.py" = ["S603"]
 "tests/conftest.py" = ["S603"]
-# host="0.0.0.0" нужен для проброса порта из Docker (`make run`) до перехода на Gunicorn в 0036.
-"src/api/api.py" = ["S104"]
 # Верхнеуровневая граница `@safe_api` намеренно перехватывает любые необработанные исключения.
 "src/api/decorators.py" = ["BLE001"]
 

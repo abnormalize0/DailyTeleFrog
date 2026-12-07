@@ -31,9 +31,13 @@ pip install -r deployment/requirements.txt
 Из директории `server/` (при локальном запуске переменные из `.env` нужно предварительно экспортировать в shell, например `set -a; source .env; set +a`):
 
 ```bash
+# Продакшн-запуск через WSGI-сервер Gunicorn (без --preload)
+gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"
+
+# Локальная отладка через dev-сервер Flask (слушает 127.0.0.1:5000)
 python3 start.py                               # продакшн-режим (MVP_DB_URL_PRODUCTION)
 python3 start.py -t                            # тестовый режим (MVP_DB_URL_TEST)
-python3 start.py -t --working-directory <dir>  # перейти в <dir> перед запуском (логи пишутся в <dir>/log)
+python3 start.py -t --working-directory <dir>  # перейти в <dir> перед запуском
 ```
 
 ## Docker
