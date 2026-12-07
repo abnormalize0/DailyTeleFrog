@@ -5,7 +5,7 @@
 
 from collections.abc import Mapping, Sequence
 
-from sqlalchemy import ColumnElement, exists, false, or_, select
+from sqlalchemy import ColumnElement, SQLColumnExpression, exists, false, or_, select
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
@@ -198,13 +198,57 @@ def apply_subscription_filter(
     return query.where(false())
 
 
+def group_contiguous_indexes(indexes: Sequence[int]) -> list[tuple[int, int]]:
+    """Группирует номера страниц в минимальный набор смежных диапазонов.
+
+    Повторяющиеся индексы дедуплицируются, а подряд идущие номера объединяются
+    в один диапазон `(start_page, page_count)`, чтобы для смежных страниц
+    выполнялся один SQL-запрос с общим `OFFSET`/`LIMIT`, а для разреженных —
+    отдельные запросы без выгрузки промежуточных строк.
+
+    Args:
+        indexes: последовательность неотрицательных номеров страниц (с 0).
+
+    Returns:
+        Отсортированный список кортежей `(start_page, page_count)`.
+
+    Raises:
+        ValueError: если среди `indexes` есть отрицательный номер страницы.
+    """
+    if not indexes:
+        return []
+    for index in indexes:
+        if index < 0:
+            raise ValueError(f"Page index must be non-negative, got {index}")
+
+    unique_sorted = sorted(set(indexes))
+    ranges: list[tuple[int, int]] = []
+    start = unique_sorted[0]
+    count = 1
+    for index in unique_sorted[1:]:
+        if index == start + count:
+            count += 1
+        else:
+            ranges.append((start, count))
+            start = index
+            count = 1
+    ranges.append((start, count))
+    return ranges
+
+
 def apply_sort_and_bounds(
     query: RowReturningQuery[int],
     sort_column: str,
     sort_direction: str,
     bounds: Mapping[str, int | float | None],
 ) -> RowReturningQuery[int]:
-    """Применяет границы выборки и сортировку по дате создания или рейтингу.
+    """Применяет границы выборки и детерминированную сортировку ленты.
+
+    В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
+    направлении, что и основная сортировка: при одинаковом рейтинге или дате
+    создания MySQL иначе может менять порядок строк между страницами.
+    Для `sort_column == "rating"` рейтинг вычисляется один раз в подзапросе,
+    чтобы не дублировать коррелированные подзапросы в `WHERE` и `ORDER BY`.
 
     Args:
         query: запрос выборки id статей.
@@ -224,22 +268,31 @@ def apply_sort_and_bounds(
         else "descending"
     )
 
-    order_expr = (
-        rating_expression()
-        if effective_sort_column == "rating"
-        else scheme.Article.creation_date
-    )
+    order_expr: SQLColumnExpression[int]
+    id_expr: SQLColumnExpression[int]
+    if effective_sort_column == "rating":
+        # Вычисляем рейтинг один раз на отфильтрованную строку в подзапросе:
+        # иначе при заданных upper/lower коррелированный rating_expression()
+        # попадал бы в SQL трижды (6 подзапросов на строку).
+        rated = query.add_columns(rating_expression().label("rating")).subquery(
+            "rated_articles"
+        )
+        order_expr = rated.c.rating
+        id_expr = rated.c.id
+        result_query: RowReturningQuery[int] = query.session.query(id_expr)
+    else:
+        order_expr = scheme.Article.creation_date
+        id_expr = scheme.Article.id
+        result_query = query
 
     if bounds:
         upper = bounds.get("upper")
         lower = bounds.get("lower")
         if upper is not None:
-            query = query.where(order_expr < upper)
+            result_query = result_query.where(order_expr < upper)
         if lower is not None:
-            query = query.where(order_expr > lower)
+            result_query = result_query.where(order_expr > lower)
 
-    return query.order_by(
-        order_expr.desc()
-        if effective_sort_direction == "descending"
-        else order_expr.asc()
-    )
+    if effective_sort_direction == "descending":
+        return result_query.order_by(order_expr.desc(), id_expr.desc())
+    return result_query.order_by(order_expr.asc(), id_expr.asc())

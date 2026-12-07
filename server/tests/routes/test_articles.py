@@ -673,3 +673,56 @@ def test_articles_post_rejects_non_finite_floats(add_user) -> None:
 
     articles_after = len(_page_ids(_get_articles({"indexes": 0})))
     assert articles_after == articles_before
+
+
+def test_articles_get_stable_pagination_with_equal_ratings_and_sparse_indexes(
+    add_user, add_article
+) -> None:
+    """Страницы при равных рейтингах стабильны по Article.id, разреженные работают."""
+    _, _, _, _, author_token, _ = add_user()
+    # Все 7 статей имеют одинаковый рейтинг 0; размер страницы = 5.
+    created_ids = [add_article(author_token) for _ in range(7)]
+
+    # Сортировка по рейтингу (descending): вторичный ключ id DESC.
+    page0 = _page_ids(
+        _get_articles(
+            {"indexes": 0, "sort_column": "rating", "sort_direction": "descending"}
+        ),
+        "0",
+    )
+    page1 = _page_ids(
+        _get_articles(
+            {"indexes": 1, "sort_column": "rating", "sort_direction": "descending"}
+        ),
+        "1",
+    )
+    expected_desc = list(reversed(created_ids))
+    assert page0 == expected_desc[:5]
+    assert page1 == expected_desc[5:]
+
+    # Смежные страницы [0, 1] в одном запросе совпадают с раздельными запросами.
+    combined = _get_articles(
+        {"indexes": [0, 1], "sort_column": "rating", "sort_direction": "descending"}
+    )
+    assert _page_ids(combined, "0") == page0
+    assert _page_ids(combined, "1") == page1
+
+    # Сортировка по рейтингу (ascending): вторичный ключ id ASC.
+    asc_combined = _get_articles(
+        {"indexes": [0, 1], "sort_column": "rating", "sort_direction": "ascending"}
+    )
+    assert _page_ids(asc_combined, "0") == created_ids[:5]
+    assert _page_ids(asc_combined, "1") == created_ids[5:]
+
+    # Разреженные индексы [0, 1000] и индекс за пределом BIGINT UNSIGNED MySQL.
+    huge_index = "99999999999999999999"
+    sparse = _get_articles(
+        {
+            "indexes": [0, 1000, huge_index],
+            "sort_column": "rating",
+            "sort_direction": "descending",
+        }
+    )
+    assert _page_ids(sparse, "0") == expected_desc[:5]
+    assert _page_ids(sparse, "1000") == []
+    assert _page_ids(sparse, huge_index) == []

@@ -567,9 +567,11 @@ def pages_get(
         Кортеж (`Status`, dict) — OK и словарь {индекс страницы: список превью
         статей}. Повторяющиеся индексы дедуплицируются с сохранением порядка.
     """
-    article_ids = article.pages_get(
+    page_ids = article.pages_get(
         session,
         username,
+        indexes,
+        config.articles_per_page,
         include_nonsub,
         sort_column,
         sort_direction,
@@ -579,13 +581,9 @@ def pages_get(
     )
 
     pages: dict[int, list[dict[str, object]]] = {}
-    # Дедупликация сохраняет порядок первого появления, чтобы повторные индексы
-    # не вызывали лишние SQL-запросы для одной и той же страницы.
-    for index in dict.fromkeys(indexes):
-        start = index * config.articles_per_page
-        end = start + config.articles_per_page
+    for index, article_ids in page_ids.items():
         previews: list[dict[str, object]] = []
-        for article_id in article_ids[start:end]:
+        for article_id in article_ids:
             status, preview = get_article_preview(session, article_id, username)
             if status.is_error or preview is None:
                 return status, None

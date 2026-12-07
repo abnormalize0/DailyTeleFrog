@@ -16,6 +16,11 @@ _JsonMap = Mapping[str, object]
 _FilterMap = Mapping[str, Sequence[str]]
 _StatusInt = tuple[request_status.Status, int | None]
 
+# Верхний предел аргументов LIMIT/OFFSET в MySQL 8 (BIGINT UNSIGNED).
+# Литерал больше 2**64 - 1 MySQL трактует как DECIMAL и отклоняет ошибкой 1064,
+# а страниц за пределами этого смещения физически не может существовать.
+_MYSQL_MAX_BIGINT_UNSIGNED = (1 << 64) - 1
+
 
 def is_article_not_exist(session: Session, article_id: int) -> bool:
     """Проверяет, существует ли статья с указанным id. Удалённая статья считается
@@ -530,19 +535,28 @@ def remove_dislike(
 def pages_get(
     session: Session,
     username: str | None,
+    indexes: Sequence[int],
+    page_size: int,
     include_nonsub: bool,
     sort_column: str,
     sort_direction: str,
     include: _FilterMap,
     exclude: _FilterMap,
     bounds: Mapping[str, int | float | None],
-) -> list[int]:
-    """Строит отсортированный и отфильтрованный список id статей для ленты.
+) -> dict[int, list[int]]:
+    """Возвращает id статей по запрошенным страницам ленты с SQL-пагинацией.
+
+    Смежные номера страниц объединяются в один SQL-запрос с общим `OFFSET` и
+    `LIMIT`, а разреженные выполняются отдельными запросами, чтобы не выгружать
+    промежуточные ID из БД в Python. Повторяющиеся индексы дедуплицируются с
+    сохранением порядка первого появления.
 
     Args:
         session: сессия SQLAlchemy.
         username: пользователь, для которого формируется лента (`None` для
             неавторизованного).
+        indexes: номера запрашиваемых страниц (нумерация с 0).
+        page_size: максимальное число статей на одной странице (> 0).
         include_nonsub: если `False`, оставляет только статьи по подпискам username.
         sort_column: "creation_date" или "rating".
         sort_direction: "ascending" или "descending".
@@ -551,9 +565,31 @@ def pages_get(
         bounds: словарь с ключами "upper"/"lower" — границы sort_column.
 
     Returns:
-        Список id статей в порядке сортировки (без пагинации — на страницы
-        список режет backend.pages_get).
+        Словарь `{номер_страницы: [article_id, ...]}` в порядке первого
+        появления уникальных индексов из `indexes`.
+
+    Raises:
+        ValueError: если `page_size <= 0` или в `indexes` есть отрицательный номер.
     """
+    if page_size <= 0:
+        raise ValueError(f"page_size must be positive, got {page_size}")
+
+    ranges = article_feed.group_contiguous_indexes(indexes)
+    if not ranges:
+        return {}
+
+    pages_by_index: dict[int, list[int]] = {}
+    executable_ranges: list[tuple[int, int]] = []
+    for start_page, page_count in ranges:
+        if start_page * page_size > _MYSQL_MAX_BIGINT_UNSIGNED:
+            for offset_in_range in range(page_count):
+                pages_by_index[start_page + offset_in_range] = []
+        else:
+            executable_ranges.append((start_page, page_count))
+
+    if not executable_ranges:
+        return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}
+
     query = session.query(scheme.Article.id).where(scheme.Article.is_deleted.is_(False))
 
     if username is not None:
@@ -567,4 +603,13 @@ def pages_get(
         query, sort_column, sort_direction, bounds
     )
 
-    return [row[0] for row in query.all()]
+    for start_page, page_count in executable_ranges:
+        offset = start_page * page_size
+        limit = min(page_count * page_size, _MYSQL_MAX_BIGINT_UNSIGNED)
+        rows = [row[0] for row in query.offset(offset).limit(limit).all()]
+        for offset_in_range in range(page_count):
+            page_index = start_page + offset_in_range
+            slice_start = offset_in_range * page_size
+            pages_by_index[page_index] = rows[slice_start : slice_start + page_size]
+
+    return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}

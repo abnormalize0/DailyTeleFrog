@@ -29,3 +29,16 @@ date: 2026-11-23
 - `article.pages_get` использует SQL `LIMIT`/`OFFSET` и не выгружает ID всех статей таблицы в Python (в том числе при разреженных `indexes`).
 - В `ORDER BY` добавлен вторичный ключ `Article.id` (в направлении `sort_direction`), и порядок статей с равным `rating` или `creation_date` стабилен между страницами.
 - Добавлены регрессионные unit- и e2e-тесты (проверка стабильности границ страниц при равных рейтингах/датах и проверка, что SQL содержит `LIMIT`/`OFFSET`), полный `make test` проходит.
+
+## Итог
+- **Ветка:** `issue-0024-sql-pagination-and-tie-breaker`
+- **Что сделано:**
+  - В `src/db/article_feed.py` добавлена чистая функция `group_contiguous_indexes` для дедупликации и объединения смежных номеров страниц в диапазоны `(start_page, page_count)`.
+  - В `src/db/article_feed.py::apply_sort_and_bounds` добавлен вторичный ключ сортировки `Article.id` в направлении `sort_direction`, а при `sort_column == "rating"` расчёт `rating_expression()` вынесен в однократный подзапрос `rated_articles`.
+  - В `src/db/article.py::pages_get` перенесена пагинация в SQL (`LIMIT`/`OFFSET` по каждому смежному диапазону, с отсечением смещений `> 2**64 - 1` под ограничение `BIGINT UNSIGNED` в MySQL 8), возвращается `dict[int, list[int]]` в порядке первого появления ключей из `indexes`.
+  - В `src/backend.py::pages_get` убран Python-срез `article_ids[start:end]`.
+  - Обновлён тестовый хелпер `_feed` в `src/db/tests/test_article.py` (согласовано с пользователем), добавлены unit-тесты в `src/db/tests/test_article_feed.py` и e2e-тест в `tests/routes/test_articles.py`.
+- **Причины и решения:**
+  - Выбрано прямое изменение сигнатуры `article.pages_get` с явными `indexes` и `page_size` вместо сохранения устаревшего пути выгрузки всей таблицы в Python.
+  - Вычисление рейтинга в подзапросе сокращает число коррелированных подзапросов при заданных `upper`/`lower` с 6 до 2 на строку.
+  - Ограничение `_MYSQL_MAX_BIGINT_UNSIGNED = (1 << 64) - 1` защищает от MySQL 1064 (`ProgrammingError` -> 500) при передаче сверхбольших `indexes`, сохраняя контракт возврата пустой страницы `[]`.

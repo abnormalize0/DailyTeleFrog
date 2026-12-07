@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src import config
 from src.db import article, scheme, user
 from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
@@ -62,13 +63,15 @@ def _feed(
     return article.pages_get(
         session,
         username=username,
+        indexes=[0],
+        page_size=config.articles_per_page,
         include_nonsub=include_nonsub,
         sort_column=sort_column,
         sort_direction=sort_direction,
         include={} if include is None else include,
         exclude={} if exclude is None else exclude,
         bounds={} if bounds is None else bounds,
-    )
+    )[0]
 
 
 def test_post_stores_cyrillic_without_escaping(
