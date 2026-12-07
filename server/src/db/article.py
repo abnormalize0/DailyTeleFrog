@@ -9,7 +9,7 @@ from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
-from sqlalchemy import false, func
+from sqlalchemy import false, func, literal, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -305,10 +305,60 @@ def dislikes_count(
     return request_status.Status.ok(), _count_dislikes(session, article_id)
 
 
+def _count_reactions(session: Session, article_id: int) -> tuple[int, int]:
+    """Считает лайки и дизлайки статьи одним SQL-запросом без проверки существования.
+
+    Два скалярных подзапроса COUNT(*) в одном SELECT выполняются в едином
+    MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes и вычисляемый
+    из них rating не могут разойтись при параллельном переключении реакции.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+
+    Returns:
+        Кортеж `(likes, dislikes)`.
+    """
+    likes_subquery = (
+        select(func.count())
+        .select_from(scheme.ArticleLike)
+        .where(scheme.ArticleLike.article_id == article_id)
+        .scalar_subquery()
+    )
+    dislikes_subquery = (
+        select(func.count())
+        .select_from(scheme.ArticleDislike)
+        .where(scheme.ArticleDislike.article_id == article_id)
+        .scalar_subquery()
+    )
+    row = session.execute(select(likes_subquery, dislikes_subquery)).one()
+    return int(row[0]), int(row[1])
+
+
+def reaction_counts(
+    session: Session, article_id: int, *, check_exists: bool = True
+) -> tuple[request_status.Status, tuple[int, int] | None]:
+    """Возвращает согласованную пару `(likes, dislikes)` статьи за один SQL-запрос.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+        check_exists: проверять ли существование статьи.
+
+    Returns:
+        Кортеж (`Status`, `(likes, dislikes)`):
+            - OK и `(likes, dislikes)` — если статья найдена.
+            - NotFound и `None` — если статья не найдена.
+    """
+    if check_exists and is_article_not_exist(session, article_id):
+        return request_status.not_found("article with id", article_id), None
+    return request_status.Status.ok(), _count_reactions(session, article_id)
+
+
 def rating(
     session: Session, article_id: int, *, check_exists: bool = True
 ) -> _StatusInt:
-    """Вычисляет рейтинг статьи (лайки минус дизлайки).
+    """Вычисляет рейтинг статьи (лайки минус дизлайки) за один SQL-запрос.
 
     Args:
         session: сессия SQLAlchemy.
@@ -322,10 +372,8 @@ def rating(
     """
     if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
-    rating_value = _count_likes(session, article_id) - _count_dislikes(
-        session, article_id
-    )
-    return request_status.Status.ok(), rating_value
+    likes_val, dislikes_val = _count_reactions(session, article_id)
+    return request_status.Status.ok(), likes_val - dislikes_val
 
 
 def comments_count(
@@ -726,20 +774,36 @@ def previews_by_ids(
 
     existing_ids = [int(row.id) for row in article_rows]
 
-    likes_by_id: dict[int, int] = {
-        int(art_id): int(cnt)
-        for art_id, cnt in session.query(scheme.ArticleLike.article_id, func.count())
+    # Считаем лайки и дизлайки пакетом за один SQL-запрос (UNION ALL): единый
+    # MVCC-снимок под READ COMMITTED исключает рассинхронизацию при переключении
+    # реакции, а rating вычисляется из этих же значений без повторных COUNT(*).
+    likes_select = (
+        select(
+            scheme.ArticleLike.article_id.label("article_id"),
+            literal("like").label("kind"),
+            func.count().label("cnt"),
+        )
         .where(scheme.ArticleLike.article_id.in_(existing_ids))
         .group_by(scheme.ArticleLike.article_id)
-        .all()
-    }
-    dislikes_by_id: dict[int, int] = {
-        int(art_id): int(cnt)
-        for art_id, cnt in session.query(scheme.ArticleDislike.article_id, func.count())
+    )
+    dislikes_select = (
+        select(
+            scheme.ArticleDislike.article_id.label("article_id"),
+            literal("dislike").label("kind"),
+            func.count().label("cnt"),
+        )
         .where(scheme.ArticleDislike.article_id.in_(existing_ids))
         .group_by(scheme.ArticleDislike.article_id)
-        .all()
-    }
+    )
+    likes_by_id: dict[int, int] = {}
+    dislikes_by_id: dict[int, int] = {}
+    for art_id, kind, cnt in session.execute(
+        union_all(likes_select, dislikes_select)
+    ).all():
+        if kind == "like":
+            likes_by_id[int(art_id)] = int(cnt)
+        else:
+            dislikes_by_id[int(art_id)] = int(cnt)
     comments_by_id: dict[int, int] = {
         int(art_id): int(cnt)
         for art_id, cnt in session.query(scheme.Comment.article_id, func.count())

@@ -34,6 +34,37 @@ def _collect_fields(
     return request_status.Status.ok(), data
 
 
+def _reaction_accessors(
+    unique_keys: Sequence[str],
+    fetch_likes: Callable[[], tuple[request_status.Status, int | None]],
+    fetch_dislikes: Callable[[], tuple[request_status.Status, int | None]],
+    fetch_both: Callable[[], tuple[request_status.Status, tuple[int, int] | None]],
+) -> tuple[request_status.Status, dict[str, _Accessor] | None]:
+    """Готовит аксессоры для likes/dislikes/rating с согласованным чтением.
+
+    Если запрошен `rating` или одновременно несколько счётчиков реакций, читает
+    `(likes, dislikes)` за один SQL-запрос (единый MVCC-снимок под
+    READ COMMITTED) и вычисляет `rating = likes - dislikes` без повторных
+    COUNT(*). Если запрошен только `likes` или только `dislikes`, лишний
+    подзапрос не выполняется.
+    """
+    requested = {"likes", "dislikes", "rating"}.intersection(unique_keys)
+    if "rating" in requested or len(requested) > 1:
+        status, counts = fetch_both()
+        if status.is_error or counts is None:
+            return status, None
+        likes_val, dislikes_val = counts
+        return request_status.Status.ok(), {
+            "likes": lambda: (request_status.Status.ok(), likes_val),
+            "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
+            "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
+        }
+    return request_status.Status.ok(), {
+        "likes": fetch_likes,
+        "dislikes": fetch_dislikes,
+    }
+
+
 def get_article(session: Session, article_id: int, username: str | None) -> _StatusDict:
     """Собирает полную информацию о статье для страницы статьи.
 
@@ -50,6 +81,11 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
     if status.is_error or article_info is None:
         return status, None
 
+    status, counts = article.reaction_counts(session, article_id, check_exists=False)
+    if status.is_error or counts is None:
+        return status, None
+    likes_val, dislikes_val = counts
+
     data: dict[str, object] = {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
@@ -58,11 +94,9 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
     accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
         "preview": lambda: article.preview(session, article_id, check_exists=False),
-        "likes": lambda: article.likes_count(session, article_id, check_exists=False),
-        "dislikes": lambda: article.dislikes_count(
-            session, article_id, check_exists=False
-        ),
-        "rating": lambda: article.rating(session, article_id, check_exists=False),
+        "likes": lambda: (request_status.Status.ok(), likes_val),
+        "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
+        "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
         "comments_count": lambda: article.comments_count(
             session, article_id, check_exists=False
         ),
@@ -395,16 +429,23 @@ def get_comment_data(
     # False, и без неё GET только этих полей вернул бы 200 вместо 404.
     if comment.is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
+    unique_keys = list(dict.fromkeys(requested_data))
+    status, reaction_map = _reaction_accessors(
+        unique_keys,
+        lambda: comment.likes_count(session, comment_id, check_exists=False),
+        lambda: comment.dislikes_count(session, comment_id, check_exists=False),
+        lambda: comment.reaction_counts(session, comment_id, check_exists=False),
+    )
+    if status.is_error or reaction_map is None:
+        return status, None
     accessors: dict[str, _Accessor] = {
-        "likes": lambda: comment.likes_count(session, comment_id),
-        "dislikes": lambda: comment.dislikes_count(session, comment_id),
-        "rating": lambda: comment.rating(session, comment_id),
+        **reaction_map,
         "creation_date": lambda: comment.creation_date(session, comment_id),
         "is_liked": lambda: comment.is_liked(session, comment_id, username),
         "is_disliked": lambda: comment.is_disliked(session, comment_id, username),
     }
     data: dict[str, object] = {}
-    return _collect_fields(accessors, requested_data, data)
+    return _collect_fields(accessors, unique_keys, data)
 
 
 def get_article_data(
@@ -436,12 +477,17 @@ def get_article_data(
     elif article.is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
 
+    status, reaction_map = _reaction_accessors(
+        unique_keys,
+        lambda: article.likes_count(session, article_id, check_exists=False),
+        lambda: article.dislikes_count(session, article_id, check_exists=False),
+        lambda: article.reaction_counts(session, article_id, check_exists=False),
+    )
+    if status.is_error or reaction_map is None:
+        return status, None
+
     accessors: dict[str, _Accessor] = {
-        "likes": lambda: article.likes_count(session, article_id, check_exists=False),
-        "dislikes": lambda: article.dislikes_count(
-            session, article_id, check_exists=False
-        ),
-        "rating": lambda: article.rating(session, article_id, check_exists=False),
+        **reaction_map,
         "comments_count": lambda: article.comments_count(
             session, article_id, check_exists=False
         ),

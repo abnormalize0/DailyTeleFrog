@@ -8,7 +8,7 @@ from collections.abc import Set as AbstractSet
 from . import scheme
 from .rows import add_if_missing
 import time
-from sqlalchemy import Row, func
+from sqlalchemy import Row, func, select
 from sqlalchemy.orm import Session
 
 from .. import request_status
@@ -518,64 +518,115 @@ def _count_dislikes(session: Session, comment_id: int) -> int:
     )
 
 
+def _count_reactions(session: Session, comment_id: int) -> tuple[int, int]:
+    """Считает лайки и дизлайки комментария одним SQL-запросом (внутренний вызов).
+
+    Два скалярных подзапроса COUNT(*) в одном SELECT выполняются в едином
+    MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes и вычисляемый
+    из них rating не могут разойтись при параллельном переключении реакции.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+
+    Returns:
+        Кортеж `(likes, dislikes)`.
+    """
+    likes_subquery = (
+        select(func.count())
+        .select_from(scheme.CommentLike)
+        .where(scheme.CommentLike.comment_id == comment_id)
+        .scalar_subquery()
+    )
+    dislikes_subquery = (
+        select(func.count())
+        .select_from(scheme.CommentDislike)
+        .where(scheme.CommentDislike.comment_id == comment_id)
+        .scalar_subquery()
+    )
+    row = session.execute(select(likes_subquery, dislikes_subquery)).one()
+    return int(row[0]), int(row[1])
+
+
 def likes_count(
-    session: Session, comment_id: int
+    session: Session, comment_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
     """Считает количество лайков комментария.
 
     Args:
         session: сессия SQLAlchemy.
         comment_id: id комментария.
+        check_exists: проверять ли существование комментария.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и количество лайков — если комментарий найден.
             - NotFound и `None` — если комментарий не найден.
     """
-    if is_comment_not_exist(session, comment_id):
+    if check_exists and is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
     return request_status.Status.ok(), _count_likes(session, comment_id)
 
 
 def dislikes_count(
-    session: Session, comment_id: int
+    session: Session, comment_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
     """Считает количество дизлайков комментария.
 
     Args:
         session: сессия SQLAlchemy.
         comment_id: id комментария.
+        check_exists: проверять ли существование комментария.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и количество дизлайков — если комментарий найден.
             - NotFound и `None` — если комментарий не найден.
     """
-    if is_comment_not_exist(session, comment_id):
+    if check_exists and is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
     return request_status.Status.ok(), _count_dislikes(session, comment_id)
 
 
-def rating(
-    session: Session, comment_id: int
-) -> tuple[request_status.Status, int | None]:
-    """Вычисляет рейтинг комментария (лайки минус дизлайки).
+def reaction_counts(
+    session: Session, comment_id: int, *, check_exists: bool = True
+) -> tuple[request_status.Status, tuple[int, int] | None]:
+    """Возвращает согласованную пару `(likes, dislikes)` комментария за один SQL-запрос.
 
     Args:
         session: сессия SQLAlchemy.
         comment_id: id комментария.
+        check_exists: проверять ли существование комментария.
+
+    Returns:
+        Кортеж (`Status`, `(likes, dislikes)`):
+            - OK и `(likes, dislikes)` — если комментарий найден.
+            - NotFound и `None` — если комментарий не найден.
+    """
+    if check_exists and is_comment_not_exist(session, comment_id):
+        return request_status.not_found("comment with id", comment_id), None
+    return request_status.Status.ok(), _count_reactions(session, comment_id)
+
+
+def rating(
+    session: Session, comment_id: int, *, check_exists: bool = True
+) -> tuple[request_status.Status, int | None]:
+    """Вычисляет рейтинг комментария (лайки минус дизлайки) за один SQL-запрос.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+        check_exists: проверять ли существование комментария.
 
     Returns:
         Кортеж (`Status`, int):
             - OK и рейтинг — если комментарий найден.
             - NotFound и `None` — если комментарий не найден.
     """
-    if is_comment_not_exist(session, comment_id):
+    if check_exists and is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
-    rating_value = _count_likes(session, comment_id) - _count_dislikes(
-        session, comment_id
-    )
-    return request_status.Status.ok(), rating_value
+    likes_val, dislikes_val = _count_reactions(session, comment_id)
+    return request_status.Status.ok(), likes_val - dislikes_val
 
 
 def creation_date(

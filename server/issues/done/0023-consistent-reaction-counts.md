@@ -26,3 +26,12 @@ date: 2026-11-23
 - `get_article`, `get_article_preview`, `get_article_data` и `get_comment_data` не выполняют повторных `COUNT(*)` для вычисления `rating`.
 - При совместном чтении `likes`/`dislikes`/`rating` данные читаются согласованно в одном SQL-запросе, и в ответе всегда выполняется `rating == likes - dislikes`.
 - Добавлены unit-тесты (проверка количества SQL-запросов и согласованности значений), полный `make test` проходит.
+
+## Итог
+- **Ветка:** `issue-0023-consistent-reaction-counts`
+- **Что сделано:**
+  - В `src/db/article.py` и `src/db/comment.py` добавлены `_count_reactions` и `reaction_counts(..., *, check_exists=True)`, читающие `(likes, dislikes)` за один SQL-запрос с двумя скалярными подзапросами `COUNT(*)`; `article.rating` и `comment.rating` переведены на `_count_reactions`; в `comment.likes_count`, `comment.dislikes_count` и `comment.rating` добавлен опциональный флаг `check_exists=True`.
+  - В `src/db/article.py::previews_by_ids` раздельные `GROUP BY` по `article_likes` и `article_dislikes` объединены в один запрос `UNION ALL` с вычислением `rating = likes - dislikes`.
+  - В `src/backend.py` добавлен хелпер `_reaction_accessors` и обновлены `get_article`, `get_article_data` и `get_comment_data`: при запросе только `likes` или только `dislikes` выполняется одиночный `COUNT(*)`, при запросе `rating` или любой комбинации счётчиков — один общий запрос `reaction_counts` без повторных `COUNT(*)`.
+  - Добавлены unit-тесты в `src/tests/test_reaction_counts.py` (число SQL-запросов, все комбинации `requested_data`, негативные кейсы и согласованность при конкурентном переключении реакции под `READ COMMITTED`).
+- **Причины и решения:** под `READ COMMITTED` отдельные `SELECT COUNT(*)` видят разные MVCC-снимки, что приводило к 4 запросам и риску расхождения `likes - dislikes != rating`. Выполнение обоих `COUNT(*)` в одном `SELECT` (скалярные подзапросы для одиночного чтения, `UNION ALL` для пакетной сборки превью) гарантирует единый MVCC-снимок и инвариант `rating == likes - dislikes` при сохранении подсчёта на лету без кэша (`decisions/0002`).
