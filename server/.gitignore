@@ -16,5 +16,6 @@ build*
 !.agents/
 !.agents/**
 
-# Сам .gitignore тоже не игнорировать
+# Сам .gitignore и .dockerignore тоже не игнорировать
 !.gitignore
+!.dockerignore

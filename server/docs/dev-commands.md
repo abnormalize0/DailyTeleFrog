@@ -22,7 +22,7 @@ python3 start.py -t --working-directory <dir>       # перейти в <dir> п
 
 ## Сборка Docker и запуск тестов
 
-`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` начинается с `FROM os_server:1.0`, поэтому сначала собирается `make build-os`, затем `make build-code`.
+`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` (multi-stage: `prod` → `code_server:1.0`, `test` → `code_server:test` с `deployment/requirements-test.txt`) начинается с `FROM os_server:1.0`, поэтому сначала собирается `make build-os`, затем `make build-code` (или `make test`).
 
 Предварительная настройка локального Quality Gate:
 ```bash

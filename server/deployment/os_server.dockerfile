@@ -9,4 +9,4 @@ RUN ["apt-get", "install", "-y", "python3-dev", "default-libmysqlclient-dev", "b
 
 COPY deployment/requirements.txt /app/requirements.txt
 
-RUN ["pip3", "install", "-r", "/app/requirements.txt"]
+RUN ["pip3", "install", "--no-cache-dir", "-r", "/app/requirements.txt"]

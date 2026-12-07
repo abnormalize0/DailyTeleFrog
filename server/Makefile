@@ -10,8 +10,8 @@ build-os: ## Собрать образы системы с необходимы�
 	docker build -t os_server\:1.0 -f deployment/os_server.dockerfile .
 
 .PHONY: build-code
-build-code: ## Собрать образы с использованием кода сервера.
-	docker build -t code_server\:1.0 -f deployment/code_server.dockerfile .
+build-code: ## Собрать продакшн-образ с кодом сервера (без тестовых зависимостей и .env).
+	docker build --target prod -t code_server\:1.0 -f deployment/code_server.dockerfile .
 
 .PHONY: build-db
 build-db: ## Собрать образ базы данных.
@@ -32,7 +32,7 @@ run: ## Запустить контейнеры базы данных и сер�
 .PHONY: restart-server
 restart-server: ## Обновляет код сервера и перезапускает контейнер.
 	docker rm server --force
-	docker build -t code_server\:1.0 -f deployment/code_server.dockerfile .
+	docker build --target prod -t code_server\:1.0 -f deployment/code_server.dockerfile .
 	$(RUN_SERVER)
 
 .PHONY: test-env
@@ -42,7 +42,7 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	docker network rm test-net --force
 	docker network create test-net
 	docker build -t mysql\:1.0 -f deployment/code_mysql.dockerfile .
-	docker build -t code_server\:1.0 -f deployment/code_server.dockerfile .
+	docker build --target test -t code_server\:test -f deployment/code_server.dockerfile .
 	# Флаг разрешает пользователю без SUPER создавать триггеры: ими тесты атомарности
 	# вызывают настоящий сбой записи (см. decisions/0009-api-atomicity.md).
 	docker run --env-file .env -dp 127.0.0.1:3306:3306 --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1
@@ -51,7 +51,7 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	-dp 127.0.0.1:5000:5000 \
 	--name=server-test \
 	--network=test-net \
-	code_server\:1.0
+	code_server\:test
 	# Ждём реального TCP-подключения к целевой БД: временный init-сервер MySQL
 	# запускается с --skip-networking, поэтому --protocol=TCP отсекает ложную готовность.
 	@i=0; while [ $$i -lt 60 ]; do \

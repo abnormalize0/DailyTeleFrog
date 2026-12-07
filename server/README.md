@@ -45,8 +45,8 @@ python3 start.py -t --working-directory <dir>  # перейти в <dir> пер�
 В директории `server/` команда `make` без аргументов выводит список всех доступных целей:
 
 ```bash
-make build-os    # базовый образ с системными пакетами и Python-зависимостями
-make build-code  # образ сервера (использует os_server:1.0, поэтому собирается после build-os)
+make build-os    # базовый образ с системными пакетами и прод Python-зависимостями (requirements.txt)
+make build-code  # продакшн-образ сервера (stage prod, без тестовых пакетов и .env)
 make build-db    # образ MySQL
 make run         # поднять сеть и контейнеры БД и сервера
 ```

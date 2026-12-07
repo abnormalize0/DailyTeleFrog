@@ -1,0 +1,24 @@
+# Секреты и локальная конфигурация (в контейнер передаются через --env-file при запуске)
+.env
+.env.*
+
+# Логи и временные артефакты тестов
+log/
+test_logs/
+test_tmp/
+db/
+backup/
+
+# Кэши Python и инструментов Quality Gate
+**/__pycache__/
+**/*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+quality/.cache/
+
+# Служебные директории VCS и агента
+.git/
+.agents/
