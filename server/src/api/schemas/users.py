@@ -17,7 +17,6 @@ from .base import (
     NO_CONTROL_CHARS_REASON,
     PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
-    TAG_ITEM_EXTRA,
     TEXT_MAX_BYTES,
     USERNAME_MAX_LENGTH,
     USERNAME_PATTERN,
@@ -97,11 +96,6 @@ class UserCreateResponse(ApiResponseModel):
     username: str
 
 
-# Ограничение на число элементов в каждом списочном поле PATCH /users/me,
-# чтобы один запрос не порождал неограниченное число SQL-операций в транзакции.
-USER_RELATIONS_PATCH_MAX_ITEMS = 50
-
-
 class UsersMeGetQuery(StrictQueryModel):
     """Query-параметры GET /users/me."""
 
@@ -157,38 +151,6 @@ class UsersMePatchRequest(StrictBodyModel):
     description: str | None = Field(
         default=None,
         json_schema_extra=field_meta(max_bytes=TEXT_MAX_BYTES),
-    )
-    sub_tags: list[str] | None = Field(
-        default=None,
-        alias="sub-tags",
-        json_schema_extra={
-            **TAG_ITEM_EXTRA,
-            "max_items": USER_RELATIONS_PATCH_MAX_ITEMS,
-        },
-    )
-    blocked_tags: list[str] | None = Field(
-        default=None,
-        alias="blocked-tags",
-        json_schema_extra={
-            **TAG_ITEM_EXTRA,
-            "max_items": USER_RELATIONS_PATCH_MAX_ITEMS,
-        },
-    )
-    sub_users: list[str] | None = Field(
-        default=None,
-        alias="sub-users",
-        json_schema_extra=field_meta(
-            item_type="str",
-            max_items=USER_RELATIONS_PATCH_MAX_ITEMS,
-        ),
-    )
-    blocked_users: list[str] | None = Field(
-        default=None,
-        alias="blocked-users",
-        json_schema_extra=field_meta(
-            item_type="str",
-            max_items=USER_RELATIONS_PATCH_MAX_ITEMS,
-        ),
     )
 
 

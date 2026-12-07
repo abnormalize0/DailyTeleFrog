@@ -470,7 +470,7 @@
             "type": "object"
           },
           "tags": {
-            "item_max_length": 512,
+            "item_max_length": 64,
             "item_not_blank": true,
             "item_pattern": "[^\\x00-\\x1f\\x7f]+",
             "item_pattern_reason": "items must not contain control characters",
@@ -875,6 +875,25 @@
         "title": "ProblemDetails",
         "type": "object"
       },
+      "TagsRelationQuery": {
+        "additionalProperties": false,
+        "description": "Query-параметры PUT/DELETE /tags/subscription и /tags/blacklist.",
+        "properties": {
+          "tag": {
+            "maxLength": 64,
+            "not_blank": true,
+            "pattern": "[^\\x00-\\x1f\\x7f]+",
+            "pattern_reason": "must not contain control characters",
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag"
+        ],
+        "title": "TagsRelationQuery",
+        "type": "object"
+      },
       "UserCreateResponse": {
         "additionalProperties": false,
         "description": "Ответ 201 POST /users.",
@@ -1109,28 +1128,6 @@
             "title": "Avatar",
             "type": "string"
           },
-          "blocked-tags": {
-            "item_max_length": 512,
-            "item_not_blank": true,
-            "item_pattern": "[^\\x00-\\x1f\\x7f]+",
-            "item_pattern_reason": "items must not contain control characters",
-            "item_type": "str",
-            "items": {
-              "type": "string"
-            },
-            "max_items": 50,
-            "title": "Blocked-Tags",
-            "type": "array"
-          },
-          "blocked-users": {
-            "item_type": "str",
-            "items": {
-              "type": "string"
-            },
-            "max_items": 50,
-            "title": "Blocked-Users",
-            "type": "array"
-          },
           "description": {
             "max_bytes": 65535,
             "title": "Description",
@@ -1143,28 +1140,6 @@
             "pattern_reason": "must not contain control characters",
             "title": "Nickname",
             "type": "string"
-          },
-          "sub-tags": {
-            "item_max_length": 512,
-            "item_not_blank": true,
-            "item_pattern": "[^\\x00-\\x1f\\x7f]+",
-            "item_pattern_reason": "items must not contain control characters",
-            "item_type": "str",
-            "items": {
-              "type": "string"
-            },
-            "max_items": 50,
-            "title": "Sub-Tags",
-            "type": "array"
-          },
-          "sub-users": {
-            "item_type": "str",
-            "items": {
-              "type": "string"
-            },
-            "max_items": 50,
-            "title": "Sub-Users",
-            "type": "array"
           }
         },
         "title": "UsersMePatchRequest",
@@ -2875,6 +2850,218 @@
         ]
       }
     },
+    "/tags/blacklist": {
+      "delete": {
+        "operationId": "tags_blacklist_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "not_blank": true,
+              "pattern": "[^\\x00-\\x1f\\x7f]+",
+              "pattern_reason": "must not contain control characters",
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Снять блокировку тега",
+        "tags": [
+          "tags"
+        ]
+      },
+      "put": {
+        "operationId": "tags_blacklist_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "not_blank": true,
+              "pattern": "[^\\x00-\\x1f\\x7f]+",
+              "pattern_reason": "must not contain control characters",
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Заблокировать тег",
+        "tags": [
+          "tags"
+        ]
+      }
+    },
+    "/tags/subscription": {
+      "delete": {
+        "operationId": "tags_subscription_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "not_blank": true,
+              "pattern": "[^\\x00-\\x1f\\x7f]+",
+              "pattern_reason": "must not contain control characters",
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Отписаться от тега",
+        "tags": [
+          "tags"
+        ]
+      },
+      "put": {
+        "operationId": "tags_subscription_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "not_blank": true,
+              "pattern": "[^\\x00-\\x1f\\x7f]+",
+              "pattern_reason": "must not contain control characters",
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Подписаться на тег",
+        "tags": [
+          "tags"
+        ]
+      }
+    },
     "/users": {
       "post": {
         "operationId": "users_post",
@@ -3149,16 +3336,6 @@
             },
             "description": "Missing or invalid token"
           },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -3324,6 +3501,258 @@
           }
         ],
         "summary": "Изменить пароль текущего пользователя",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{username}/blacklist": {
+      "delete": {
+        "operationId": "users_blacklist_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Снять блокировку с пользователя",
+        "tags": [
+          "users"
+        ]
+      },
+      "put": {
+        "operationId": "users_blacklist_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Заблокировать пользователя",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{username}/subscription": {
+      "delete": {
+        "operationId": "users_subscription_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Отписаться от пользователя",
+        "tags": [
+          "users"
+        ]
+      },
+      "put": {
+        "operationId": "users_subscription_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Подписаться на пользователя",
         "tags": [
           "users"
         ]

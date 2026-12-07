@@ -24,9 +24,9 @@ class TagRelation(Base):
         ForeignKey("users.username", ondelete="CASCADE"), primary_key=True
     )
 
-    # String(512) — теги свободно вводятся пользователями, предел щедрый.
+    # String(64) — совпадает с article_tags.tag_name (см. decisions/0024).
     # Регистр при сравнении не учитывается (см. base.py).
-    tag_name: Mapped[str] = mapped_column(String(512), primary_key=True)
+    tag_name: Mapped[str] = mapped_column(String(64), primary_key=True)
 
     # String(16) с запасом вмещает значения RelationType ('subscription',
     # 'blacklist'); допустимые значения закреплены CHECK-ограничением ниже.

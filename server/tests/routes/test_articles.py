@@ -78,7 +78,7 @@ def test_articles_post(add_user, add_article) -> None:
     long_article = {
         "title": "t" * 512,
         "preview": {"data": "p" * 65000},
-        "tags": ["т" * 512],
+        "tags": ["т" * 64],
         "body": {"data": "б" * 100000},
     }
     answer = requests.post(
@@ -427,9 +427,8 @@ def test_articles_get(add_user, add_article, like_article) -> None:
     assert _page_ids(answer) == [article_3, article_2]
 
     # blacklist: blocked authors are always excluded
-    answer = requests.patch(
-        LOCALHOST + "/users/me",
-        json={"blocked-users": [username2]},
+    answer = requests.put(
+        f"{LOCALHOST}/users/{username2}/blacklist",
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -446,9 +445,9 @@ def test_articles_get(add_user, add_article, like_article) -> None:
     assert article_4 not in _page_ids(answer)
 
     # subscriptions: include_nonsub=false restricts to subscribed tags/authors
-    answer = requests.patch(
-        LOCALHOST + "/users/me",
-        json={"sub-tags": ["tag4"]},
+    answer = requests.put(
+        LOCALHOST + "/tags/subscription",
+        params={"tag": "tag4"},
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -600,13 +599,19 @@ def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
     # реальными подписками (чтобы MySQL не отсёк ветку как Impossible WHERE),
     # сортировкой и границами по рейтингу, include_nonsub=false и 30 уникальными
     # элементами в каждом из четырёх списочных фильтров.
-    sub_answer = requests.patch(
-        LOCALHOST + "/users/me",
-        json={"sub-tags": [tags[0]], "sub-users": [author_username]},
+    sub_tag_answer = requests.put(
+        LOCALHOST + "/tags/subscription",
+        params={"tag": tags[0]},
         headers=auth_headers(reader_token),
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert_ok(sub_answer, 204)
+    assert_ok(sub_tag_answer, 204)
+    sub_user_answer = requests.put(
+        f"{LOCALHOST}/users/{author_username}/subscription",
+        headers=auth_headers(reader_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(sub_user_answer, 204)
 
     answer = _get_articles(
         {

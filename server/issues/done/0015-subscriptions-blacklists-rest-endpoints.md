@@ -31,3 +31,14 @@ date: 2026-11-23
 - Добавлены функции снятия подписок и блокировок в `src/db/user.py` (с удалением строк в `user_relations` / `tag_relations`) и новые REST-эндпоинты (`PUT`/`DELETE`) в `src/api/routes/` + `src/api/schemas/` + `src/api/registry.py` + `make openapi`.
 - Поля `sub-tags`, `blocked-tags`, `sub-users`, `blocked-users` убраны из `PATCH /users/me` (`src/api/schemas/users.py`, `backend.py`, `routes/users_me.py`, `decisions/0007-input-rules.md`, `server/openapi.json`).
 - Каждый новый метод покрыт unit- и e2e-тестами (включая идемпотентность, ошибки и атомарность), полный `make test` проходит.
+
+## Итог
+- **Ветка:** `issue-0015-subscriptions-blacklists-rest-endpoints`
+- **Что сделано:**
+  - Зафиксирован контракт в `decisions/0024-subscriptions-and-blacklists-rest-api.md`, обновлён `decisions/0007-input-rules.md` (лимит тега `64` символа, убраны `sub-tags`/`blocked-tags`).
+  - Сужены колонки `article_tags.tag_name` и `tag_relations.tag_name` с `String(512)` до `String(64)`.
+  - В `src/db/user.py` переведена ошибка отсутствующего/удалённого целевого пользователя в `sub_user`/`block_user` на `NotFound` (`404`) и добавлены функции снятия связей `unsub_user`, `unblock_user`, `unsub_tag`, `unblock_tag` (удаляют строго указанный `relation_type`).
+  - В `src/backend.py`, `src/api/schemas/users.py` и `src/api/routes/users_me.py` удалены поля `sub-tags`, `blocked-tags`, `sub-users`, `blocked-users` из `PATCH /users/me`.
+  - Добавлена схема `src/api/schemas/tags.py` (`TagsRelationQuery`), 4 модуля маршрутов (`users_subscription.py`, `users_blacklist.py`, `tags_subscription.py`, `tags_blacklist.py`) с `PUT`/`DELETE`, перегенерирован `openapi.json`.
+  - Добавлены unit- и e2e-тесты на все 8 новых операций, обновлены затронутые существующие тесты.
+- **Причины и решения:** пути `/users/<username>/subscription|blacklist` повторяют паттерн реакций (`/articles/{id}/like|dislike`) и ложатся на будущий публичный профиль; `tag` передаётся в query-параметре (`?tag=...`), чтобы поддерживать спецсимволы `/` и `?` без проблем `%2F` в WSGI/прокси; локальную БД необходимо пересоздать из-за сужения `tag_name` до `String(64)`.

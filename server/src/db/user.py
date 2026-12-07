@@ -510,7 +510,6 @@ def _set_user_relation(
     username: str,
     target_username: str,
     relation_type: RelationType,
-    pointer: str,
 ) -> request_status.Status:
     """Создаёт или переключает взаимоисключающую связь пользователя с другим
     пользователем (подписка или блокировка) атомарным UPSERT.
@@ -520,11 +519,10 @@ def _set_user_relation(
         username: кто меняет связь.
         target_username: целевой пользователь.
         relation_type: целевой тип связи (SUBSCRIPTION или BLACKLIST).
-        pointer: JSON Pointer поля запроса для ошибки валидации.
 
     Returns:
-        `Status`: OK (связь установлена), NotFound (username не найден),
-        Forbidden (target_username == username), InvalidParameters (цель не найдена).
+        `Status`: OK (связь установлена), NotFound (username или target_username
+        не найден/удалён), Forbidden (target_username == username).
     """
     username = username.lower()
     target_username = target_username.lower()
@@ -535,17 +533,10 @@ def _set_user_relation(
             request_status.ErrorType.Forbidden,
             "User cannot subscribe to or block themselves",
         )
-    # Пустая строка может прийти из схемы PATCH /users/me или прямого вызова;
-    # отсекаем до is_user_not_exist, которая требует непустой идентификатор.
     if not target_username or is_user_not_exist(
         session=session, username=target_username
     ):
-        detail = f"Cannot find user with username: {target_username}"
-        return request_status.Status.error(
-            request_status.ErrorType.InvalidParameters,
-            detail,
-            errors=[{"pointer": pointer, "detail": detail}],
-        )
+        return request_status.not_found("user with username", target_username)
     # Единый INSERT ... ON DUPLICATE KEY UPDATE в user_relations гарантирует
     # взаимоисключение подписки и блокировки даже при параллельных запросах
     # (см. decisions/0021-unified-subscription-blacklist-tables.md).
@@ -556,6 +547,45 @@ def _set_user_relation(
     )
     stmt = stmt.on_duplicate_key_update(relation_type=stmt.inserted.relation_type)
     session.execute(stmt)
+    session.flush()
+    return request_status.Status.ok()
+
+
+def _remove_user_relation(
+    session: Session,
+    username: str,
+    target_username: str,
+    relation_type: RelationType,
+) -> request_status.Status:
+    """Снимает связь пользователя с другим пользователем указанного типа.
+
+    Удаляется только строка с совпадающим `relation_type`: противоположная связь
+    не затрагивается. Отсутствие связи (включая вызов на самого себя) ошибкой не
+    считается (см. decisions/0024-subscriptions-and-blacklists-rest-api.md).
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто снимает связь.
+        target_username: целевой пользователь.
+        relation_type: удаляемый тип связи (SUBSCRIPTION или BLACKLIST).
+
+    Returns:
+        `Status`: OK (связь снята или её не было) или NotFound (username либо
+        target_username не найден/удалён).
+    """
+    username = username.lower()
+    target_username = target_username.lower()
+    if is_user_not_exist(session=session, username=username):
+        return request_status.not_found("user with username", username)
+    if not target_username or is_user_not_exist(
+        session=session, username=target_username
+    ):
+        return request_status.not_found("user with username", target_username)
+    session.query(scheme.UserRelation).where(
+        scheme.UserRelation.username == username,
+        scheme.UserRelation.target_username == target_username,
+        scheme.UserRelation.relation_type == relation_type.value,
+    ).delete()
     session.flush()
     return request_status.Status.ok()
 
@@ -590,6 +620,39 @@ def _set_tag_relation(
     return request_status.Status.ok()
 
 
+def _remove_tag_relation(
+    session: Session,
+    username: str,
+    tag_name: str,
+    relation_type: RelationType,
+) -> request_status.Status:
+    """Снимает связь пользователя с тегом указанного типа.
+
+    Удаляется только строка с совпадающим `relation_type`: противоположная связь
+    не затрагивается. Отсутствие связи ошибкой не считается
+    (см. decisions/0024-subscriptions-and-blacklists-rest-api.md).
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто снимает связь.
+        tag_name: имя тега.
+        relation_type: удаляемый тип связи (SUBSCRIPTION или BLACKLIST).
+
+    Returns:
+        `Status`: OK (связь снята или её не было) или NotFound (username не найден).
+    """
+    username = username.lower()
+    if is_user_not_exist(session=session, username=username):
+        return request_status.not_found("user with username", username)
+    session.query(scheme.TagRelation).where(
+        scheme.TagRelation.username == username,
+        scheme.TagRelation.tag_name == tag_name,
+        scheme.TagRelation.relation_type == relation_type.value,
+    ).delete()
+    session.flush()
+    return request_status.Status.ok()
+
+
 def sub_user(session: Session, username: str, sub: str) -> request_status.Status:
     """Подписывает username на пользователя sub, снимая блокировку sub, если она была.
 
@@ -599,12 +662,25 @@ def sub_user(session: Session, username: str, sub: str) -> request_status.Status
         sub: на кого подписываются.
 
     Returns:
-        `Status`: OK (подписка оформлена), NotFound (username не найден),
-        Forbidden (sub == username), InvalidParameters (sub не существует).
+        `Status`: OK (подписка оформлена), NotFound (username или sub не найден),
+        Forbidden (sub == username).
     """
-    return _set_user_relation(
-        session, username, sub, RelationType.SUBSCRIPTION, "/sub-users"
-    )
+    return _set_user_relation(session, username, sub, RelationType.SUBSCRIPTION)
+
+
+def unsub_user(session: Session, username: str, sub: str) -> request_status.Status:
+    """Снимает подписку username на пользователя sub, не затрагивая блокировку.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто отписывается.
+        sub: от кого отписываются.
+
+    Returns:
+        `Status`: OK (подписка снята или её не было) или NotFound (username либо
+        sub не найден/удалён).
+    """
+    return _remove_user_relation(session, username, sub, RelationType.SUBSCRIPTION)
 
 
 def block_user(
@@ -618,11 +694,29 @@ def block_user(
         blocked_user: кого блокируют.
 
     Returns:
-        `Status`: OK (блокировка оформлена), NotFound (username не найден),
-        Forbidden (blocked_user == username), InvalidParameters (цель не существует).
+        `Status`: OK (блокировка оформлена), NotFound (username или blocked_user
+        не найден), Forbidden (blocked_user == username).
     """
-    return _set_user_relation(
-        session, username, blocked_user, RelationType.BLACKLIST, "/blocked-users"
+    return _set_user_relation(session, username, blocked_user, RelationType.BLACKLIST)
+
+
+def unblock_user(
+    session: Session, username: str, blocked_user: str
+) -> request_status.Status:
+    """Снимает блокировку пользователя blocked_user для username,
+    не затрагивая подписку.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто снимает блокировку.
+        blocked_user: с кого снимают блокировку.
+
+    Returns:
+        `Status`: OK (блокировка снята или её не было) или NotFound (username либо
+        blocked_user не найден/удалён).
+    """
+    return _remove_user_relation(
+        session, username, blocked_user, RelationType.BLACKLIST
     )
 
 
@@ -640,6 +734,20 @@ def sub_tag(session: Session, username: str, tag_name: str) -> request_status.St
     return _set_tag_relation(session, username, tag_name, RelationType.SUBSCRIPTION)
 
 
+def unsub_tag(session: Session, username: str, tag_name: str) -> request_status.Status:
+    """Снимает подписку username на тег tag_name, не затрагивая блокировку.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто отписывается.
+        tag_name: от какого тега отписываются.
+
+    Returns:
+        `Status`: OK (подписка снята или её не было) или NotFound (username не найден).
+    """
+    return _remove_tag_relation(session, username, tag_name, RelationType.SUBSCRIPTION)
+
+
 def block_tag(session: Session, username: str, tag_name: str) -> request_status.Status:
     """Блокирует тег tag_name для username, снимая подписку на тег, если она была.
 
@@ -652,6 +760,24 @@ def block_tag(session: Session, username: str, tag_name: str) -> request_status.
         `Status`: OK (блокировка оформлена) или NotFound (username не найден).
     """
     return _set_tag_relation(session, username, tag_name, RelationType.BLACKLIST)
+
+
+def unblock_tag(
+    session: Session, username: str, tag_name: str
+) -> request_status.Status:
+    """Снимает блокировку тега tag_name для username,
+    не затрагивая подписку.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: кто снимает блокировку.
+        tag_name: с какого тега снимают блокировку.
+
+    Returns:
+        `Status`: OK (блокировка снята или её не было) или NotFound
+        (username не найден).
+    """
+    return _remove_tag_relation(session, username, tag_name, RelationType.BLACKLIST)
 
 
 def get_rating(

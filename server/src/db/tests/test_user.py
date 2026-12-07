@@ -203,10 +203,7 @@ def test_user_relations_errors(
 ) -> None:
     add_user("frog")
 
-    for action, pointer in (
-        (user.sub_user, "/sub-users"),
-        (user.block_user, "/blocked-users"),
-    ):
+    for action in (user.sub_user, user.block_user):
         assert_error_status(
             action(session, "nobody", "frog"),
             ErrorType.NotFound,
@@ -218,10 +215,88 @@ def test_user_relations_errors(
             "User cannot subscribe to or block themselves",
         )
         for target in ("nobody", ""):
-            status = action(session, "frog", target)
-            detail = f"Cannot find user with username: {target}"
-            assert_error_status(status, ErrorType.InvalidParameters, detail)
-            assert status.errors == [{"pointer": pointer, "detail": detail}]
+            assert_error_status(
+                action(session, "frog", target),
+                ErrorType.NotFound,
+                f"Cannot find user with username: {target}",
+            )
+
+
+def test_remove_user_relations(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("frog")
+    add_user("toad")
+    add_user("deleted_user")
+    user.delete(session, "deleted_user")
+
+    # Снятие подписки возвращает нейтральное состояние и идемпотентно.
+    assert not user.sub_user(session, "frog", "toad").is_error
+    assert not user.unsub_user(session, "FROG", "TOAD").is_error
+    assert not user.unsub_user(session, "frog", "toad").is_error
+    assert user.get_sub_user(session, "frog")[1] == []
+    assert user.get_blacklist_user(session, "frog")[1] == []
+
+    # Снятие блокировки не затрагивает активную подписку, и наоборот.
+    assert not user.sub_user(session, "frog", "toad").is_error
+    assert not user.unblock_user(session, "frog", "toad").is_error
+    assert user.get_sub_user(session, "frog")[1] == ["toad"]
+
+    assert not user.block_user(session, "frog", "toad").is_error
+    assert not user.unsub_user(session, "frog", "toad").is_error
+    assert user.get_blacklist_user(session, "frog")[1] == ["toad"]
+
+    assert not user.unblock_user(session, "frog", "toad").is_error
+    assert not user.unblock_user(session, "frog", "toad").is_error
+    assert user.get_blacklist_user(session, "frog")[1] == []
+
+    # Вызов снятия на самого себя идемпотентно успешен.
+    assert not user.unsub_user(session, "frog", "frog").is_error
+    assert not user.unblock_user(session, "frog", "frog").is_error
+
+    # Несуществующий инициатор, несуществующая или удалённая цель дают NotFound.
+    for action in (user.unsub_user, user.unblock_user):
+        assert_error_status(
+            action(session, "nobody", "frog"),
+            ErrorType.NotFound,
+            "Cannot find user with username: nobody",
+        )
+        for target in ("nobody", "deleted_user", ""):
+            assert_error_status(
+                action(session, "frog", target),
+                ErrorType.NotFound,
+                f"Cannot find user with username: {target}",
+            )
+
+
+def test_remove_tag_relations(session: Session, add_user: Callable[[str], str]) -> None:
+    add_user("frog")
+
+    # Снятие подписки на тег регистронезависимо (collation MySQL) и идемпотентно.
+    assert not user.sub_tag(session, "frog", "C/C++").is_error
+    assert not user.unsub_tag(session, "FROG", "c/c++").is_error
+    assert not user.unsub_tag(session, "frog", "C/C++").is_error
+    assert user.get_sub_tag(session, "frog")[1] == []
+
+    # Снятие блокировки не затрагивает активную подписку, и наоборот.
+    assert not user.sub_tag(session, "frog", "games").is_error
+    assert not user.unblock_tag(session, "frog", "games").is_error
+    assert user.get_sub_tag(session, "frog")[1] == ["games"]
+
+    assert not user.block_tag(session, "frog", "games").is_error
+    assert not user.unsub_tag(session, "frog", "games").is_error
+    assert user.get_blacklist_tag(session, "frog")[1] == ["games"]
+
+    assert not user.unblock_tag(session, "frog", "GAMES").is_error
+    assert not user.unblock_tag(session, "frog", "games").is_error
+    assert user.get_blacklist_tag(session, "frog")[1] == []
+
+    for action in (user.unsub_tag, user.unblock_tag):
+        assert_error_status(
+            action(session, "nobody", "games"),
+            ErrorType.NotFound,
+            "Cannot find user with username: nobody",
+        )
 
 
 def test_get_rating_skips_deleted_content(
@@ -261,12 +336,9 @@ def test_cannot_subscribe_to_deleted_user(
     status = user.sub_user(session, "frog", "toad")
     assert_error_status(
         status,
-        ErrorType.InvalidParameters,
+        ErrorType.NotFound,
         "Cannot find user with username: toad",
     )
-    assert status.errors == [
-        {"pointer": "/sub-users", "detail": "Cannot find user with username: toad"}
-    ]
 
 
 def test_update_email_conflict_keeps_old_value(

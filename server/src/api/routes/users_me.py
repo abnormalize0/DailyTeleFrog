@@ -49,7 +49,6 @@ register_contract(
         auth="required",
         body_model=UsersMePatchRequest,
         success_status=204,
-        error_types=(ErrorType.InvalidParameters, ErrorType.Forbidden),
     )
 )
 
@@ -135,19 +134,13 @@ def api_users_me_get() -> ResponseReturnValue:
 @log.timer(config.log_server_api)
 @safe_api
 def api_users_me_patch() -> ResponseReturnValue:
-    """Частично обновляет данные авторизованного пользователя: только те поля,
+    """Частично обновляет поля профиля авторизованного пользователя: только те поля,
     что переданы в запросе.
 
     Принимает (JSON-тело запроса, см. schemas.UsersMePatchRequest):
         - nickname (str, опционально).
         - avatar (str, опционально).
         - description (str, опционально).
-        - sub-tags (list[str], опционально) — теги, на которые подписывается вызывающий.
-        - blocked-tags (list[str], опционально) — теги, которые блокирует вызывающий.
-        - sub-users (list[str], опционально) — username'ы, на которых подписывается
-          вызывающий.
-        - blocked-users (list[str], опционально) — username'ы, которых блокирует
-          вызывающий.
 
         Заголовок Authorization: Bearer <access_token> (обязательно) —
         определяет, чьи данные обновляются.
@@ -159,31 +152,23 @@ def api_users_me_patch() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          schemas.UsersMePatchRequest, либо sub-users/blocked-users содержит
-          несуществующего или удалённого пользователя.
+          schemas.UsersMePatchRequest.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
-        - 403 /errors/forbidden — если sub-users/blocked-users содержит самого
-          вызывающего.
 
     Контракт:
-        Повторная подписка, блокировка или возврат к прежнему nickname не являются
-        ошибкой: PATCH описывает нужное состояние, и оно уже достигнуто.
-        Обрабатываются только переданные в запросе поля, остальные остаются без
-        изменений. Если nickname меняется, прежний добавляется в name_history
-        пользователя. Подписка на тег/автора из sub-tags/sub-users автоматически
-        снимает соответствующую блокировку (и наоборот для blocked-tags/blocked-users) —
-        подписка и блокировка одного и того же тега/автора взаимоисключающие.
-        Весь запрос применяется атомарно: если любое из полей (включая отдельный
-        элемент списков sub-tags/blocked-tags/sub-users/blocked-users) вызывает
-        ошибку, ни одно изменение из этого запроса не сохраняется.
+        Повторный запрос с прежним nickname не является ошибкой: PATCH описывает
+        нужное состояние, и оно уже достигнуто. Обрабатываются только переданные
+        в запросе поля, остальные остаются без изменений. Если nickname меняется,
+        прежний добавляется в name_history пользователя. Весь запрос применяется
+        атомарно: при ошибке ни одно изменение из этого запроса не сохраняется.
     """
     payload, error = parse_body(UsersMePatchRequest)
     if error is not None:
         return error
     if payload is None:
         raise RuntimeError("Unreachable")
-    patch_data = payload.model_dump(by_alias=True, exclude_unset=True)
+    patch_data = payload.model_dump(exclude_unset=True)
     with get_session() as session:
         username, auth_error = require_auth(session)
         if auth_error is not None:

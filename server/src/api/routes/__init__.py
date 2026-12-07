@@ -18,6 +18,10 @@ from . import users
 from . import users_me
 from . import users_me_email
 from . import users_me_password
+from . import users_subscription
+from . import users_blacklist
+from . import tags_subscription
+from . import tags_blacklist
 from . import auth_login
 from . import auth_refresh
 from . import auth_logout
@@ -39,8 +43,12 @@ __all__ = [
     "comments_item",
     "comments_like",
     "openapi",
+    "tags_blacklist",
+    "tags_subscription",
     "users",
+    "users_blacklist",
     "users_me",
     "users_me_email",
     "users_me_password",
+    "users_subscription",
 ]

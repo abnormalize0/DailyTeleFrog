@@ -63,7 +63,7 @@ def test_users_me_patch(add_user) -> None:
     check_endpoint_structure(ENDPOINT, "patch")
     assert_preflight_allows(ENDPOINT, "PATCH")
 
-    own_username, _, user_name, _, access_token, _ = add_user()
+    _, _, user_name, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
 
     # happy path
@@ -109,157 +109,25 @@ def test_users_me_patch(add_user) -> None:
     assert answer.json()["description"] == "строка 1\nстрока 2\r\n\tотступ"
     assert answer.json()["avatar"] == avatar
 
-    # subscriptions and blacklists (tags and users)
-    other_username, _, _, _, _, _ = add_user()
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={
-            "sub-tags": ["tag1", "tag2"],
-            "blocked-tags": ["tag3"],
-            "sub-users": [other_username],
-        },
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-
-    requested_data = ["sub_tags", "blocked_tags", "sub_users", "blocked_users"]
-    answer = requests.get(
-        LOCALHOST + ENDPOINT,
-        params={"requested_data": requested_data},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer)
-    assert sorted(answer.json()["sub_tags"]) == ["tag1", "tag2"]
-    assert answer.json()["blocked_tags"] == ["tag3"]
-    assert answer.json()["sub_users"] == [other_username]
-    assert answer.json()["blocked_users"] == []
-
-    # blocking a user must remove any existing subscription to them, and vice versa
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"blocked-users": [other_username]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-    answer = requests.get(
-        LOCALHOST + ENDPOINT,
-        params={"requested_data": ["sub_users", "blocked_users"]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer)
-    assert answer.json()["sub_users"] == []
-    assert answer.json()["blocked_users"] == [other_username]
-
-    # Проверка, что повторные подписка и блокировка не являются ошибкой.
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={
-            "sub-tags": ["tag1", "tag1"],
-            "blocked-tags": ["tag3"],
-            "blocked-users": [other_username],
-        },
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"sub-users": [other_username]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"sub-users": [other_username]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-
-    # Проверка, что нельзя подписаться на себя или заблокировать себя (в том числе
-    # в другом регистре), а частичные изменения запроса откатываются.
-    for field in ("sub-users", "blocked-users"):
-        for target in (own_username, own_username.upper()):
-            answer = requests.patch(
-                LOCALHOST + ENDPOINT,
-                json={"avatar": "rolled_back", field: [target]},
-                headers=headers,
-                timeout=REQUEST_TIMEOUT_S,
-            )
-            assert_error(
-                answer, "forbidden", "User cannot subscribe to or block themselves"
-            )
-    answer = requests.get(
-        LOCALHOST + ENDPOINT,
-        params={"requested_data": ["sub_users", "blocked_users", "avatar"]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer)
-    assert own_username not in answer.json()["sub_users"]
-    assert own_username not in answer.json()["blocked_users"]
-    assert answer.json()["avatar"] == avatar
-
-    # Подписка и блокировка другого пользователя в верхнем регистре сохраняют
-    # канонический username в нижнем регистре.
-    for field, read_key in (
-        ("sub-users", "sub_users"),
-        ("blocked-users", "blocked_users"),
-    ):
+    # Проверка, что прежние поля подписок и блокировок больше не принимаются
+    # в PATCH /users/me (вынесены в отдельные REST-эндпоинты).
+    for removed_field in ("sub-tags", "blocked-tags", "sub-users", "blocked-users"):
         answer = requests.patch(
             LOCALHOST + ENDPOINT,
-            json={field: [other_username.upper()]},
-            headers=headers,
-            timeout=REQUEST_TIMEOUT_S,
-        )
-        assert_ok(answer, 204)
-        assert read_field(ENDPOINT, read_key, access_token) == [other_username]
-
-    # Проверка, что лимиты длины работают и в PATCH: значения предельной длины
-    # сохраняются (слишком длинные отвергает check_endpoint_structure).
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"sub-tags": ["т" * 512], "blocked-tags": ["б" * 512]},
-        headers=headers,
-        timeout=REQUEST_TIMEOUT_S,
-    )
-    assert_ok(answer, 204)
-
-    # Проверка, что на несуществующего (в том числе пустого) пользователя нельзя
-    # подписаться или заблокировать его, а частичные изменения запроса откатываются.
-    for field in ("sub-users", "blocked-users"):
-        for target in ("nobody", ""):
-            answer = requests.patch(
-                LOCALHOST + ENDPOINT,
-                json={"avatar": "rolled_back", field: [target]},
-                headers=headers,
-                timeout=REQUEST_TIMEOUT_S,
-            )
-            detail = f"Cannot find user with username: {target}"
-            assert_error(answer, "validation", detail)
-            assert answer.json()["errors"] == [
-                {"pointer": f"/{field}", "detail": detail}
-            ]
-    assert read_field(ENDPOINT, "avatar", access_token) == avatar
-
-    # Проверка, что PATCH применяет те же правила, что регистрация, и не меняет поля.
-    for invalid in (
-        {"nickname": "   "},
-        {"sub-tags": ["tag", " "]},
-        {"blocked-tags": ["\u200b"]},
-    ):
-        answer = requests.patch(
-            LOCALHOST + ENDPOINT,
-            json={"avatar": "rolled_back", **invalid},
+            json={removed_field: ["value"]},
             headers=headers,
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
+
+    # Проверка, что PATCH применяет те же правила, что регистрация, и не меняет поля.
+    answer = requests.patch(
+        LOCALHOST + ENDPOINT,
+        json={"avatar": "rolled_back", "nickname": "   "},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "validation", "Wrong request parameters structure")
     assert read_field(ENDPOINT, "avatar", access_token) == avatar
 
     # Проверка, что пустой avatar сбрасывает ссылку без ошибки.
@@ -333,9 +201,8 @@ def test_users_me_delete(add_user, add_article) -> None:
     username, password, nickname, email, access_token, refresh_token = add_user()
     _, _, _, _, follower_token, _ = add_user()
     article_id = add_article(access_token)
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"sub-users": [username]},
+    answer = requests.put(
+        f"{LOCALHOST}/users/{username}/subscription",
         headers=auth_headers(follower_token),
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -421,14 +288,13 @@ def test_users_me_delete(add_user, add_article) -> None:
 
     # Проверка, что подписка на удалённый аккаунт снята и оформить её нельзя.
     assert read_field(ENDPOINT, "sub_users", follower_token) == []
-    answer = requests.patch(
-        LOCALHOST + ENDPOINT,
-        json={"sub-users": [username]},
+    answer = requests.put(
+        f"{LOCALHOST}/users/{username}/subscription",
         headers=auth_headers(follower_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(
-        answer, "validation", "Cannot find user with username: tester_username_0"
+        answer, "not-found", "Cannot find user with username: tester_username_0"
     )
 
 

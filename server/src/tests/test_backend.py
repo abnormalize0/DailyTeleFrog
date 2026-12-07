@@ -167,22 +167,16 @@ def test_change_password_revokes_tokens(
     assert auth.resolve_access_token(session, token)[0].is_error
 
 
-def test_update_user_info_stops_at_first_error(
-    session: Session, add_user: Callable[[str], str]
+def test_update_user_info_unknown_user_returns_not_found(
+    session: Session,
 ) -> None:
-    add_user("frog")
-
     status = backend.update_user_info(
-        session, "frog", {"sub-users": ["nobody", "frog"], "avatar": "after error"}
+        session, "nobody", {"nickname": "new", "avatar": "after error"}
     )
 
     assert_error_status(
-        status, ErrorType.InvalidParameters, "Cannot find user with username: nobody"
+        status, ErrorType.NotFound, "Cannot find user with username: nobody"
     )
-    assert status.errors == [
-        {"pointer": "/sub-users", "detail": "Cannot find user with username: nobody"}
-    ]
-    assert user.get_avatar(session, "frog")[1] is None
 
 
 def test_post_article_rejects_duplicate_tags(

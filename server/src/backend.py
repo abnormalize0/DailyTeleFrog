@@ -111,14 +111,14 @@ def post_article(
 
 
 def update_user_info(
-    session: Session, username: str, data: Mapping[str, str | list[str]]
+    session: Session, username: str, data: Mapping[str, str]
 ) -> request_status.Status:
-    """Обновляет только те поля пользователя, что переданы в data.
+    """Обновляет только те поля профиля пользователя, что переданы в data.
 
     Args:
         session: сессия SQLAlchemy.
         username: кого обновляем.
-        data: словарь изменяемых полей профиля и списков связей.
+        data: словарь изменяемых полей профиля (`avatar`, `nickname`, `description`).
 
     Returns:
         `Status`: OK (все поля применены) или ошибка первого проблемного поля.
@@ -128,26 +128,11 @@ def update_user_info(
         "nickname": user.update_nickname,
         "description": user.update_description,
     }
-    list_value_updaters = {
-        "sub-tags": user.sub_tag,
-        "blocked-tags": user.block_tag,
-        "sub-users": user.sub_user,
-        "blocked-users": user.block_user,
-    }
     for key, raw_value in data.items():
         if key in single_value_updaters:
-            if not isinstance(raw_value, str):
-                raise TypeError(f"Expected str for {key}")
             status = single_value_updaters[key](session, username, raw_value)
             if status.is_error:
                 return status
-        elif key in list_value_updaters:
-            if not isinstance(raw_value, list):
-                raise TypeError(f"Expected list for {key}")
-            for value in raw_value:
-                status = list_value_updaters[key](session, username, value)
-                if status.is_error:
-                    return status
     return request_status.Status.ok()
 
 

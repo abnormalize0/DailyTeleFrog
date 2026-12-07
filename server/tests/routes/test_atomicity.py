@@ -207,78 +207,19 @@ def test_auth_logout_all_failed_write_keeps_sessions(
     assert read_all_rows() == before
 
 
-def _prepare_profile(add_user) -> tuple[str, str, str]:
-    """Создаёт пользователя, у которого есть что менять во всех полях PATCH /users/me.
-
-    Args:
-        add_user: fixture создания пользователя.
-
-    Returns:
-        Кортеж (access_token, username подписки, username блокировки): подписка и
-        блокировка нужны, чтобы проверить откат снятия этих связей.
-    """
-    access_token = add_user()[4]
-    subscribed = add_user()[0]
-    blocked = add_user()[0]
-    answer = _patch_me(
-        access_token,
-        {
-            "sub-tags": ["subscribed_tag"],
-            "blocked-tags": ["blocked_tag"],
-            "sub-users": [subscribed],
-            "blocked-users": [blocked],
-        },
-    )
-    assert_ok(answer, 204)
-    return access_token, subscribed, blocked
-
-
-def _full_patch_body(blocked: str) -> dict[str, object]:
-    """Строит тело PATCH /users/me, которое меняет все поля и все связи пользователя.
-
-    Порядок ключей важен: backend.update_user_info применяет поля в порядке тела,
-    поэтому ключ, добавленный в конец, обрабатывается после всех этих записей.
-
-    Args:
-        blocked: кто заблокирован, он становится подпиской.
-
-    Returns:
-        Тело запроса.
-    """
-    return {
-        "nickname": "new_nickname",
-        "avatar": "new_avatar",
-        "description": "new_description",
-        "sub-tags": ["blocked_tag"],
-        "blocked-tags": ["subscribed_tag"],
-        "sub-users": [blocked],
-    }
-
-
-def test_users_me_patch_error_in_last_field_keeps_profile(
-    add_user, read_all_rows
-) -> None:
-    access_token, subscribed, blocked = _prepare_profile(add_user)
-    before = read_all_rows()
-    body = _full_patch_body(blocked)
-    body["blocked-users"] = [subscribed, "missing_user"]
-
-    # Проверка, что ошибка в последнем значении последнего поля откатывает все поля
-    answer = _patch_me(access_token, body)
-    assert_error(answer, "validation", "Cannot find user with username: missing_user")
-    assert read_all_rows() == before
-
-
 def test_users_me_patch_failed_write_keeps_profile(
     add_user, fail_write, read_all_rows
 ) -> None:
-    access_token, subscribed, blocked = _prepare_profile(add_user)
-    fail_write("INSERT", "user_relations")
+    access_token = add_user()[4]
+    fail_write("UPDATE", "users")
     before = read_all_rows()
-    body = _full_patch_body(blocked)
-    body["blocked-users"] = [subscribed]
+    body = {
+        "nickname": "new_nickname",
+        "avatar": "new_avatar",
+        "description": "new_description",
+    }
 
-    # Проверка, что сбой записи откатывает все поля, применённые до него
+    # Проверка, что сбой обновления users откатывает запись в user_name_history
     answer = _patch_me(access_token, body)
     _assert_unexpected_error(answer)
     assert read_all_rows() == before
@@ -290,8 +231,22 @@ def test_users_me_delete_failed_write_keeps_account(
     username, password, _, _, access_token, _ = add_user()
     follower_token = add_user()[4]
     blocker_token = add_user()[4]
-    assert_ok(_patch_me(follower_token, {"sub-users": [username]}), 204)
-    assert_ok(_patch_me(blocker_token, {"blocked-users": [username]}), 204)
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/users/{username}/subscription",
+            headers=auth_headers(follower_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/users/{username}/blacklist",
+            headers=auth_headers(blocker_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
     fail_write("DELETE", "refresh_tokens")
     before = read_all_rows()
 

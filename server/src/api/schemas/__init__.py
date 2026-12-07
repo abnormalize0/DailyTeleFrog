@@ -44,6 +44,7 @@ from .common import (
     ValidationErrorItem,
     ValidationProblemDetails,
 )
+from .tags import TagsRelationQuery
 from .users import (
     UserCreateResponse,
     UserMeDataResponse,
@@ -85,6 +86,7 @@ __all__ = [
     "ProblemDetails",
     "StrictBodyModel",
     "StrictQueryModel",
+    "TagsRelationQuery",
     "UserCreateResponse",
     "UserMeDataResponse",
     "UsersMeDeleteRequest",

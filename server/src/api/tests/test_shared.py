@@ -460,8 +460,6 @@ def test_avatar_rules(model_cls: type[BaseModel]) -> None:
     "model_cls, name",
     [
         (schemas.ArticlesPostRequest, "tags"),
-        (schemas.UsersMePatchRequest, "sub-tags"),
-        (schemas.UsersMePatchRequest, "blocked-tags"),
     ],
 )
 def test_tags_reject_control_chars(model_cls: type[BaseModel], name: str) -> None:
@@ -471,6 +469,22 @@ def test_tags_reject_control_chars(model_cls: type[BaseModel], name: str) -> Non
         assert (
             _check_model_field(model_cls, name, ["ok", bad])
             == "items must not contain control characters"
+        )
+
+
+def test_tag_relation_query_rules() -> None:
+    assert _field_extra(schemas.TagsRelationQuery, "tag")["not_blank"]
+    assert "pattern" in _field_extra(schemas.TagsRelationQuery, "tag")
+    assert _check_model_field(schemas.TagsRelationQuery, "tag", "C/C++") is None
+    assert _check_model_field(schemas.TagsRelationQuery, "tag", "т" * 64) is None
+    assert (
+        _check_model_field(schemas.TagsRelationQuery, "tag", "т" * 65)
+        == "must be at most 64 characters"
+    )
+    for bad in ("tag\n", "tag\t", "tag\x01", "tag\x7f"):
+        assert (
+            _check_model_field(schemas.TagsRelationQuery, "tag", bad)
+            == "must not contain control characters"
         )
 
 
@@ -511,8 +525,6 @@ def test_content_must_not_be_blank(model_cls: type[BaseModel], name: str) -> Non
     "model_cls, name",
     [
         (schemas.ArticlesPostRequest, "tags"),
-        (schemas.UsersMePatchRequest, "sub-tags"),
-        (schemas.UsersMePatchRequest, "blocked-tags"),
     ],
 )
 def test_tags_must_not_be_blank(model_cls: type[BaseModel], name: str) -> None:
@@ -1380,26 +1392,6 @@ def test_list_fields_max_items_limits() -> None:
             "tags",
             30,
         ),
-        (
-            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
-            "sub-tags",
-            50,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
-            "blocked-tags",
-            50,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
-            "sub-users",
-            50,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.UsersMePatchRequest, "body"),
-            "blocked-users",
-            50,
-        ),
     )
     for schema_fields, field_name, expected_limit in expected_options:
         options_by_name = {str(item["name"]): item for item in schema_fields}
@@ -1461,28 +1453,3 @@ def test_list_fields_max_items_limits() -> None:
     assert response is None
     assert parsed_art is not None
     assert len(parsed_art.tags) == 30
-
-    # Проверка max_items для списочных полей UsersMePatchRequest (50).
-    for field_alias in ("sub-tags", "blocked-tags", "sub-users", "blocked-users"):
-        with shared.app.test_request_context(
-            "/",
-            method="PATCH",
-            json={field_alias: [f"v{i}" for i in range(51)]},
-        ):
-            parsed_patch, response = shared.parse_body(schemas.UsersMePatchRequest)
-        assert parsed_patch is None
-        assert response is not None
-        assert response.status_code == 422
-        assert response.get_json(force=True)["errors"] == [
-            {"pointer": f"/{field_alias}", "detail": "must contain at most 50 items"}
-        ]
-
-        with shared.app.test_request_context(
-            "/",
-            method="PATCH",
-            json={field_alias: [f"v{i}" for i in range(50)]},
-        ):
-            parsed_patch, response = shared.parse_body(schemas.UsersMePatchRequest)
-        assert response is None
-        assert parsed_patch is not None
-        assert len(getattr(parsed_patch, field_alias.replace("-", "_"))) == 50
