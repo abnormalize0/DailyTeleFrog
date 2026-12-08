@@ -5,20 +5,23 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BeforeValidator, Field
 
 from .base import (
     ARTICLE_BODY_MAX_BYTES,
     ARTICLE_TITLE_MAX_LENGTH,
     NO_CONTROL_CHARS_PATTERN,
-    NO_CONTROL_CHARS_REASON,
-    TAG_ITEM_EXTRA,
     TEXT_MAX_BYTES,
     ApiResponseModel,
     JsonObject,
     StrictBodyModel,
     StrictQueryModel,
-    field_meta,
+    TagItem,
+    make_json_object_validator,
+    make_max_bytes_validator,
+    make_not_blank_validator,
 )
 from .common import AuthorPreview, DeletedAuthorPreview
 
@@ -33,6 +36,16 @@ ARTICLE_DATA_FIELDS = [
     "is_disliked",
 ]
 
+ArticleDataField = Literal[
+    "likes",
+    "dislikes",
+    "rating",
+    "comments_count",
+    "creation_date",
+    "tags",
+    "is_liked",
+    "is_disliked",
+]
 
 # Максимальное число тегов у одной статьи при создании. Согласовано с
 # ARTICLE_FILTER_MAX_ITEMS в GET /articles и ограничивает число вставок
@@ -43,29 +56,35 @@ ARTICLE_TAGS_MAX_ITEMS = 30
 class ArticlesPostRequest(StrictBodyModel):
     """Тело запроса POST /articles."""
 
-    title: str = Field(
+    title: Annotated[
+        str,
+        BeforeValidator(make_not_blank_validator(max_length=ARTICLE_TITLE_MAX_LENGTH)),
+    ] = Field(
         ...,
         max_length=ARTICLE_TITLE_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            not_blank=True,
-            pattern=NO_CONTROL_CHARS_PATTERN,
-            pattern_reason=NO_CONTROL_CHARS_REASON,
-        ),
+        pattern=NO_CONTROL_CHARS_PATTERN,
+        json_schema_extra={"x-not-blank": True},
     )
-    body: JsonObject = Field(
+    body: Annotated[
+        JsonObject,
+        make_json_object_validator(not_blank=True, max_bytes=ARTICLE_BODY_MAX_BYTES),
+    ] = Field(
         ...,
-        json_schema_extra=field_meta(
-            not_blank=True,
-            max_bytes=ARTICLE_BODY_MAX_BYTES,
-        ),
+        json_schema_extra={
+            "x-not-blank": True,
+            "x-max-bytes": ARTICLE_BODY_MAX_BYTES,
+        },
     )
-    preview: JsonObject = Field(
+    preview: Annotated[
+        JsonObject,
+        make_json_object_validator(max_bytes=TEXT_MAX_BYTES),
+    ] = Field(
         ...,
-        json_schema_extra=field_meta(max_bytes=TEXT_MAX_BYTES),
+        json_schema_extra={"x-max-bytes": TEXT_MAX_BYTES},
     )
-    tags: list[str] = Field(
+    tags: list[TagItem] = Field(
         default_factory=list,
-        json_schema_extra={**TAG_ITEM_EXTRA, "max_items": ARTICLE_TAGS_MAX_ITEMS},
+        max_length=ARTICLE_TAGS_MAX_ITEMS,
     )
 
 
@@ -88,42 +107,29 @@ ARTICLE_FILTER_MAX_ITEMS = 30
 class ArticlesGetQuery(StrictQueryModel):
     """Query-параметры GET /articles."""
 
-    indexes: list[int] = Field(
-        ...,
-        json_schema_extra=field_meta(
-            item_type="int",
-            item_min=0,
-            max_items=10,
-        ),
-    )
+    indexes: list[Annotated[int, Field(ge=0)]] = Field(..., max_length=10)
     include_nonsub: bool = Field(default=True)
-    sort_column: str = Field(
-        default="creation_date",
-        json_schema_extra=field_meta(allowed=["creation_date", "rating"]),
-    )
-    sort_direction: str = Field(
-        default="descending",
-        json_schema_extra=field_meta(allowed=["descending", "ascending"]),
-    )
+    sort_column: Literal["creation_date", "rating"] = Field(default="creation_date")
+    sort_direction: Literal["descending", "ascending"] = Field(default="descending")
     upper_date: int | None = Field(default=None)
     lower_date: int | None = Field(default=None)
     upper_rating: int | None = Field(default=None)
     lower_rating: int | None = Field(default=None)
     include_tags: list[str] = Field(
         default_factory=list,
-        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+        max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
     exclude_tags: list[str] = Field(
         default_factory=list,
-        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+        max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
     include_authors: list[str] = Field(
         default_factory=list,
-        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+        max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
     exclude_authors: list[str] = Field(
         default_factory=list,
-        json_schema_extra=field_meta(max_items=ARTICLE_FILTER_MAX_ITEMS),
+        max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
 
 
@@ -194,12 +200,9 @@ class ArticleItemResponse(ApiResponseModel):
 class ArticlesDataGetQuery(StrictQueryModel):
     """Query-параметры GET /articles/{id}/data."""
 
-    requested_data: list[str] = Field(
+    requested_data: list[ArticleDataField] = Field(
         ...,
-        json_schema_extra=field_meta(
-            structure=ARTICLE_DATA_FIELDS,
-            max_items=len(ARTICLE_DATA_FIELDS),
-        ),
+        max_length=len(ARTICLE_DATA_FIELDS),
     )
 
 
@@ -219,8 +222,12 @@ class ArticleDataResponse(ApiResponseModel):
 class ArticlesCommentsPostRequest(StrictBodyModel):
     """Тело запроса POST /articles/{id}/comments."""
 
-    text: str = Field(
+    text: Annotated[
+        str,
+        BeforeValidator(make_not_blank_validator()),
+        AfterValidator(make_max_bytes_validator(TEXT_MAX_BYTES)),
+    ] = Field(
         ...,
-        json_schema_extra=field_meta(not_blank=True, max_bytes=TEXT_MAX_BYTES),
+        json_schema_extra={"x-not-blank": True, "x-max-bytes": TEXT_MAX_BYTES},
     )
     parent: int

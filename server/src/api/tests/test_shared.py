@@ -7,17 +7,24 @@
 
 import threading
 import time
+from typing import Annotated, Literal
 
 from flask import Response
-from pydantic import BaseModel, Field
-from pydantic.fields import FieldInfo
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from src.api import api_info, schemas, shared, text_rules, validation
-from src.api.schemas.base import StrictBodyModel, StrictQueryModel, field_meta
+from src.api import openapi, schemas, shared, text_rules, validation
+from src.api.schemas.base import (
+    NO_CONTROL_CHARS_PATTERN,
+    StrictBodyModel,
+    StrictQueryModel,
+    make_json_object_validator,
+    make_max_bytes_validator,
+    make_not_blank_validator,
+)
 from src.conftest import CommitRows
 from src.db import auth, rows, scheme
 from src.request_status import ErrorType
@@ -157,23 +164,38 @@ def test_stored_size_of_dict_matches_stored_json() -> None:
 
 
 def test_check_limits() -> None:
-    assert text_rules.check_field_limits("ab", {}, max_len=2) is None
-    msg = text_rules.check_field_limits("abc", {}, max_len=2)
-    assert msg is not None and "2 characters" in msg
-    assert text_rules.check_field_limits("яя", {"max_bytes": 4}) is None
-    msg = text_rules.check_field_limits("яя", {"max_bytes": 3})
-    assert msg is not None and "3 bytes" in msg
-    assert text_rules.check_field_limits(["ab"], {"item_max_length": 2}) is None
-    msg = text_rules.check_field_limits(["abc"], {"item_max_length": 2})
-    assert msg is not None and "items" in msg
+    class _LimitsModel(StrictBodyModel):
+        val: str = Field(default="ab", max_length=2)
+        text: Annotated[str, AfterValidator(make_max_bytes_validator(4))] = "ok"
+        items: list[Annotated[str, Field(max_length=2)]] = Field(default_factory=list)
+
+    assert validation.collect_field_errors(_LimitsModel, {"val": "ab"}) == []
+    errs = validation.collect_field_errors(_LimitsModel, {"val": "abc"})
+    assert errs == [{"pointer": "/val", "detail": "must be at most 2 characters"}]
+
+    assert validation.collect_field_errors(_LimitsModel, {"text": "яя"}) == []
+
+    class _Bytes3Model(StrictBodyModel):
+        text: Annotated[str, AfterValidator(make_max_bytes_validator(3))]
+
+    errs = validation.collect_field_errors(_Bytes3Model, {"text": "яя"})
+    assert errs == [{"pointer": "/text", "detail": "must be at most 3 bytes"}]
+
+    assert validation.collect_field_errors(_LimitsModel, {"items": ["ab"]}) == []
+    errs = validation.collect_field_errors(_LimitsModel, {"items": ["abc"]})
+    assert errs == [
+        {"pointer": "/items", "detail": "items must be at most 2 characters"}
+    ]
 
 
 def test_check_limits_min_length() -> None:
-    assert text_rules.check_field_limits("abc", {}, min_len=3) is None
-    assert (
-        text_rules.check_field_limits("ab", {}, min_len=3)
-        == "must be at least 3 characters"
-    )
+    class _MinLenModel(StrictBodyModel):
+        val: str = Field(..., min_length=3)
+
+    assert validation.collect_field_errors(_MinLenModel, {"val": "abc"}) == []
+    assert validation.collect_field_errors(_MinLenModel, {"val": "ab"}) == [
+        {"pointer": "/val", "detail": "must be at least 3 characters"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -182,7 +204,7 @@ def test_check_limits_min_length() -> None:
         "",
         "   ",
         "\t\r\n",
-        "\x00\x07\x7f",
+        "\x01\x07\x7f",
         "\u00a0",  # неразрывный пробел
         "\u2003\u3000",  # широкие пробелы
         "\u2028\u2029",  # разделители строк и абзацев
@@ -197,9 +219,25 @@ def test_check_limits_min_length() -> None:
     ],
 )
 def test_check_limits_blank(value: str | dict[str, object]) -> None:
-    assert (
-        text_rules.check_field_limits(value, {"not_blank": True}) == "must not be blank"
-    )
+    if isinstance(value, dict):
+
+        class _BlankDictModel(StrictBodyModel):
+            val: Annotated[
+                dict[str, object],
+                make_json_object_validator(not_blank=True),
+            ]
+
+        assert validation.collect_field_errors(_BlankDictModel, {"val": value}) == [
+            {"pointer": "/val", "detail": "must not be blank"}
+        ]
+    else:
+
+        class _BlankStrModel(StrictBodyModel):
+            val: Annotated[str, BeforeValidator(make_not_blank_validator())]
+
+        assert validation.collect_field_errors(_BlankStrModel, {"val": value}) == [
+            {"pointer": "/val", "detail": "must not be blank"}
+        ]
 
 
 @pytest.mark.parametrize(
@@ -217,100 +255,127 @@ def test_check_limits_blank(value: str | dict[str, object]) -> None:
     ],
 )
 def test_check_limits_not_blank(value: str | dict[str, object]) -> None:
-    assert text_rules.check_field_limits(value, {"not_blank": True}) is None
+    if isinstance(value, dict):
+
+        class _NotBlankDictModel(StrictBodyModel):
+            val: Annotated[
+                dict[str, object],
+                make_json_object_validator(not_blank=True),
+            ]
+
+        assert validation.collect_field_errors(_NotBlankDictModel, {"val": value}) == []
+    else:
+
+        class _NotBlankStrModel(StrictBodyModel):
+            val: Annotated[str, BeforeValidator(make_not_blank_validator())]
+
+        assert validation.collect_field_errors(_NotBlankStrModel, {"val": value}) == []
 
 
 def test_check_limits_item_not_blank() -> None:
-    element = {"item_not_blank": True}
+    class _ItemsNotBlankModel(StrictBodyModel):
+        items: list[
+            Annotated[str, BeforeValidator(make_not_blank_validator(item_level=True))]
+        ]
 
-    assert text_rules.check_field_limits(["tag", "другой"], element) is None
-    assert text_rules.check_field_limits([], element) is None
-    for item in ("", "   ", "\u200b"):
-        assert (
-            text_rules.check_field_limits(["tag", item], element)
-            == "items must not be blank"
+    assert (
+        validation.collect_field_errors(
+            _ItemsNotBlankModel, {"items": ["tag", "другой"]}
         )
+        == []
+    )
+    assert validation.collect_field_errors(_ItemsNotBlankModel, {"items": []}) == []
+    for item in ("", "   ", "\u200b"):
+        assert validation.collect_field_errors(
+            _ItemsNotBlankModel, {"items": ["tag", item]}
+        ) == [{"pointer": "/items", "detail": "items must not be blank"}]
 
 
 def test_check_limits_pattern_must_match_whole_value() -> None:
-    element = {"pattern": "[a-z]+", "pattern_reason": "must be lowercase"}
+    class _LowerModel(StrictBodyModel):
+        val: str = Field(..., pattern=r"^[a-z]+$")
 
-    assert text_rules.check_field_limits("abc", element) is None
-    # fullmatch: search пропустил бы значение с допустимым куском внутри.
-    assert text_rules.check_field_limits("abc1", element) == "must be lowercase"
+    assert validation.collect_field_errors(_LowerModel, {"val": "abc"}) == []
+    # Якоря `^...$`: search без якорей пропустил бы значение с допустимым куском внутри.
+    assert validation.collect_field_errors(_LowerModel, {"val": "abc1"}) == [
+        {"pointer": "/val", "detail": "invalid format"}
+    ]
 
 
 def test_check_limits_reports_length_before_pattern() -> None:
-    element = {"pattern": "[a-z]+", "pattern_reason": "bad format"}
+    class _ShortLowerModel(StrictBodyModel):
+        val: str = Field(..., max_length=2, pattern=r"^[a-z]+$")
 
-    assert (
-        text_rules.check_field_limits("!!!", element, max_len=2)
-        == "must be at most 2 characters"
-    )
+    assert validation.collect_field_errors(_ShortLowerModel, {"val": "!!!"}) == [
+        {"pointer": "/val", "detail": "must be at most 2 characters"}
+    ]
 
 
 def test_check_limits_item_pattern() -> None:
-    element = {
-        "item_pattern": "[^\\x00-\\x1f\\x7f]+",
-        "item_pattern_reason": "items must not contain control characters",
-    }
+    class _ItemPatternModel(StrictBodyModel):
+        items: list[Annotated[str, Field(pattern=NO_CONTROL_CHARS_PATTERN)]]
 
-    assert text_rules.check_field_limits(["ok", "тег 1"], element) is None
-    assert text_rules.check_field_limits([], element) is None
-    # fullmatch: допустимое начало не должно маскировать управляющий символ в конце.
     assert (
-        text_rules.check_field_limits(["ok", "bad\n"], element)
-        == "items must not contain control characters"
+        validation.collect_field_errors(_ItemPatternModel, {"items": ["ok", "тег 1"]})
+        == []
     )
-    assert (
-        text_rules.check_field_limits(["ok", "bad\x7f"], element)
-        == "items must not contain control characters"
-    )
+    assert validation.collect_field_errors(_ItemPatternModel, {"items": []}) == []
+    # Якоря `^...$`: допустимое начало не должно маскировать управляющий символ в конце.
+    assert validation.collect_field_errors(
+        _ItemPatternModel, {"items": ["ok", "bad\n"]}
+    ) == [
+        {
+            "pointer": "/items",
+            "detail": "items must not contain control characters",
+        }
+    ]
+    assert validation.collect_field_errors(
+        _ItemPatternModel, {"items": ["ok", "bad\x7f"]}
+    ) == [
+        {
+            "pointer": "/items",
+            "detail": "items must not contain control characters",
+        }
+    ]
 
 
 def test_check_limits_reports_item_length_and_blank_before_item_pattern() -> None:
-    element = {
-        "item_max_length": 2,
-        "item_not_blank": True,
-        "item_pattern": "[a-z]+",
-        "item_pattern_reason": "bad item format",
-    }
+    class _ItemOrderModel(StrictBodyModel):
+        items: list[
+            Annotated[
+                str,
+                Field(max_length=2, pattern=r"^[a-z]+$"),
+                BeforeValidator(
+                    make_not_blank_validator(max_length=2, item_level=True)
+                ),
+            ]
+        ]
 
-    assert text_rules.check_field_limits(["\t"], element) == "items must not be blank"
-    assert (
-        text_rules.check_field_limits(["!!!"], element)
-        == "items must be at most 2 characters"
-    )
-
-
-def _field_info(model_cls: type[BaseModel], key: str) -> FieldInfo:
-    """Находит описание поля Pydantic-модели по имени или alias."""
-    if key in model_cls.model_fields:
-        return model_cls.model_fields[key]
-    for field_info in model_cls.model_fields.values():
-        if field_info.alias == key:
-            return field_info
-    raise KeyError(key)
+    assert validation.collect_field_errors(_ItemOrderModel, {"items": ["\t"]}) == [
+        {"pointer": "/items", "detail": "items must not be blank"}
+    ]
+    assert validation.collect_field_errors(_ItemOrderModel, {"items": ["!!!"]}) == [
+        {"pointer": "/items", "detail": "items must be at most 2 characters"}
+    ]
 
 
-def _field_extra(model_cls: type[BaseModel], key: str) -> dict[str, object]:
-    """Возвращает словарь json_schema_extra поля Pydantic-модели."""
-    extra = _field_info(model_cls, key).json_schema_extra
-    return dict(extra) if isinstance(extra, dict) else {}
+def _field_schema(model_cls: type[BaseModel], key: str) -> dict[str, object]:
+    """Возвращает нормализованный JSON Schema-словарь входного поля модели."""
+    props = model_cls.model_json_schema()["properties"]
+    prop = props[key]
+    assert isinstance(prop, dict)
+    return openapi._normalize_input_property(prop)
 
 
 def _check_model_field(
     model_cls: type[BaseModel], key: str, value: object
 ) -> str | None:
-    """Проверяет значение по ограничениям поля Pydantic-модели."""
-    field_info = _field_info(model_cls, key)
-    min_len, max_len = validation.extract_length_bounds(field_info)
-    return text_rules.check_field_limits(
-        value,
-        _field_extra(model_cls, key),
-        min_len=min_len,
-        max_len=max_len,
-    )
+    """Проверяет значение поля через нативную валидацию Pydantic-модели."""
+    errors = validation.collect_field_errors(model_cls, {key: value})
+    for err in errors:
+        if err["pointer"] == f"/{key}":
+            return err["detail"]
+    return None
 
 
 @pytest.mark.parametrize("value", ["abc", "a_b-c", "a123", "u" * 32])
@@ -327,7 +392,7 @@ def test_username_rules_accept(value: str) -> None:
         ("ABC123", "must contain only lowercase Latin letters, digits, _ and -"),
         ("имя", "must contain only lowercase Latin letters, digits, _ and -"),
         ("a b", "must contain only lowercase Latin letters, digits, _ and -"),
-        ("a\x00b", "must contain only lowercase Latin letters, digits, _ and -"),
+        ("a\x00b", "must be valid Unicode text"),
         ("abc\n", "must contain only lowercase Latin letters, digits, _ and -"),
     ],
 )
@@ -352,7 +417,6 @@ def test_email_rules_accept(value: str) -> None:
         "a b@c.d",
         "a@b@c.d",
         "a@b.c\n",
-        "a\x00b@c.d",
         "a\x01b@c.d",
         "a@b\x07.c",
         "a@b.c\x1f",
@@ -377,7 +441,7 @@ def test_nickname_rules_accept(value: str) -> None:
         ("", "must not be blank"),
         ("   ", "must not be blank"),
         ("\u200b", "must not be blank"),
-        ("a\x00b", "must not contain control characters"),
+        ("a\x00b", "must be valid Unicode text"),
         ("a\nb", "must not contain control characters"),
     ],
 )
@@ -408,23 +472,21 @@ def test_login_does_not_apply_registration_rules() -> None:
     # Иначе аккаунты со старым коротким паролем не смогли бы войти, а ответ
     # подсказывал бы правила вместо единого "Incorrect login or password".
     for name in schemas.AuthLoginPostRequest.model_fields:
-        min_len, _ = validation.extract_length_bounds(
-            _field_info(schemas.AuthLoginPostRequest, name)
-        )
-        assert min_len is None
-        assert "pattern" not in _field_extra(schemas.AuthLoginPostRequest, name)
+        prop = _field_schema(schemas.AuthLoginPostRequest, name)
+        assert "minLength" not in prop
+        assert "pattern" not in prop
 
 
 def test_patch_uses_registration_rules() -> None:
     for name in ("nickname", "avatar"):
-        patch_extra = _field_extra(schemas.UsersMePatchRequest, name)
-        post_extra = _field_extra(schemas.UsersPostRequest, name)
+        patch_prop = _field_schema(schemas.UsersMePatchRequest, name)
+        post_prop = _field_schema(schemas.UsersPostRequest, name)
 
-        assert patch_extra["pattern"] == post_extra["pattern"]
+        assert patch_prop["pattern"] == post_prop["pattern"]
 
-    email_put_extra = _field_extra(schemas.UsersMeEmailPutRequest, "email")
-    email_post_extra = _field_extra(schemas.UsersPostRequest, "email")
-    assert email_put_extra["pattern"] == email_post_extra["pattern"]
+    email_put_prop = _field_schema(schemas.UsersMeEmailPutRequest, "email")
+    email_post_prop = _field_schema(schemas.UsersPostRequest, "email")
+    assert email_put_prop["pattern"] == email_post_prop["pattern"]
 
 
 def test_article_title_rejects_control_chars() -> None:
@@ -463,7 +525,9 @@ def test_avatar_rules(model_cls: type[BaseModel]) -> None:
     ],
 )
 def test_tags_reject_control_chars(model_cls: type[BaseModel], name: str) -> None:
-    assert "item_pattern" in _field_extra(model_cls, name)
+    items_schema = _field_schema(model_cls, name)["items"]
+    assert isinstance(items_schema, dict)
+    assert "pattern" in items_schema
     assert _check_model_field(model_cls, name, ["rpg", "инди-игры"]) is None
     for bad in ("tag\n", "tag\t", "tag\x01", "tag\x7f"):
         assert (
@@ -473,8 +537,9 @@ def test_tags_reject_control_chars(model_cls: type[BaseModel], name: str) -> Non
 
 
 def test_tag_relation_query_rules() -> None:
-    assert _field_extra(schemas.TagsRelationQuery, "tag")["not_blank"]
-    assert "pattern" in _field_extra(schemas.TagsRelationQuery, "tag")
+    tag_schema = _field_schema(schemas.TagsRelationQuery, "tag")
+    assert tag_schema.get("x-not-blank") is True
+    assert "pattern" in tag_schema
     assert _check_model_field(schemas.TagsRelationQuery, "tag", "C/C++") is None
     assert _check_model_field(schemas.TagsRelationQuery, "tag", "т" * 64) is None
     assert (
@@ -494,11 +559,11 @@ def test_multiline_fields_allow_newlines_and_tabs() -> None:
         (schemas.UsersPostRequest, "description"),
         (schemas.UsersMePatchRequest, "description"),
     ):
-        assert "pattern" not in _field_extra(model_cls, name)
+        assert "pattern" not in _field_schema(model_cls, name)
         assert _check_model_field(model_cls, name, "line1\nline2\r\n\tindented") is None
 
     for name in ("body", "preview"):
-        assert "pattern" not in _field_extra(schemas.ArticlesPostRequest, name)
+        assert "pattern" not in _field_schema(schemas.ArticlesPostRequest, name)
         assert (
             _check_model_field(
                 schemas.ArticlesPostRequest,
@@ -518,7 +583,7 @@ def test_multiline_fields_allow_newlines_and_tabs() -> None:
     ],
 )
 def test_content_must_not_be_blank(model_cls: type[BaseModel], name: str) -> None:
-    assert _field_extra(model_cls, name)["not_blank"]
+    assert _field_schema(model_cls, name).get("x-not-blank") is True
 
 
 @pytest.mark.parametrize(
@@ -528,7 +593,9 @@ def test_content_must_not_be_blank(model_cls: type[BaseModel], name: str) -> Non
     ],
 )
 def test_tags_must_not_be_blank(model_cls: type[BaseModel], name: str) -> None:
-    assert _field_extra(model_cls, name)["item_not_blank"]
+    items_schema = _field_schema(model_cls, name)["items"]
+    assert isinstance(items_schema, dict)
+    assert items_schema.get("x-not-blank") is True
 
 
 def test_collect_field_errors_accepts_valid_data() -> None:
@@ -631,7 +698,7 @@ def test_parse_query_rejects_nul_bytes() -> None:
     ]
 
     class _TagsQuery(StrictQueryModel):
-        tags: list[str] = Field(..., json_schema_extra=field_meta(item_type="str"))
+        tags: list[str]
 
     with shared.app.test_request_context("/?tags=ok&tags=a%00b"):
         data_tags, response = shared.parse_query(_TagsQuery)
@@ -647,7 +714,7 @@ def test_parse_query_rejects_nul_bytes() -> None:
 def test_collect_field_errors_invalid_unicode_with_byte_limit() -> None:
     # Проверка размера кодирует в UTF-8 и без этой защиты бросила бы исключение.
     class _ByteLimitedStr(StrictBodyModel):
-        field: str = Field(..., json_schema_extra=field_meta(max_bytes=9))
+        field: Annotated[str, AfterValidator(make_max_bytes_validator(9))]
 
     errors = validation.collect_field_errors(_ByteLimitedStr, {"field": "\ud800"})
 
@@ -656,9 +723,7 @@ def test_collect_field_errors_invalid_unicode_with_byte_limit() -> None:
 
 def test_collect_field_errors_list_allowed_values() -> None:
     class _RequestedDataModel(StrictBodyModel):
-        requested_data: list[str] = Field(
-            ..., json_schema_extra=field_meta(structure=["nickname", "email"])
-        )
+        requested_data: list[Literal["nickname", "email"]]
 
     assert (
         validation.collect_field_errors(
@@ -676,10 +741,7 @@ def test_collect_field_errors_list_allowed_values() -> None:
 
 def test_collect_field_errors_scalar_allowed_values() -> None:
     class _SortColumnModel(StrictBodyModel):
-        sort_column: str | None = Field(
-            default=None,
-            json_schema_extra=field_meta(allowed=["creation_date", "rating"]),
-        )
+        sort_column: Literal["creation_date", "rating"] | None = None
 
     assert validation.collect_field_errors(_SortColumnModel, {}) == []
     assert (
@@ -699,7 +761,7 @@ def test_collect_field_errors_scalar_allowed_values() -> None:
 
 def test_collect_field_errors_list_item_type() -> None:
     class _TagsModel(StrictBodyModel):
-        tags: list[str] = Field(..., json_schema_extra=field_meta(item_type="str"))
+        tags: list[str]
 
     assert validation.collect_field_errors(_TagsModel, {"tags": ["a"]}) == []
     assert validation.collect_field_errors(_TagsModel, {"tags": [1]}) == [
@@ -818,7 +880,7 @@ def test_parse_query_restores_types() -> None:
     class _TypedQuery(StrictQueryModel):
         page: int
         full: bool
-        ids: list[int] = Field(..., json_schema_extra=field_meta(item_type="int"))
+        ids: list[int]
 
     with shared.app.test_request_context("/?page=2&full=true&ids=1&ids=2"):
         parsed, response = shared.parse_query(_TypedQuery)
@@ -1077,14 +1139,7 @@ def test_schema_defaults_return_independent_collections() -> None:
 
 def test_collect_field_errors_list_max_items_and_item_min() -> None:
     class _IndexesModel(StrictBodyModel):
-        indexes: list[int] = Field(
-            ...,
-            json_schema_extra=field_meta(
-                item_type="int",
-                item_min=0,
-                max_items=10,
-            ),
-        )
+        indexes: list[Annotated[int, Field(ge=0)]] = Field(..., max_length=10)
 
     assert (
         validation.collect_field_errors(
@@ -1239,12 +1294,9 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
         "include_authors",
         "exclude_authors",
     )
-    options_by_name = {
-        str(item["name"]): item
-        for item in api_info.model_to_options_fields(schemas.ArticlesGetQuery, "query")
-    }
+    props = schemas.ArticlesGetQuery.model_json_schema()["properties"]
     for field in filter_fields:
-        assert options_by_name[field].get("max_items") == 30
+        assert props[field].get("maxItems") == 30
 
     for field in filter_fields:
         for values in ([f"v{i}" for i in range(31)], ["dup"] * 31):
@@ -1369,33 +1421,16 @@ def test_require_auth_lock_user_rejects_concurrent_revocation(
 
 
 def test_list_fields_max_items_limits() -> None:
-    # Проверка, что max_items для requested_data, tags и списков PATCH /users/me
-    # отражён в OPTIONS-схемах.
-    expected_options = (
-        (
-            api_info.model_to_options_fields(schemas.UsersMeGetQuery, "query"),
-            "requested_data",
-            11,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.ArticlesDataGetQuery, "query"),
-            "requested_data",
-            8,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.CommentsItemGetQuery, "query"),
-            "requested_data",
-            6,
-        ),
-        (
-            api_info.model_to_options_fields(schemas.ArticlesPostRequest, "body"),
-            "tags",
-            30,
-        ),
+    # Проверка, что maxItems для requested_data и tags отражён в JSON Schema.
+    expected_limits = (
+        (schemas.UsersMeGetQuery, "requested_data", 11),
+        (schemas.ArticlesDataGetQuery, "requested_data", 8),
+        (schemas.CommentsItemGetQuery, "requested_data", 6),
+        (schemas.ArticlesPostRequest, "tags", 30),
     )
-    for schema_fields, field_name, expected_limit in expected_options:
-        options_by_name = {str(item["name"]): item for item in schema_fields}
-        assert options_by_name[field_name].get("max_items") == expected_limit
+    for model_cls, field_name, expected_limit in expected_limits:
+        props = model_cls.model_json_schema()["properties"]
+        assert props[field_name].get("maxItems") == expected_limit
 
     # Проверка, что превышение max_items для requested_data отклоняется с 422,
     # а ровно max_items элементов принимается.

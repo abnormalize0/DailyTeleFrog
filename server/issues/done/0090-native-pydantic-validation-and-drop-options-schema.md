@@ -26,3 +26,17 @@ date: 2026-12-08
 - Сохранён контракт RFC 9457 (`400 /errors/bad-request`, `422 /errors/validation` с `errors: [{"pointer", "detail"}]`), строгий режим без неявных приведений в JSON, запрет дубликатов скалярных query-параметров, защита от `NaN`/`Infinity`, NUL/суррогатов и глубокой вложенности, а также однократная сериализация `body`/`preview`.
 - Перегенерирован `server/openapi.json` (`make openapi`) с чистым JSON Schema 2020-12 без legacy-ключей `OPTIONS`; тесты (`test_openapi.py`, `test_cors.py`, `tests/helpers.py`) обновлены.
 - `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0090-native-pydantic-validation-and-drop-options-schema`
+- **Что сделано:**
+  - Удалены `src/api/api_info.py`, `src/api/tests/test_api_info.py`, `registry.contracts_by_path` и `field_meta`; `OPTIONS` обрабатывается стандартным Flask + `flask-cors` (пустое тело, без кастомного JSON).
+  - Все схемы в `src/api/schemas/` переведены на нативный Pydantic v2 (`Field(min_length=..., max_length=..., pattern=..., ge=...)`, `Literal`, `Annotated` + `BeforeValidator`/`AfterValidator`, `_StrictInputModel` с запретом `null`, NUL/суррогатов, `NaN`/`Infinity`, глубины > `MAX_JSON_DEPTH` и строгим приведением `Enum`); `make_json_object_validator` сохраняет однократную JSON-сериализацию `body`/`preview` через `ValidationInfo.context`.
+  - `src/api/validation.py` и `src/api/text_rules.py` очищены от параллельного валидатора; добавлен маппер `ValidationError -> RFC 9457` с поддержкой вложенных Pydantic-моделей (RFC 6901), `Enum` и `Literal` и сохранением прежних текстов `detail`.
+  - Перегенерирован `server/openapi.json` без legacy-ключей `OPTIONS` (доменные `max_bytes`/`not_blank` вынесены в стандартные расширения `x-max-bytes`/`x-not-blank`).
+  - `tests/helpers.py::check_endpoint_structure`, `tests/routes/test_articles.py`, `tests/routes/test_articles_data.py`, `tests/routes/test_cors.py`, `src/api/tests/test_shared.py`, `src/api/tests/test_openapi.py`, `src/api/tests/test_cors.py` и `quality/verify.sh` переведены на OpenAPI 3.1; добавлены unit-тесты `src/api/tests/test_native_pydantic_validation.py`.
+  - Создан ADR `decisions/0025-native-pydantic-and-drop-options-schema.md` (`supersedes: 0020`), `decisions/0020-contract-first-openapi.md` переведён в `superseded`, синхронизированы `AGENTS.md`, `README.md`, `dailytelefrog-new-api-method/SKILL.md`.
+- **Причины и решения:**
+  - В `Annotated[str, Field(...), BeforeValidator(...)]` `Field(...)` ставится перед `BeforeValidator`, чтобы ограничения `pattern`/`max_length` применялись к `str` и попадали в JSON Schema 2020-12, при этом `BeforeValidator` всё равно выполняется до них и сохраняет приоритет `not_blank` над `pattern`.
+  - Для элементов плоских списков примитивов (`/tags`, `/indexes`, `/requested_data`) сохранён `pointer` уровня поля ради 100% обратной совместимости с существующими e2e-тестами и клиентским контрактом, а для вложенных моделей используется полный RFC 6901 JSON Pointer (`/block/text`, `/blocks/1/text`).
+  - При появлении в будущих схемах полей `list[Enum]`, `list[dict/list]` без `StrictBodyModel` или скалярных `float` стоит учесть 3 `MINOR`-замечания из `issues/REJECT_LOG.md` (запись `0090`).

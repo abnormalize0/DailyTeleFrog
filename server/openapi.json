@@ -259,10 +259,10 @@
             "type": "integer"
           },
           "text": {
-            "max_bytes": 65535,
-            "not_blank": true,
             "title": "Text",
-            "type": "string"
+            "type": "string",
+            "x-max-bytes": 65535,
+            "x-not-blank": true
           }
         },
         "required": [
@@ -290,33 +290,7 @@
               ],
               "type": "string"
             },
-            "max_items": 8,
-            "structure": [
-              {
-                "name": "likes"
-              },
-              {
-                "name": "dislikes"
-              },
-              {
-                "name": "rating"
-              },
-              {
-                "name": "comments_count"
-              },
-              {
-                "name": "creation_date"
-              },
-              {
-                "name": "tags"
-              },
-              {
-                "name": "is_liked"
-              },
-              {
-                "name": "is_disliked"
-              }
-            ],
+            "maxItems": 8,
             "title": "Requested Data",
             "type": "array"
           }
@@ -335,7 +309,7 @@
             "items": {
               "type": "string"
             },
-            "max_items": 30,
+            "maxItems": 30,
             "title": "Exclude Authors",
             "type": "array"
           },
@@ -343,7 +317,7 @@
             "items": {
               "type": "string"
             },
-            "max_items": 30,
+            "maxItems": 30,
             "title": "Exclude Tags",
             "type": "array"
           },
@@ -351,7 +325,7 @@
             "items": {
               "type": "string"
             },
-            "max_items": 30,
+            "maxItems": 30,
             "title": "Include Authors",
             "type": "array"
           },
@@ -364,17 +338,16 @@
             "items": {
               "type": "string"
             },
-            "max_items": 30,
+            "maxItems": 30,
             "title": "Include Tags",
             "type": "array"
           },
           "indexes": {
-            "item_min": 0,
-            "item_type": "int",
             "items": {
+              "minimum": 0,
               "type": "integer"
             },
-            "max_items": 10,
+            "maxItems": 10,
             "title": "Indexes",
             "type": "array"
           },
@@ -387,10 +360,6 @@
             "type": "integer"
           },
           "sort_column": {
-            "allowed": [
-              "creation_date",
-              "rating"
-            ],
             "default": "creation_date",
             "enum": [
               "creation_date",
@@ -400,10 +369,6 @@
             "type": "string"
           },
           "sort_direction": {
-            "allowed": [
-              "descending",
-              "ascending"
-            ],
             "default": "descending",
             "enum": [
               "descending",
@@ -456,39 +421,36 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
-            "max_bytes": 16777215,
-            "not_blank": true,
             "title": "Body",
-            "type": "object"
+            "type": "object",
+            "x-max-bytes": 16777215,
+            "x-not-blank": true
           },
           "preview": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
-            "max_bytes": 65535,
             "title": "Preview",
-            "type": "object"
+            "type": "object",
+            "x-max-bytes": 65535
           },
           "tags": {
-            "item_max_length": 64,
-            "item_not_blank": true,
-            "item_pattern": "[^\\x00-\\x1f\\x7f]+",
-            "item_pattern_reason": "items must not contain control characters",
-            "item_type": "str",
             "items": {
-              "type": "string"
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string",
+              "x-not-blank": true
             },
-            "max_items": 30,
+            "maxItems": 30,
             "title": "Tags",
             "type": "array"
           },
           "title": {
             "maxLength": 512,
-            "not_blank": true,
-            "pattern": "[^\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Title",
-            "type": "string"
+            "type": "string",
+            "x-not-blank": true
           }
         },
         "required": [
@@ -755,27 +717,7 @@
               ],
               "type": "string"
             },
-            "max_items": 6,
-            "structure": [
-              {
-                "name": "likes"
-              },
-              {
-                "name": "dislikes"
-              },
-              {
-                "name": "rating"
-              },
-              {
-                "name": "creation_date"
-              },
-              {
-                "name": "is_liked"
-              },
-              {
-                "name": "is_disliked"
-              }
-            ],
+            "maxItems": 6,
             "title": "Requested Data",
             "type": "array"
           }
@@ -881,11 +823,10 @@
         "properties": {
           "tag": {
             "maxLength": 64,
-            "not_blank": true,
-            "pattern": "[^\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Tag",
-            "type": "string"
+            "type": "string",
+            "x-not-blank": true
           }
         },
         "required": [
@@ -1011,8 +952,7 @@
         "properties": {
           "email": {
             "maxLength": 255,
-            "pattern": "[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must be a valid email address",
+            "pattern": "^[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+$",
             "title": "Email",
             "type": "string"
           },
@@ -1049,42 +989,7 @@
               ],
               "type": "string"
             },
-            "max_items": 11,
-            "structure": [
-              {
-                "name": "nickname"
-              },
-              {
-                "name": "email"
-              },
-              {
-                "name": "name_history"
-              },
-              {
-                "name": "avatar"
-              },
-              {
-                "name": "sub_tags"
-              },
-              {
-                "name": "blocked_tags"
-              },
-              {
-                "name": "sub_users"
-              },
-              {
-                "name": "blocked_users"
-              },
-              {
-                "name": "description"
-              },
-              {
-                "name": "creation_date"
-              },
-              {
-                "name": "rating"
-              }
-            ],
+            "maxItems": 11,
             "title": "Requested Data",
             "type": "array"
           }
@@ -1123,23 +1028,21 @@
         "properties": {
           "avatar": {
             "maxLength": 4096,
-            "pattern": "[^\\x00-\\x1f\\x7f]*",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Avatar",
             "type": "string"
           },
           "description": {
-            "max_bytes": 65535,
             "title": "Description",
-            "type": "string"
+            "type": "string",
+            "x-max-bytes": 65535
           },
           "nickname": {
             "maxLength": 32,
-            "not_blank": true,
-            "pattern": "[^\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Nickname",
-            "type": "string"
+            "type": "string",
+            "x-not-blank": true
           }
         },
         "title": "UsersMePatchRequest",
@@ -1152,31 +1055,28 @@
           "avatar": {
             "default": "",
             "maxLength": 4096,
-            "pattern": "[^\\x00-\\x1f\\x7f]*",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Avatar",
             "type": "string"
           },
           "description": {
             "default": "",
-            "max_bytes": 65535,
             "title": "Description",
-            "type": "string"
+            "type": "string",
+            "x-max-bytes": 65535
           },
           "email": {
             "maxLength": 255,
-            "pattern": "[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must be a valid email address",
+            "pattern": "^[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+$",
             "title": "Email",
             "type": "string"
           },
           "nickname": {
             "maxLength": 32,
-            "not_blank": true,
-            "pattern": "[^\\x00-\\x1f\\x7f]+",
-            "pattern_reason": "must not contain control characters",
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Nickname",
-            "type": "string"
+            "type": "string",
+            "x-not-blank": true
           },
           "password": {
             "maxLength": 128,
@@ -1187,8 +1087,7 @@
           "username": {
             "maxLength": 32,
             "minLength": 3,
-            "pattern": "[a-z0-9_-]+",
-            "pattern_reason": "must contain only lowercase Latin letters, digits, _ and -",
+            "pattern": "^[a-z0-9_-]+$",
             "title": "Username",
             "type": "string"
           }
@@ -1292,12 +1191,11 @@
             "name": "indexes",
             "required": true,
             "schema": {
-              "item_min": 0,
-              "item_type": "int",
               "items": {
+                "minimum": 0,
                 "type": "integer"
               },
-              "max_items": 10,
+              "maxItems": 10,
               "title": "Indexes",
               "type": "array"
             },
@@ -1318,10 +1216,6 @@
             "name": "sort_column",
             "required": false,
             "schema": {
-              "allowed": [
-                "creation_date",
-                "rating"
-              ],
               "default": "creation_date",
               "enum": [
                 "creation_date",
@@ -1336,10 +1230,6 @@
             "name": "sort_direction",
             "required": false,
             "schema": {
-              "allowed": [
-                "descending",
-                "ascending"
-              ],
               "default": "descending",
               "enum": [
                 "descending",
@@ -1394,7 +1284,7 @@
               "items": {
                 "type": "string"
               },
-              "max_items": 30,
+              "maxItems": 30,
               "title": "Include Tags",
               "type": "array"
             },
@@ -1409,7 +1299,7 @@
               "items": {
                 "type": "string"
               },
-              "max_items": 30,
+              "maxItems": 30,
               "title": "Exclude Tags",
               "type": "array"
             },
@@ -1424,7 +1314,7 @@
               "items": {
                 "type": "string"
               },
-              "max_items": 30,
+              "maxItems": 30,
               "title": "Include Authors",
               "type": "array"
             },
@@ -1439,7 +1329,7 @@
               "items": {
                 "type": "string"
               },
-              "max_items": 30,
+              "maxItems": 30,
               "title": "Exclude Authors",
               "type": "array"
             },
@@ -1821,33 +1711,7 @@
                 ],
                 "type": "string"
               },
-              "max_items": 8,
-              "structure": [
-                {
-                  "name": "likes"
-                },
-                {
-                  "name": "dislikes"
-                },
-                {
-                  "name": "rating"
-                },
-                {
-                  "name": "comments_count"
-                },
-                {
-                  "name": "creation_date"
-                },
-                {
-                  "name": "tags"
-                },
-                {
-                  "name": "is_liked"
-                },
-                {
-                  "name": "is_disliked"
-                }
-              ],
+              "maxItems": 8,
               "title": "Requested Data",
               "type": "array"
             },
@@ -2486,27 +2350,7 @@
                 ],
                 "type": "string"
               },
-              "max_items": 6,
-              "structure": [
-                {
-                  "name": "likes"
-                },
-                {
-                  "name": "dislikes"
-                },
-                {
-                  "name": "rating"
-                },
-                {
-                  "name": "creation_date"
-                },
-                {
-                  "name": "is_liked"
-                },
-                {
-                  "name": "is_disliked"
-                }
-              ],
+              "maxItems": 6,
               "title": "Requested Data",
               "type": "array"
             },
@@ -2860,11 +2704,10 @@
             "required": true,
             "schema": {
               "maxLength": 64,
-              "not_blank": true,
-              "pattern": "[^\\x00-\\x1f\\x7f]+",
-              "pattern_reason": "must not contain control characters",
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
-              "type": "string"
+              "type": "string",
+              "x-not-blank": true
             }
           }
         ],
@@ -2912,11 +2755,10 @@
             "required": true,
             "schema": {
               "maxLength": 64,
-              "not_blank": true,
-              "pattern": "[^\\x00-\\x1f\\x7f]+",
-              "pattern_reason": "must not contain control characters",
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
-              "type": "string"
+              "type": "string",
+              "x-not-blank": true
             }
           }
         ],
@@ -2966,11 +2808,10 @@
             "required": true,
             "schema": {
               "maxLength": 64,
-              "not_blank": true,
-              "pattern": "[^\\x00-\\x1f\\x7f]+",
-              "pattern_reason": "must not contain control characters",
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
-              "type": "string"
+              "type": "string",
+              "x-not-blank": true
             }
           }
         ],
@@ -3018,11 +2859,10 @@
             "required": true,
             "schema": {
               "maxLength": 64,
-              "not_blank": true,
-              "pattern": "[^\\x00-\\x1f\\x7f]+",
-              "pattern_reason": "must not contain control characters",
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
-              "type": "string"
+              "type": "string",
+              "x-not-blank": true
             }
           }
         ],
@@ -3216,42 +3056,7 @@
                 ],
                 "type": "string"
               },
-              "max_items": 11,
-              "structure": [
-                {
-                  "name": "nickname"
-                },
-                {
-                  "name": "email"
-                },
-                {
-                  "name": "name_history"
-                },
-                {
-                  "name": "avatar"
-                },
-                {
-                  "name": "sub_tags"
-                },
-                {
-                  "name": "blocked_tags"
-                },
-                {
-                  "name": "sub_users"
-                },
-                {
-                  "name": "blocked_users"
-                },
-                {
-                  "name": "description"
-                },
-                {
-                  "name": "creation_date"
-                },
-                {
-                  "name": "rating"
-                }
-              ],
+              "maxItems": 11,
               "title": "Requested Data",
               "type": "array"
             },

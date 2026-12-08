@@ -4,10 +4,16 @@ fail-closed поведения по умолчанию при незаданно
 списка разрешённых origin из переменной окружения.
 """
 
+import importlib
+import re
+
 from flask import Flask
 from flask_cors import CORS
 
 from src.api import shared
+
+# Регистрируем все маршруты API на `shared.app`.
+importlib.import_module("src.api.api")
 
 
 def test_parse_cors_origins_empty_and_missing() -> None:
@@ -66,3 +72,41 @@ def test_cors_allows_only_configured_origins() -> None:
     # Проверяем, что точка в домене не работает как wildcard регулярного выражения.
     dot_bypass = client.get("/ping", headers={"Origin": "http://clientXtest"})
     assert "Access-Control-Allow-Origin" not in dot_bypass.headers
+
+
+def test_options_preflight_works_for_all_routes_without_custom_json() -> None:
+    """`OPTIONS` на всех маршрутах отдаёт пустое тело (без legacy JSON) и CORS."""
+    route_methods: dict[str, set[str]] = {}
+    for rule in shared.app.url_map.iter_rules():
+        if rule.endpoint == "static":
+            continue
+        assert rule.methods is not None
+        methods = rule.methods - {"HEAD", "OPTIONS"}
+        assert methods, rule.rule
+        route_methods.setdefault(rule.rule, set()).update(methods)
+
+    assert route_methods, "Маршруты API должны быть зарегистрированы"
+
+    origin = "http://client.test"
+    shared.configure_cors(origin)
+    try:
+        client = shared.app.test_client()
+        for rule_path, expected_methods in sorted(route_methods.items()):
+            url = re.sub(r"<[^>]+>", "1", rule_path)
+            for method in sorted(expected_methods):
+                response = client.options(
+                    url,
+                    headers={
+                        "Origin": origin,
+                        "Access-Control-Request-Method": method,
+                        "Access-Control-Request-Headers": "Authorization",
+                    },
+                )
+                assert response.status_code in (200, 204), (rule_path, method)
+                assert response.data == b"", (rule_path, method)
+                assert response.headers.get("Access-Control-Allow-Origin") == origin
+                assert method in response.headers.get(
+                    "Access-Control-Allow-Methods", ""
+                ), (rule_path, method, response.headers)
+    finally:
+        shared.configure_cors(None)

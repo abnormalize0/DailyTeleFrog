@@ -4,27 +4,27 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BeforeValidator, Field
 
 from .base import (
     AVATAR_MAX_LENGTH,
     AVATAR_PATTERN,
     EMAIL_MAX_LENGTH,
     EMAIL_PATTERN,
-    EMAIL_PATTERN_REASON,
     NICKNAME_MAX_LENGTH,
     NO_CONTROL_CHARS_PATTERN,
-    NO_CONTROL_CHARS_REASON,
     PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
     TEXT_MAX_BYTES,
     USERNAME_MAX_LENGTH,
     USERNAME_PATTERN,
-    USERNAME_PATTERN_REASON,
     ApiResponseModel,
     StrictBodyModel,
     StrictQueryModel,
-    field_meta,
+    make_max_bytes_validator,
+    make_not_blank_validator,
 )
 
 USER_DATA_FIELDS = [
@@ -41,6 +41,39 @@ USER_DATA_FIELDS = [
     "rating",
 ]
 
+UserDataField = Literal[
+    "nickname",
+    "email",
+    "name_history",
+    "avatar",
+    "sub_tags",
+    "blocked_tags",
+    "sub_users",
+    "blocked_users",
+    "description",
+    "creation_date",
+    "rating",
+]
+
+_NicknameStr = Annotated[
+    str,
+    Field(
+        max_length=NICKNAME_MAX_LENGTH,
+        pattern=NO_CONTROL_CHARS_PATTERN,
+        json_schema_extra={"x-not-blank": True},
+    ),
+    BeforeValidator(make_not_blank_validator(max_length=NICKNAME_MAX_LENGTH)),
+]
+_AvatarStr = Annotated[
+    str,
+    Field(max_length=AVATAR_MAX_LENGTH, pattern=AVATAR_PATTERN),
+]
+_DescriptionStr = Annotated[
+    str,
+    AfterValidator(make_max_bytes_validator(TEXT_MAX_BYTES)),
+    Field(json_schema_extra={"x-max-bytes": TEXT_MAX_BYTES}),
+]
+
 
 class UsersPostRequest(StrictBodyModel):
     """Тело запроса POST /users."""
@@ -49,45 +82,21 @@ class UsersPostRequest(StrictBodyModel):
         ...,
         min_length=3,
         max_length=USERNAME_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            pattern=USERNAME_PATTERN,
-            pattern_reason=USERNAME_PATTERN_REASON,
-        ),
+        pattern=USERNAME_PATTERN,
     )
-    nickname: str = Field(
-        ...,
-        max_length=NICKNAME_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            not_blank=True,
-            pattern=NO_CONTROL_CHARS_PATTERN,
-            pattern_reason=NO_CONTROL_CHARS_REASON,
-        ),
-    )
+    nickname: _NicknameStr
     email: str = Field(
         ...,
         max_length=EMAIL_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            pattern=EMAIL_PATTERN,
-            pattern_reason=EMAIL_PATTERN_REASON,
-        ),
+        pattern=EMAIL_PATTERN,
     )
     password: str = Field(
         ...,
         min_length=PASSWORD_MIN_LENGTH,
         max_length=PASSWORD_MAX_LENGTH,
     )
-    avatar: str = Field(
-        default="",
-        max_length=AVATAR_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            pattern=AVATAR_PATTERN,
-            pattern_reason=NO_CONTROL_CHARS_REASON,
-        ),
-    )
-    description: str = Field(
-        default="",
-        json_schema_extra=field_meta(max_bytes=TEXT_MAX_BYTES),
-    )
+    avatar: _AvatarStr = ""
+    description: _DescriptionStr = ""
 
 
 class UserCreateResponse(ApiResponseModel):
@@ -99,12 +108,9 @@ class UserCreateResponse(ApiResponseModel):
 class UsersMeGetQuery(StrictQueryModel):
     """Query-параметры GET /users/me."""
 
-    requested_data: list[str] = Field(
+    requested_data: list[UserDataField] = Field(
         ...,
-        json_schema_extra=field_meta(
-            structure=USER_DATA_FIELDS,
-            max_items=len(USER_DATA_FIELDS),
-        ),
+        max_length=len(USER_DATA_FIELDS),
     )
 
 
@@ -131,27 +137,9 @@ class UserMeDataResponse(ApiResponseModel):
 class UsersMePatchRequest(StrictBodyModel):
     """Тело запроса PATCH /users/me."""
 
-    nickname: str | None = Field(
-        default=None,
-        max_length=NICKNAME_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            not_blank=True,
-            pattern=NO_CONTROL_CHARS_PATTERN,
-            pattern_reason=NO_CONTROL_CHARS_REASON,
-        ),
-    )
-    avatar: str | None = Field(
-        default=None,
-        max_length=AVATAR_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            pattern=AVATAR_PATTERN,
-            pattern_reason=NO_CONTROL_CHARS_REASON,
-        ),
-    )
-    description: str | None = Field(
-        default=None,
-        json_schema_extra=field_meta(max_bytes=TEXT_MAX_BYTES),
-    )
+    nickname: _NicknameStr | None = None
+    avatar: _AvatarStr | None = None
+    description: _DescriptionStr | None = None
 
 
 class UsersMeDeleteRequest(StrictBodyModel):
@@ -167,10 +155,7 @@ class UsersMeEmailPutRequest(StrictBodyModel):
     email: str = Field(
         ...,
         max_length=EMAIL_MAX_LENGTH,
-        json_schema_extra=field_meta(
-            pattern=EMAIL_PATTERN,
-            pattern_reason=EMAIL_PATTERN_REASON,
-        ),
+        pattern=EMAIL_PATTERN,
     )
 
 

@@ -231,19 +231,21 @@ def test_articles_get(add_user, add_article, like_article) -> None:
     like_article(article_3, access_token2)
     like_article(article_3, liker_token)
 
-    # Проверка, что допустимые значения sort_column и sort_direction отдаются в OPTIONS.
-    get_schema = {
-        field["name"]: field
-        for field in requests.options(
-            LOCALHOST + ENDPOINT, timeout=REQUEST_TIMEOUT_S
-        ).json()["get"]
+    # Проверка, что допустимые значения sort_column и sort_direction отдаются в OpenAPI.
+    openapi_spec = requests.get(
+        f"{LOCALHOST}/openapi.json", timeout=REQUEST_TIMEOUT_S
+    ).json()
+    get_params = {
+        param["name"]: param["schema"]
+        for param in openapi_spec["paths"]["/articles"]["get"]["parameters"]
+        if param["in"] == "query"
     }
-    assert get_schema["sort_column"]["allowed"] == ["creation_date", "rating"]
-    assert get_schema["sort_direction"]["allowed"] == ["descending", "ascending"]
+    assert get_params["sort_column"]["enum"] == ["creation_date", "rating"]
+    assert get_params["sort_direction"]["enum"] == ["descending", "ascending"]
 
-    # Проверка, что ограничения indexes (item_min и max_items) отдаются в OPTIONS.
-    assert get_schema["indexes"]["item_min"] == 0
-    assert get_schema["indexes"]["max_items"] == 10
+    # Проверка, что ограничения indexes (minimum и maxItems) отдаются в OpenAPI.
+    assert get_params["indexes"]["items"]["minimum"] == 0
+    assert get_params["indexes"]["maxItems"] == 10
 
     # Проверка, что отрицательные indexes отклоняются с 422 до обращения к БД
     # (даже с невалидным токеном возвращается 422, а не 401).
@@ -566,15 +568,17 @@ def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
         "exclude_authors",
     )
 
-    # Проверка, что ограничение max_items для фильтров отдаётся в OPTIONS.
-    get_schema = {
-        field["name"]: field
-        for field in requests.options(
-            LOCALHOST + ENDPOINT, timeout=REQUEST_TIMEOUT_S
-        ).json()["get"]
+    # Проверка, что ограничение maxItems для фильтров отдаётся в OpenAPI.
+    openapi_spec = requests.get(
+        f"{LOCALHOST}/openapi.json", timeout=REQUEST_TIMEOUT_S
+    ).json()
+    get_params = {
+        param["name"]: param["schema"]
+        for param in openapi_spec["paths"]["/articles"]["get"]["parameters"]
+        if param["in"] == "query"
     }
     for field in filter_fields:
-        assert get_schema[field]["max_items"] == 30
+        assert get_params[field]["maxItems"] == 30
 
     # Проверка, что более 30 элементов (уникальных или с повторами) отклоняются с 422.
     for field in filter_fields:

@@ -41,11 +41,18 @@ def test_articles_data_get(add_user, add_article) -> None:
         assert field in data
     assert sorted(data["tags"]) == ["tag1", "tag2"]
 
-    # Проверка, что OPTIONS /articles/{id}/data включает "tags" в допустимые поля.
-    options_answer = requests.options(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
-    assert_ok(options_answer)
-    requested_data_schema = options_answer.json()["get"][0]
-    assert {"name": "tags"} in requested_data_schema["structure"]
+    # Проверка, что OpenAPI /articles/{article_id}/data содержит "tags".
+    openapi_answer = requests.get(
+        f"{LOCALHOST}/openapi.json", timeout=REQUEST_TIMEOUT_S
+    )
+    assert_ok(openapi_answer)
+    params = openapi_answer.json()["paths"]["/articles/{article_id}/data"]["get"][
+        "parameters"
+    ]
+    requested_data_schema = next(
+        param["schema"] for param in params if param["name"] == "requested_data"
+    )
+    assert "tags" in requested_data_schema["items"]["enum"]
 
     # Проверка, что одиночный запрос requested_data=tags возвращает только поле tags.
     answer = requests.get(

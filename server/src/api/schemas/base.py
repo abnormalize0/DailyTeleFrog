@@ -1,17 +1,37 @@
 """
-Базовые типы, конфигурация Pydantic-моделей и общие правила ограничений для
-контрактов REST API (единый источник правды для валидации, OpenAPI и OPTIONS).
+Базовые типы, конфигурация Pydantic-моделей и нативные валидаторы доменных
+ограничений REST API (единый источник правды для валидации и OpenAPI 3.1).
+См. decisions/0025-native-pydantic-and-drop-options-schema.md.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from enum import Enum
+import types
+from typing import Annotated, Protocol, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, JsonValue, PrivateAttr
-from pydantic.config import JsonDict
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PrivateAttr,
+    field_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from ...db import scheme
 from ...db.article import SerializedJson
+from ..text_rules import (
+    MAX_JSON_DEPTH,
+    contains_non_finite_float,
+    exceeds_max_depth,
+    is_blank,
+    is_valid_text,
+    serialize_valid_json,
+)
 
 JsonObject = dict[str, JsonValue]
 
@@ -22,7 +42,9 @@ TEXT_MAX_BYTES = 65_535
 ARTICLE_BODY_MAX_BYTES = 16_777_215
 
 # Однострочные поля не должны принимать ASCII-управляющие символы (\x00-\x1f, \x7f).
-NO_CONTROL_CHARS_PATTERN = "[^\\x00-\\x1f\\x7f]+"
+# Якоря `^...$` обязательны: `Field(pattern=...)` в Pydantic v2 и JSON Schema
+# проверяет совпадение по подстроке (`search`), а не `fullmatch`.
+NO_CONTROL_CHARS_PATTERN = r"^[^\x00-\x1f\x7f]+$"
 NO_CONTROL_CHARS_REASON = "must not contain control characters"
 
 
@@ -42,22 +64,246 @@ AVATAR_MAX_LENGTH = _col_length(scheme.User.avatar)
 ARTICLE_TITLE_MAX_LENGTH = _col_length(scheme.Article.title)
 TAG_MAX_LENGTH = _col_length(scheme.ArticleTag.tag_name)
 
-USERNAME_PATTERN = "[a-z0-9_-]+"
+USERNAME_PATTERN = r"^[a-z0-9_-]+$"
 USERNAME_PATTERN_REASON = "must contain only lowercase Latin letters, digits, _ and -"
-EMAIL_PATTERN = (
-    "[^@\\s\\x00-\\x1f\\x7f]+@[^@\\s\\x00-\\x1f\\x7f]+\\.[^@\\s\\x00-\\x1f\\x7f]+"
-)
+EMAIL_PATTERN = r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$"
 EMAIL_PATTERN_REASON = "must be a valid email address"
-AVATAR_PATTERN = "[^\\x00-\\x1f\\x7f]*"
-TAG_ITEM_PATTERN_REASON = "items must not contain control characters"
+AVATAR_PATTERN = r"^[^\x00-\x1f\x7f]*$"
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 
+# Таблица человекочитаемых причин для `string_pattern_mismatch` в `validation.py`,
+# чтобы не загрязнять `openapi.json` нестандартным ключом `pattern_reason`.
+PATTERN_REASONS: dict[str, str] = {
+    USERNAME_PATTERN: USERNAME_PATTERN_REASON,
+    EMAIL_PATTERN: EMAIL_PATTERN_REASON,
+    NO_CONTROL_CHARS_PATTERN: NO_CONTROL_CHARS_REASON,
+    AVATAR_PATTERN: NO_CONTROL_CHARS_REASON,
+}
 
-class StrictBodyModel(BaseModel):
-    """Базовая модель JSON-тела запроса: строгие типы и запрет лишних полей."""
+
+def make_not_blank_validator(
+    *,
+    max_length: int | None = None,
+    item_level: bool = False,
+) -> Callable[[object], object]:
+    """Создаёт `BeforeValidator`, запрещающий пустые и невидимые строки.
+
+    Выполняется до `Field(pattern=...)`, чтобы строка из пробелов/переводов
+    строки (`BLANK_TEXT`) давала `"must not be blank"`, а не ошибку паттерна,
+    при этом сохраняя приоритет проверки типа, UTF-8/NUL и `max_length`.
+    """
+
+    def _validate(value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        if not is_valid_text(value):
+            raise ValueError("must be valid Unicode text")
+        if max_length is not None and len(value) > max_length:
+            return value
+        if is_blank(value):
+            raise ValueError(
+                "items must not be blank" if item_level else "must not be blank"
+            )
+        return value
+
+    return _validate
+
+
+def make_max_bytes_validator(max_bytes: int) -> Callable[[str], str]:
+    """Создаёт `AfterValidator`, проверяющий размер строки в UTF-8 байтах."""
+
+    def _validate(value: str) -> str:
+        if len(value.encode("utf8")) > max_bytes:
+            raise ValueError(f"must be at most {max_bytes} bytes")
+        return value
+
+    return _validate
+
+
+class _ValidationInfo(Protocol):
+    """Минимальный протокол `pydantic.ValidationInfo` без явного `Any`."""
+
+    @property
+    def field_name(self) -> str | None:
+        """Имя валидируемого поля модели."""
+
+    @property
+    def context(self) -> object:
+        """Пользовательский контекст валидации."""
+
+
+def make_json_object_validator(
+    *,
+    not_blank: bool = False,
+    max_bytes: int | None = None,
+) -> BeforeValidator:
+    """Создаёт `BeforeValidator` для `dict`-полей с однократной JSON-сериализацией.
+
+    Выполняется до рекурсивного разбора `JsonValue`, защищая `pydantic_core`
+    от `RecursionError`, проверяет `NaN`/`Infinity`, NUL/суррогаты, `not_blank`
+    и `max_bytes`, и при передаче `context={"serialized_json": ...}` сохраняет
+    готовый `SerializedJson`, чтобы не повторять `json.dumps` при записи в БД.
+    """
+
+    def _validate(value: object, info: _ValidationInfo) -> object:
+        if not isinstance(value, dict):
+            return value
+        if exceeds_max_depth(value):
+            raise ValueError(f"must not exceed {MAX_JSON_DEPTH} nesting levels")
+        if contains_non_finite_float(value):
+            raise ValueError("must not contain NaN or Infinity")
+        serialized_result = serialize_valid_json(value)
+        if serialized_result is None:
+            raise ValueError("must be valid Unicode text")
+        serialized_str, byte_size = serialized_result
+        if not_blank and not value:
+            raise ValueError("must not be blank")
+        if max_bytes is not None and byte_size > max_bytes:
+            raise ValueError(f"must be at most {max_bytes} bytes")
+        if isinstance(info.context, dict) and info.field_name:
+            bucket = info.context.get("serialized_json")
+            if isinstance(bucket, dict):
+                bucket[info.field_name] = SerializedJson(serialized_str)
+        return value
+
+    return BeforeValidator(_validate)
+
+
+# Переиспользуемые типы тега: для элементов списка (`POST /articles`) и для
+# скалярного query-параметра (`/tags/subscription`, `/tags/blacklist`).
+# `Field(...)` стоит перед `BeforeValidator`, чтобы ограничения (`max_length`,
+# `pattern`) применялись непосредственно к `str` и попадали в JSON Schema, при
+# этом `BeforeValidator` всё равно выполняется до них.
+TagItem = Annotated[
+    str,
+    Field(
+        max_length=TAG_MAX_LENGTH,
+        pattern=NO_CONTROL_CHARS_PATTERN,
+        json_schema_extra={"x-not-blank": True},
+    ),
+    BeforeValidator(
+        make_not_blank_validator(max_length=TAG_MAX_LENGTH, item_level=True)
+    ),
+]
+TagScalar = Annotated[
+    str,
+    Field(
+        max_length=TAG_MAX_LENGTH,
+        pattern=NO_CONTROL_CHARS_PATTERN,
+        json_schema_extra={"x-not-blank": True},
+    ),
+    BeforeValidator(
+        make_not_blank_validator(max_length=TAG_MAX_LENGTH, item_level=False)
+    ),
+]
+
+
+def _unwrap_field_type(ann: object) -> object:
+    """Снимает обёртки `Optional` и `Annotated` для проверки `Enum` в strict-режиме."""
+    current = ann
+    while True:
+        origin = get_origin(current)
+        if origin is Annotated:
+            args = get_args(current)
+            if args:
+                current = args[0]
+                continue
+        if origin in (Union, types.UnionType):
+            non_none = [arg for arg in get_args(current) if arg is not type(None)]
+            if len(non_none) == 1:
+                current = non_none[0]
+                continue
+        return current
+
+
+def _coerce_strict_enum(value: object, enum_cls: type[Enum]) -> object:
+    """Приводит примитив точного типа к `Enum` в `strict=True` без неявных кастов."""
+    if isinstance(value, enum_cls):
+        return value
+    if any(type(value) is type(member.value) for member in enum_cls):
+        try:
+            return enum_cls(value)
+        except ValueError:
+            raise PydanticCustomError("enum", "invalid enum value") from None
+    return value
+
+
+class _StrictInputModel(BaseModel):
+    """Общая база входных моделей API: строгие типы, запрет `null`, NUL и NaN."""
 
     model_config = ConfigDict(strict=True, extra="forbid", populate_by_name=True)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _validate_input_invariants(cls, value: object, info: _ValidationInfo) -> object:
+        """Проверяет базовые инварианты на входе любого поля до разбора типов.
+
+        При `validate_default=False` (по умолчанию в Pydantic v2) срабатывает
+        только для реально переданных ключей, поэтому явный `null` отвергается,
+        а опущенные опциональные поля спокойно получают `default=None`.
+        """
+        if value is None:
+            raise PydanticCustomError("null_not_allowed", "null is not allowed")
+        if isinstance(value, str):
+            if not is_valid_text(value):
+                raise ValueError("must be valid Unicode text")
+        elif isinstance(value, list):
+            if exceeds_max_depth(value):
+                raise ValueError(f"must not exceed {MAX_JSON_DEPTH} nesting levels")
+            if contains_non_finite_float(value):
+                raise ValueError("must not contain NaN or Infinity")
+            if any(isinstance(item, str) and not is_valid_text(item) for item in value):
+                raise ValueError("must be valid Unicode text")
+        elif isinstance(value, dict):
+            if exceeds_max_depth(value):
+                raise ValueError(f"must not exceed {MAX_JSON_DEPTH} nesting levels")
+            if contains_non_finite_float(value):
+                raise ValueError("must not contain NaN or Infinity")
+
+        # В Pydantic v2 `strict=True` в `model_validate(dict)` требует экземпляр
+        # `Enum`, а не его строковое/числовое значение из JSON/query. Приводим
+        # только при точном совпадении примитивного типа (без неявных кастов).
+        field_info = cls.model_fields.get(info.field_name or "")
+        if field_info is not None:
+            target = _unwrap_field_type(field_info.annotation)
+            if isinstance(target, type) and issubclass(target, Enum):
+                return _coerce_strict_enum(value, target)
+            if get_origin(target) is list and isinstance(value, list):
+                item_args = get_args(target)
+                item_target = _unwrap_field_type(item_args[0]) if item_args else object
+                if isinstance(item_target, type) and issubclass(item_target, Enum):
+                    return [_coerce_strict_enum(item, item_target) for item in value]
+        return value
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _validate_plain_dict_unicode(
+        cls, value: object, info: _ValidationInfo
+    ) -> object:
+        """Гарантирует проверку UTF-8/NUL для произвольных `dict`-полей без
+        `make_json_object_validator`, не сериализуя повторно уже проверенные поля.
+        """
+        if not isinstance(value, dict):
+            return value
+        bucket: dict[str, SerializedJson] | None = None
+        if isinstance(info.context, dict):
+            raw_bucket = info.context.get("serialized_json")
+            if isinstance(raw_bucket, dict):
+                bucket = raw_bucket
+        if bucket is not None and info.field_name and info.field_name in bucket:
+            return value
+        serialized_result = serialize_valid_json(value)
+        if serialized_result is None:
+            raise ValueError("must be valid Unicode text")
+        if bucket is not None and info.field_name:
+            bucket[info.field_name] = SerializedJson(serialized_result[0])
+        return value
+
+
+class StrictBodyModel(_StrictInputModel):
+    """Базовая модель JSON-тела запроса: строгие типы и запрет лишних полей."""
+
     # Храним уже сериализованные при валидации dict-поля (например, body/preview),
     # чтобы не повторять json.dumps при записи в БД. PrivateAttr не влияет на
     # JSON Schema / OpenAPI и extra="forbid".
@@ -76,59 +322,11 @@ class StrictBodyModel(BaseModel):
         return self._serialized_json_fields.get(field_name)
 
 
-class StrictQueryModel(BaseModel):
+class StrictQueryModel(_StrictInputModel):
     """Базовая модель query-параметров: строгие типы и запрет лишних полей."""
-
-    model_config = ConfigDict(strict=True, extra="forbid", populate_by_name=True)
 
 
 class ApiResponseModel(BaseModel):
     """Базовая модель успешного JSON-ответа API."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-
-def field_meta(
-    *,
-    not_blank: bool = False,
-    max_bytes: int | None = None,
-    pattern: str | None = None,
-    pattern_reason: str | None = None,
-    item_type: str | None = None,
-    item_min: int | None = None,
-    item_max_length: int | None = None,
-    item_not_blank: bool = False,
-    item_pattern: str | None = None,
-    item_pattern_reason: str | None = None,
-    max_items: int | None = None,
-    allowed: list[str] | None = None,
-    structure: list[str] | None = None,
-) -> JsonDict:
-    """Собирает json_schema_extra для метаданных валидации, OpenAPI и OPTIONS."""
-    raw: JsonDict = {
-        "not_blank": True if not_blank else None,
-        "max_bytes": max_bytes,
-        "pattern": pattern,
-        "pattern_reason": pattern_reason,
-        "item_type": item_type,
-        "item_min": item_min,
-        "item_max_length": item_max_length,
-        "item_not_blank": True if item_not_blank else None,
-        "item_pattern": item_pattern,
-        "item_pattern_reason": item_pattern_reason,
-        "max_items": max_items,
-        "allowed": list(allowed) if allowed is not None else None,
-        "structure": (
-            [{"name": name} for name in structure] if structure is not None else None
-        ),
-    }
-    return {key: val for key, val in raw.items() if val is not None}
-
-
-TAG_ITEM_EXTRA = field_meta(
-    item_type="str",
-    item_max_length=TAG_MAX_LENGTH,
-    item_not_blank=True,
-    item_pattern=NO_CONTROL_CHARS_PATTERN,
-    item_pattern_reason=TAG_ITEM_PATTERN_REASON,
-)

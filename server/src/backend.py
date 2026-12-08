@@ -404,7 +404,10 @@ def add_comment(
 
 
 def get_comment_data(
-    session: Session, comment_id: int, username: str | None, requested_data: list[str]
+    session: Session,
+    comment_id: int,
+    username: str | None,
+    requested_data: Sequence[str],
 ) -> _StatusDict:
     """Собирает выбранные поля данных о комментарии.
 
@@ -449,7 +452,10 @@ def get_comment_data(
 
 
 def get_article_data(
-    session: Session, article_id: int, username: str | None, requested_data: list[str]
+    session: Session,
+    article_id: int,
+    username: str | None,
+    requested_data: Sequence[str],
 ) -> _StatusDict:
     """Собирает выбранные поля данных о статье.
 
@@ -505,7 +511,7 @@ def get_article_data(
 
 
 def get_user_data(
-    session: Session, username: str, requested_data: list[str]
+    session: Session, username: str, requested_data: Sequence[str]
 ) -> _StatusDict:
     """Собирает выбранные поля данных о пользователе.
 

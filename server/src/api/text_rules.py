@@ -1,15 +1,13 @@
 """
 Утилиты проверки текстовых инвариантов (UTF-8 без суррогатов, запрет NUL,
-проверка на видимые символы, подсчёт размера в байтах) и построения ошибок
-неизвестных полей/лишних контейнеров.
+проверка на видимые символы, лимит глубины JSON, запрет non-finite float)
+и построения ошибок неизвестных полей/лишних контейнеров.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import json
 import math
-import re
 import unicodedata
 
 from flask import request
@@ -141,14 +139,15 @@ def is_blank(value: object) -> bool:
     )
 
 
-def unknown_field_error(key: str) -> dict[str, str]:
+def unknown_field_error(key: str, *, prefix: str = "") -> dict[str, str]:
     """Строит ошибку валидации для неизвестного поля запроса."""
     if not is_valid_text(key):
         return {
             "pointer": "",
             "detail": "unknown field name must be valid Unicode text",
         }
-    return {"pointer": f"/{key}", "detail": "unknown field"}
+    escaped = key.replace("~", "~0").replace("/", "~1")
+    return {"pointer": f"{prefix}/{escaped}", "detail": "unknown field"}
 
 
 def unknown_query_errors() -> list[dict[str, str]]:
@@ -167,85 +166,3 @@ def unexpected_body_errors() -> list[dict[str, str]]:
     if isinstance(body, dict) and body:
         return [unknown_field_error(str(key)) for key in body]
     return [{"pointer": "", "detail": "request body is not allowed"}]
-
-
-def _check_string_and_bytes(
-    value: object,
-    extra: Mapping[str, object],
-    min_len: int | None,
-    max_len: int | None,
-    *,
-    byte_size: int | None = None,
-) -> str | None:
-    """Проверяет ограничения длины, пустоты, шаблона и размера в байтах."""
-    if (
-        max_len is not None
-        and isinstance(value, str | list | dict)
-        and len(value) > max_len
-    ):
-        return f"must be at most {max_len} characters"
-    if (
-        min_len is not None
-        and isinstance(value, str | list | dict)
-        and len(value) < min_len
-    ):
-        return f"must be at least {min_len} characters"
-    if extra.get("not_blank") and is_blank(value):
-        return "must not be blank"
-    pattern = extra.get("pattern")
-    if (
-        isinstance(pattern, str)
-        and isinstance(value, str)
-        and not re.fullmatch(pattern, value)
-    ):
-        reason = extra.get("pattern_reason")
-        return str(reason) if reason else "invalid format"
-    max_bytes = extra.get("max_bytes")
-    if isinstance(max_bytes, int):
-        actual_bytes = byte_size if byte_size is not None else stored_size(value)
-        if actual_bytes > max_bytes:
-            return f"must be at most {max_bytes} bytes"
-    return None
-
-
-def _check_list_limits(value: object, extra: Mapping[str, object]) -> str | None:
-    """Проверяет ограничения списочных полей (max_items, item_min, item_max_length)."""
-    if not isinstance(value, list):
-        return None
-    if extra.get("item_not_blank") and any(is_blank(item) for item in value):
-        return "items must not be blank"
-    max_items = extra.get("max_items")
-    if isinstance(max_items, int) and len(value) > max_items:
-        return f"must contain at most {max_items} items"
-    item_min = extra.get("item_min")
-    if isinstance(item_min, int) and any(
-        isinstance(item, int) and item < item_min for item in value
-    ):
-        return f"items must be at least {item_min}"
-    item_max_len = extra.get("item_max_length")
-    if isinstance(item_max_len, int) and any(
-        isinstance(item, str) and len(item) > item_max_len for item in value
-    ):
-        return f"items must be at most {item_max_len} characters"
-    item_pattern = extra.get("item_pattern")
-    if isinstance(item_pattern, str) and any(
-        isinstance(item, str) and not re.fullmatch(item_pattern, item) for item in value
-    ):
-        reason = extra.get("item_pattern_reason")
-        return str(reason) if reason else "invalid item format"
-    return None
-
-
-def check_field_limits(
-    value: object,
-    extra: Mapping[str, object],
-    min_len: int | None = None,
-    max_len: int | None = None,
-    *,
-    byte_size: int | None = None,
-) -> str | None:
-    """Проверяет все ограничения на значение поля, тип которого уже проверен."""
-    err = _check_string_and_bytes(value, extra, min_len, max_len, byte_size=byte_size)
-    if err is not None:
-        return err
-    return _check_list_limits(value, extra)

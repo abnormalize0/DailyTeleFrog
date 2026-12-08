@@ -36,7 +36,7 @@
 16. [0091](0091-reproducible-env-pinned-versions-and-db-bootstrap.md) — зафиксировать и выровнять версии всех зависимостей/утилит и сделать поднятие БД и окружения с нуля (`init-db`, `make run`, `/health`).
 17. [0089](0089-auth-fields-max-length.md) — добавить защитные ограничения `max_length` на поля auth и паролей при глобальном лимите `MAX_CONTENT_LENGTH = 20 MB`.
 18. [0085](0085-tag-edge-whitespace-validation.md) — запретить или нормализовать крайние пробелы в тегах.
-19. [0090](0090-native-pydantic-validation-and-drop-options-schema.md) — удалить legacy-схемы `OPTIONS` и перевести валидацию API на нативный Pydantic v2 *(до ревизии контрактов и новых фич)*.
+19. ~~[0090](done/0090-native-pydantic-validation-and-drop-options-schema.md) — удалить legacy-схемы `OPTIONS` и перевести валидацию API на нативный Pydantic v2 *(до ревизии контрактов и новых фич)*.~~
 20. [0084](0084-comment-author-preview-and-soft-delete.md) — отдавать `author_preview` в комментариях `GET /articles/{id}` со скрытием удалённых авторов и обновить `decisions/0005`.
 21. [0083](0083-articles-feed-filters-and-pagination.md) — расцепить фильтры дат/рейтинга от `sort_column`, убрать тихий игнор `include_nonsub=false` для гостей и пересмотреть пагинацию `GET /articles`.
 22. [0088](0088-comment-resource-get-contract.md) — привести `GET /comments/{id}` в соответствие с `Location: /comments/{id}` и симметрией `/articles/{id}`.

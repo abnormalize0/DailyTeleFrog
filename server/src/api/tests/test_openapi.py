@@ -549,9 +549,11 @@ def test_rewrite_defs_refs_normalizes_nested_defs() -> None:
                 "type": "object",
                 "properties": {
                     "sort": {
-                        "anyOf": [{"type": "string"}, {"type": "null"}],
+                        "anyOf": [
+                            {"type": "string", "enum": ["asc", "desc"]},
+                            {"type": "null"},
+                        ],
                         "default": None,
-                        "allowed": ["asc", "desc"],
                     }
                 },
             }
@@ -564,7 +566,6 @@ def test_rewrite_defs_refs_normalizes_nested_defs() -> None:
     assert filter_def["properties"] == {
         "sort": {
             "type": "string",
-            "allowed": ["asc", "desc"],
             "enum": ["asc", "desc"],
         }
     }

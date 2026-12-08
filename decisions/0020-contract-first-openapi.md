@@ -1,14 +1,14 @@
 ---
 id: 0020
 title: Contract-First REST API — типизированные схемы Pydantic v2 и автогенерация OpenAPI 3.1
-status: accepted
-implementation: done
+status: superseded
+implementation: n/a
 scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/schemas/, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/api_info.py, server/src/api/shared.py, server/src/api/routes/, server/openapi.json, server/src/api/tests/test_openapi.py, server/tests/routes/test_openapi.py]
 date: 2026-11-30
-updated: 2026-12-01
-superseded_by:
+updated: 2026-12-08
+superseded_by: 0025
 supersedes:
 ---
 

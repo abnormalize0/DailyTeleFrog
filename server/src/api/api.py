@@ -20,7 +20,7 @@ username в теле запроса. Внутри слоёв backend/db неав
 данные, ошибка отдаётся в формате Problem Details (см. api/errors.py и
 request_status.py).
 5. Последовательность API методов должна быть одинаковой для файла метода,
-документации, тестов и запросов OPTIONS.
+документации и тестов.
 6. Каждый запрос должен быть декорирован в строгом порядке:
 `@app.route(...)` → `@log_request` → `@log.timer(config.log_server_api)` → `@safe_api`.
 `@safe_api` стоит внутри, чтобы при необработанном исключении он превратил сбой в
@@ -36,10 +36,8 @@ request_status.py).
 автоматически через импорт пакета routes ниже.
 """
 
-from . import api_info, routes, shared
+from . import routes
 
 # Явный реэкспорт `routes` сохраняет side-effect импорт маршрутов видимым для
 # статических AST-проверок (`cycle_check.py`, `import-linter`) без директив подавления.
 __all__ = ["routes"]
-
-api_info.register_options_routes(shared.app)

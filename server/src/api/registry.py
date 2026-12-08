@@ -51,11 +51,3 @@ def register_contract(contract: RouteContract) -> RouteContract:
 def get_contracts() -> tuple[RouteContract, ...]:
     """Возвращает все зарегистрированные контракты в порядке регистрации."""
     return tuple(_CONTRACTS)
-
-
-def contracts_by_path() -> dict[str, list[RouteContract]]:
-    """Группирует зарегистрированные контракты по Flask-пути."""
-    grouped: dict[str, list[RouteContract]] = {}
-    for contract in _CONTRACTS:
-        grouped.setdefault(contract.path, []).append(contract)
-    return grouped

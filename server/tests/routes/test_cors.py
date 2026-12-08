@@ -31,6 +31,8 @@ def test_cors_allowed_origin_receives_header() -> None:
         },
         timeout=REQUEST_TIMEOUT_S,
     )
+    assert preflight_response.status_code in (200, 204)
+    assert preflight_response.content == b""
     assert (
         preflight_response.headers.get("Access-Control-Allow-Origin") == ALLOWED_ORIGIN
     )

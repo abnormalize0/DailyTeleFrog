@@ -1,7 +1,8 @@
 """
 Этот файл служит для хранения общего для всех API-методов: Flask-приложения
 `app`, инициализации Engine БД, хелперов авторизации и делегирования разбора
-запросов в единый модуль `validation.py` (см. decisions/0020-contract-first-openapi.md).
+запросов в единый модуль `validation.py`
+(см. decisions/0025-native-pydantic-and-drop-options-schema.md).
 """
 
 from __future__ import annotations

@@ -31,7 +31,7 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 Каждый новый метод добавляется сразу в:
 1. `server/src/api/schemas/<ресурс>.py`: Pydantic-схемы запроса и ответа (если у метода есть параметры или JSON-ответ);
 2. `server/src/api/routes/<ресурс>.py`: регистрация `RouteContract` и сам метод (новый файл, если для этого пути его ещё нет);
-3. `server/openapi.json`: обновляется командой `make openapi` (ответы `OPTIONS` в `api_info.py` генерируются автоматически);
+3. `server/openapi.json`: обновляется командой `make openapi`;
 4. `server/tests/routes/test_<ресурс>.py`: свой отдельный e2e-тест (тот же `<ресурс>`, что и в п.2, но с обязательным для pytest префиксом `test_` в имени файла);
 5. `server/src/backend.py` и/или `server/src/db/*.py`: при необходимости.
 

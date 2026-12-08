@@ -1,27 +1,27 @@
 """
 Единая точка разбора и валидации входных данных REST API (Parse, don't validate)
-на базе Pydantic v2 с точным маппингом ошибок в формат RFC 9457 Problem Details.
+на базе нативного Pydantic v2 с маппингом `ValidationError` в RFC 9457 Problem
+Details. См. decisions/0025-native-pydantic-and-drop-options-schema.md.
 """
 
 from __future__ import annotations
 
-from typing import TypeVar, get_args
+from enum import Enum
+import types
+from typing import Annotated, Literal, TypeVar, Union, get_args, get_origin
 
 from flask import Response, request
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
+from pydantic_core import ErrorDetails
 
 from .. import request_status
 from ..db.article import SerializedJson
 from .errors import problem_response
-from .schemas.base import StrictBodyModel
+from .schemas.base import PATTERN_REASONS, StrictBodyModel
 from .text_rules import (
     MAX_JSON_DEPTH,
-    check_field_limits,
-    contains_non_finite_float,
-    exceeds_max_depth,
     is_valid_text,
-    serialize_valid_json,
     unexpected_body_errors,
     unknown_field_error,
     unknown_query_errors,
@@ -29,19 +29,23 @@ from .text_rules import (
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
-_TYPE_BY_ANNOTATION: dict[object, str] = {
+_TYPE_LABELS: dict[object, str] = {
     str: "str",
     int: "int",
     bool: "bool",
     dict: "dict",
     list: "list",
 }
-_BUILTIN_TYPES: dict[str, type[object]] = {
-    "str": str,
-    "int": int,
-    "bool": bool,
-    "dict": dict,
-    "list": list,
+
+_SCALAR_TYPE_ERROR_LABELS: dict[str, str] = {
+    "string_type": "str",
+    "int_type": "int",
+    "int_parsing": "int",
+    "bool_type": "bool",
+    "bool_parsing": "bool",
+    "dict_type": "dict",
+    "model_type": "dict",
+    "list_type": "list",
 }
 
 
@@ -54,160 +58,50 @@ def error_response(
     return problem_response(request_status.Status.error(error_type, msg, errors=errors))
 
 
-def _field_extra(field_info: FieldInfo) -> dict[str, object]:
-    """Извлекает словарь json_schema_extra из FieldInfo."""
-    extra = field_info.json_schema_extra
-    return dict(extra) if isinstance(extra, dict) else {}
-
-
-def field_type_name(field_info: FieldInfo) -> str:
-    """Определяет строковое имя базового типа поля для схемы и ошибок."""
-    ann = field_info.annotation
-    supertype = getattr(ann, "__supertype__", None)
-    if supertype is not None:
-        ann = supertype
-    if ann in _TYPE_BY_ANNOTATION:
-        return _TYPE_BY_ANNOTATION[ann]
-    origin = getattr(ann, "__origin__", None)
-    if origin in _TYPE_BY_ANNOTATION:
-        return _TYPE_BY_ANNOTATION[origin]
-    args = getattr(ann, "__args__", ())
-    non_none = [arg for arg in args if arg is not type(None)]
-    if len(non_none) == 1:
-        sub = getattr(non_none[0], "__supertype__", None) or non_none[0]
-        if sub in _TYPE_BY_ANNOTATION:
-            return _TYPE_BY_ANNOTATION[sub]
-        sub_origin = getattr(sub, "__origin__", None)
-        if sub_origin in _TYPE_BY_ANNOTATION:
-            return _TYPE_BY_ANNOTATION[sub_origin]
-    raise TypeError(f"Unsupported field annotation: {ann!r}")
-
-
-def extract_length_bounds(field_info: FieldInfo) -> tuple[int | None, int | None]:
-    """Извлекает min_length и max_length из metadata Pydantic FieldInfo."""
-    min_len: int | None = None
-    max_len: int | None = None
-    for meta_item in field_info.metadata:
-        min_val = getattr(meta_item, "min_length", None)
-        if isinstance(min_val, int):
-            min_len = min_val
-        max_val = getattr(meta_item, "max_length", None)
-        if isinstance(max_val, int):
-            max_len = max_val
-    return min_len, max_len
-
-
-def _validate_list_domain(
-    pointer: str,
-    value: list[object],
-    extra: dict[str, object],
-) -> dict[str, str] | None:
-    """Проверяет допустимые значения (`structure`) и `item_type` для списка."""
-    structure = extra.get("structure")
-    if isinstance(structure, list) and structure:
-        allowed = [
-            item["name"]
-            for item in structure
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
-        ]
-        if allowed and any(item not in allowed for item in value):
-            return {"pointer": pointer, "detail": f"must be one of {allowed}"}
-    item_type_name = extra.get("item_type")
-    if isinstance(item_type_name, str):
-        item_type = _BUILTIN_TYPES.get(item_type_name)
-        if item_type and any(type(item) is not item_type for item in value):
-            return {"pointer": pointer, "detail": f"must contain {item_type_name}"}
-    return None
-
-
-def _validate_single_field(
-    pointer: str,
-    value: object,
-    field_info: FieldInfo,
-) -> tuple[dict[str, str] | None, SerializedJson | None]:
-    """Проверяет одно присутствующее поле на тип, Unicode, allowed и ограничения.
-
-    Для `dict`-полей сериализует значение в JSON ровно один раз: тот же результат
-    используется для проверки UTF-8, лимита `max_bytes` и последующей записи в БД.
-    """
-    type_name = field_type_name(field_info)
-    expected_type = _BUILTIN_TYPES.get(type_name)
-    if expected_type is not None and type(value) is not expected_type:
-        return {"pointer": pointer, "detail": f"must be {type_name}"}, None
-    # Проверяем глубину до `serialize_valid_json` / `is_valid_text` / `model_validate`,
-    # чтобы глубоко вложенный JSON не уронил `json.dumps` или `pydantic_core`.
-    if exceeds_max_depth(value):
-        return {
-            "pointer": pointer,
-            "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
-        }, None
-    if contains_non_finite_float(value):
-        return {"pointer": pointer, "detail": "must not contain NaN or Infinity"}, None
-    serialized_json: SerializedJson | None = None
-    byte_size: int | None = None
-    if isinstance(value, dict):
-        serialized_result = serialize_valid_json(value)
-        if serialized_result is None:
-            return {"pointer": pointer, "detail": "must be valid Unicode text"}, None
-        serialized_str, byte_size = serialized_result
-        serialized_json = SerializedJson(serialized_str)
-    elif not is_valid_text(value):
-        return {"pointer": pointer, "detail": "must be valid Unicode text"}, None
-    extra = _field_extra(field_info)
-    allowed_scalar = extra.get("allowed")
-    if (
-        isinstance(allowed_scalar, list)
-        and type_name != "list"
-        and value not in allowed_scalar
-    ):
-        return {"pointer": pointer, "detail": f"must be one of {allowed_scalar}"}, None
-    if type_name == "list" and isinstance(value, list):
-        list_err = _validate_list_domain(pointer, value, extra)
-        if list_err is not None:
-            return list_err, None
-    min_len, max_len = extract_length_bounds(field_info)
-    reason = check_field_limits(
-        value, extra, min_len=min_len, max_len=max_len, byte_size=byte_size
-    )
-    if reason is not None:
-        return {"pointer": pointer, "detail": reason}, None
-    return None, serialized_json
-
-
-def _collect_field_errors_and_serialized(
-    model_cls: type[BaseModel],
-    data: dict[str, object],
-) -> tuple[list[dict[str, str]], dict[str, SerializedJson]]:
-    """Собирает ошибки полей модели и уже сериализованные JSON-строки `dict`-полей."""
-    errors: list[dict[str, str]] = []
-    serialized_fields: dict[str, SerializedJson] = {}
-    known_input_keys: set[str] = set()
-    for name, field_info in model_cls.model_fields.items():
-        input_key = field_info.alias or name
-        known_input_keys.add(input_key)
-        pointer = f"/{input_key}"
-        if input_key not in data:
-            if field_info.is_required():
-                errors.append({"pointer": pointer, "detail": "is required"})
+def _unwrap_annotation(ann: object) -> object:
+    """Снимает обёртки `Optional`, `Annotated` и `NewType` с аннотации типа."""
+    current = ann
+    while True:
+        supertype = getattr(current, "__supertype__", None)
+        if supertype is not None:
+            current = supertype
             continue
-        err, serialized = _validate_single_field(pointer, data[input_key], field_info)
-        if err is not None:
-            errors.append(err)
-        elif serialized is not None:
-            serialized_fields[name] = serialized
-    for key in data:
-        if key not in known_input_keys:
-            errors.append(unknown_field_error(key))
-    return errors, serialized_fields
+        origin = get_origin(current)
+        if origin is Annotated:
+            args = get_args(current)
+            if args:
+                current = args[0]
+                continue
+        if origin in (Union, types.UnionType):
+            non_none = [arg for arg in get_args(current) if arg is not type(None)]
+            if len(non_none) == 1:
+                current = non_none[0]
+                continue
+        return current
 
 
-def collect_field_errors(
-    model_cls: type[BaseModel],
-    data: dict[str, object],
-) -> list[dict[str, str]]:
-    """Собирает все ошибки полей модели и неизвестных ключей."""
-    errors, _ = _collect_field_errors_and_serialized(model_cls, data)
-    return errors
+def _annotation_type_label(ann: object) -> str:
+    """Возвращает короткое имя ожидаемого типа для сообщений об ошибках."""
+    unwrapped = _unwrap_annotation(ann)
+    if unwrapped in _TYPE_LABELS:
+        return _TYPE_LABELS[unwrapped]
+    origin = get_origin(unwrapped)
+    if origin in _TYPE_LABELS:
+        return _TYPE_LABELS[origin]
+    if origin is Literal:
+        args = get_args(unwrapped)
+        if args and type(args[0]) in _TYPE_LABELS:
+            return _TYPE_LABELS[type(args[0])]
+        return "value"
+    if isinstance(unwrapped, type):
+        if issubclass(unwrapped, BaseModel):
+            return "dict"
+        if issubclass(unwrapped, Enum):
+            if issubclass(unwrapped, str):
+                return "str"
+            if issubclass(unwrapped, int):
+                return "int"
+    return "value"
 
 
 def _find_field_by_key(model_cls: type[BaseModel], key: str) -> FieldInfo | None:
@@ -220,25 +114,167 @@ def _find_field_by_key(model_cls: type[BaseModel], key: str) -> FieldInfo | None
     return None
 
 
+def _resolve_loc_annotation(
+    model_cls: type[BaseModel], loc: tuple[int | str, ...]
+) -> object:
+    """Находит аннотацию типа конечного поля/элемента по `loc` из Pydantic."""
+    current: object = model_cls
+    for part in loc:
+        unwrapped = _unwrap_annotation(current)
+        if isinstance(part, int):
+            if get_origin(unwrapped) is list:
+                args = get_args(unwrapped)
+                current = args[0] if args else object
+            else:
+                return object
+        elif isinstance(unwrapped, type) and issubclass(unwrapped, BaseModel):
+            field_info = _find_field_by_key(unwrapped, part)
+            if field_info is None:
+                return object
+            current = field_info.annotation
+        else:
+            return object
+    return current
+
+
+def _allowed_values_for_loc(
+    model_cls: type[BaseModel], loc: tuple[int | str, ...]
+) -> list[object] | None:
+    """Извлекает список допустимых значений из `Literal` или `Enum` по `loc`."""
+    unwrapped = _unwrap_annotation(_resolve_loc_annotation(model_cls, loc))
+    if get_origin(unwrapped) is Literal:
+        return list(get_args(unwrapped))
+    if isinstance(unwrapped, type) and issubclass(unwrapped, Enum):
+        return [member.value for member in unwrapped]
+    return None
+
+
+def _escape_pointer_segment(segment: str) -> str:
+    """Экранирует сегмент JSON Pointer согласно RFC 6901."""
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _format_loc_pointer(loc: tuple[int | str, ...]) -> tuple[str, bool]:
+    """Строит JSON Pointer для `loc` и определяет, относится ли ошибка к элементу
+    плоского списка примитивов (для сохранения обратной совместимости `/tags`).
+    """
+    if not loc:
+        return "", False
+    if len(loc) == 2 and isinstance(loc[0], str) and isinstance(loc[1], int):
+        key = loc[0]
+        pointer = f"/{_escape_pointer_segment(key)}" if is_valid_text(key) else ""
+        return pointer, True
+    segments: list[str] = []
+    for part in loc:
+        text = str(part)
+        if not is_valid_text(text):
+            return "", False
+        segments.append(_escape_pointer_segment(text))
+    return "/" + "/".join(segments), False
+
+
+def _map_single_error(model_cls: type[BaseModel], err: ErrorDetails) -> dict[str, str]:
+    """Преобразует одну ошибку Pydantic `ErrorDetails` в `{"pointer", "detail"}`."""
+    loc = err.get("loc", ())
+    err_type = err.get("type", "")
+    ctx = err.get("ctx") or {}
+
+    if err_type == "extra_forbidden" and loc:
+        key = str(loc[-1])
+        prefix_parts = [str(part) for part in loc[:-1]]
+        prefix = (
+            "/" + "/".join(_escape_pointer_segment(p) for p in prefix_parts)
+            if prefix_parts and all(is_valid_text(p) for p in prefix_parts)
+            else ""
+        )
+        return unknown_field_error(key, prefix=prefix)
+
+    pointer, is_list_item = _format_loc_pointer(loc)
+    detail = _map_error_detail(
+        model_cls, loc, err_type, err.get("msg", ""), ctx, is_list_item
+    )
+    return {"pointer": pointer, "detail": detail}
+
+
+def _map_error_detail(
+    model_cls: type[BaseModel],
+    loc: tuple[int | str, ...],
+    err_type: str,
+    raw_msg: str,
+    ctx: dict[str, object],
+    is_list_item: bool,
+) -> str:
+    """Формирует человекочитаемый `detail` для одного `ErrorDetails`."""
+    if err_type == "missing":
+        return "is required"
+    if err_type in ("null_not_allowed", "is_instance_of"):
+        label = _annotation_type_label(_resolve_loc_annotation(model_cls, loc))
+        return f"must contain {label}" if is_list_item else f"must be {label}"
+    if err_type in _SCALAR_TYPE_ERROR_LABELS:
+        label = _SCALAR_TYPE_ERROR_LABELS[err_type]
+        return f"must contain {label}" if is_list_item else f"must be {label}"
+    if err_type == "string_too_short":
+        min_len = ctx.get("min_length")
+        prefix = "items must" if is_list_item else "must"
+        return f"{prefix} be at least {min_len} characters"
+    if err_type == "string_too_long":
+        max_len = ctx.get("max_length")
+        prefix = "items must" if is_list_item else "must"
+        return f"{prefix} be at most {max_len} characters"
+    if err_type == "too_long":
+        max_len = ctx.get("max_length")
+        if is_list_item:
+            return f"items must be at most {max_len} characters"
+        return f"must contain at most {max_len} items"
+    if err_type == "greater_than_equal":
+        ge = ctx.get("ge")
+        prefix = "items must" if is_list_item else "must"
+        return f"{prefix} be at least {ge}"
+    if err_type in ("literal_error", "enum"):
+        allowed = _allowed_values_for_loc(model_cls, loc)
+        if allowed is not None:
+            return f"must be one of {allowed}"
+        return raw_msg
+    if err_type == "string_pattern_mismatch":
+        pattern = ctx.get("pattern")
+        reason = (
+            PATTERN_REASONS.get(pattern, "invalid format")
+            if isinstance(pattern, str)
+            else "invalid format"
+        )
+        if is_list_item and not reason.startswith("items "):
+            return f"items {reason}"
+        return reason
+    if err_type == "string_unicode" and not loc:
+        return "unknown field name must be valid Unicode text"
+    if err_type == "value_error":
+        prefix = "Value error, "
+        return raw_msg[len(prefix) :] if raw_msg.startswith(prefix) else raw_msg
+    return raw_msg
+
+
 def _map_pydantic_error(
     model_cls: type[BaseModel], exc: ValidationError
 ) -> list[dict[str, str]]:
-    """Преобразует Pydantic ValidationError в формат [{"pointer", "detail"}]."""
+    """Преобразует Pydantic `ValidationError` в список `[{"pointer", "detail"}]`."""
     mapped: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for err in exc.errors():
-        loc = err.get("loc", ())
-        key = str(loc[0]) if loc else ""
-        pointer = f"/{key}" if (key and is_valid_text(key)) else ""
-        err_type = err.get("type", "")
-        if err_type == "missing":
-            mapped.append({"pointer": pointer, "detail": "is required"})
-        elif err_type == "extra_forbidden":
-            mapped.append(unknown_field_error(key))
-        else:
-            field_info = _find_field_by_key(model_cls, key)
-            type_name = field_type_name(field_info) if field_info else "value"
-            mapped.append({"pointer": pointer, "detail": f"must be {type_name}"})
+        item = _map_single_error(model_cls, err)
+        key = (item["pointer"], item["detail"])
+        if key not in seen:
+            seen.add(key)
+            mapped.append(item)
     return mapped
+
+
+def collect_field_errors(
+    model_cls: type[BaseModel],
+    data: dict[str, object],
+) -> list[dict[str, str]]:
+    """Собирает все ошибки полей модели и неизвестных ключей."""
+    _, errors = validate_model(model_cls, data)
+    return errors
 
 
 def validate_model(
@@ -247,16 +283,14 @@ def validate_model(
     extra_errors: list[dict[str, str]] | None = None,
 ) -> tuple[TModel | None, list[dict[str, str]]]:
     """Валидирует и парсит словарь в типизированную Pydantic-модель."""
-    field_errors, serialized_fields = _collect_field_errors_and_serialized(
-        model_cls, data
-    )
-    errors = field_errors + (extra_errors or [])
-    if errors:
-        return None, errors
+    serialized_fields: dict[str, SerializedJson] = {}
     try:
-        parsed = model_cls.model_validate(data)
+        parsed = model_cls.model_validate(
+            data, context={"serialized_json": serialized_fields}
+        )
     except ValidationError as exc:
-        return None, _map_pydantic_error(model_cls, exc)
+        errors = _map_pydantic_error(model_cls, exc) + (extra_errors or [])
+        return None, errors
     except RecursionError:
         return None, [
             {
@@ -264,6 +298,8 @@ def validate_model(
                 "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
             }
         ]
+    if extra_errors:
+        return None, list(extra_errors)
     if isinstance(parsed, StrictBodyModel) and serialized_fields:
         parsed.set_serialized_json_fields(serialized_fields)
     return parsed, []
@@ -316,15 +352,22 @@ def parse_query_value(value: str, type_name: str) -> int | bool | str:
     return value
 
 
-def _infer_list_item_type(field_info: FieldInfo) -> str:
-    """Определяет тип элементов списка из json_schema_extra или аннотации поля."""
-    extra = _field_extra(field_info)
-    if "item_type" in extra:
-        return str(extra["item_type"])
-    args = get_args(field_info.annotation)
-    if len(args) == 1 and args[0] in _TYPE_BY_ANNOTATION:
-        return _TYPE_BY_ANNOTATION[args[0]]
+def _query_scalar_kind(ann: object) -> str:
+    """Определяет целевой тип приведения для скалярного query-значения."""
+    label = _annotation_type_label(ann)
+    if label in ("bool", "int"):
+        return label
     return "str"
+
+
+def _query_field_kind(field_info: FieldInfo) -> tuple[bool, str]:
+    """Определяет, является ли query-поле списком, и тип его скалярных значений."""
+    unwrapped = _unwrap_annotation(field_info.annotation)
+    if get_origin(unwrapped) is list:
+        args = get_args(unwrapped)
+        item_kind = _query_scalar_kind(args[0]) if args else "str"
+        return True, item_kind
+    return False, _query_scalar_kind(unwrapped)
 
 
 def _extract_query_data(
@@ -339,17 +382,16 @@ def _extract_query_data(
         if key not in request.args:
             continue
         values = request.args.getlist(key)
-        type_name = field_type_name(field_info)
-        if type_name == "list":
-            item_type = _infer_list_item_type(field_info)
-            data[key] = [parse_query_value(v, item_type) for v in values]
+        is_list, scalar_kind = _query_field_kind(field_info)
+        if is_list:
+            data[key] = [parse_query_value(v, scalar_kind) for v in values]
         elif len(values) > 1:
             duplicate_names.add(key)
             duplicate_errors.append(
                 {"pointer": f"/{key}", "detail": "must not be repeated"}
             )
         else:
-            data[key] = parse_query_value(values[0], type_name)
+            data[key] = parse_query_value(values[0], scalar_kind)
     for key in request.args:
         if key not in data and key not in duplicate_names:
             data[key] = request.args[key]
@@ -359,24 +401,26 @@ def _extract_query_data(
 def parse_query(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]:
     """Читает query-строку, валидирует её и возвращает типизированную модель."""
     data, duplicate_names, duplicate_errors = _extract_query_data(model_cls)
-    raw_errors = collect_field_errors(model_cls, data)
-    filtered_errors = [
-        err for err in raw_errors if err["pointer"].lstrip("/") not in duplicate_names
-    ]
-    all_errors = filtered_errors + duplicate_errors + unexpected_body_errors()
-    if all_errors:
-        return None, error_response(
-            request_status.ErrorType.InvalidParameters,
-            "Wrong request parameters structure",
-            errors=all_errors,
-        )
+    extra_errors = duplicate_errors + unexpected_body_errors()
     try:
         parsed = model_cls.model_validate(data)
     except ValidationError as exc:
+        raw_errors = _map_pydantic_error(model_cls, exc)
+        filtered = [
+            err
+            for err in raw_errors
+            if err["pointer"].lstrip("/") not in duplicate_names
+        ]
         return None, error_response(
             request_status.ErrorType.InvalidParameters,
             "Wrong request parameters structure",
-            errors=_map_pydantic_error(model_cls, exc),
+            errors=filtered + extra_errors,
+        )
+    if extra_errors:
+        return None, error_response(
+            request_status.ErrorType.InvalidParameters,
+            "Wrong request parameters structure",
+            errors=extra_errors,
         )
     return parsed, None
 

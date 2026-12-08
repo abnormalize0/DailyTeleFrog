@@ -106,26 +106,9 @@ def _normalize_input_property(prop: dict[str, object]) -> dict[str, object]:
     """Приводит JSON Schema входного поля в соответствие с рантайм-контрактом.
 
     Убирает `{"type": "null"}` из `anyOf` и `"default": null`, так как
-    валидатор запросов отвергает `null`, а также добавляет стандартный `enum`
-    из метаданных `allowed` / `structure`.
+    валидатор запросов отвергает явный `null`.
     """
-    updated = _strip_nullable_from_property(prop)
-    allowed = updated.get("allowed")
-    if isinstance(allowed, list):
-        updated["enum"] = list(allowed)
-    structure = updated.get("structure")
-    if isinstance(structure, list):
-        names = [
-            item["name"]
-            for item in structure
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
-        ]
-        if names:
-            items = updated.get("items")
-            items_dict = dict(items) if isinstance(items, dict) else {}
-            items_dict["enum"] = names
-            updated["items"] = items_dict
-    return updated
+    return _strip_nullable_from_property(prop)
 
 
 def _normalize_response_property(prop: dict[str, object]) -> dict[str, object]:

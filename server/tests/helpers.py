@@ -1,13 +1,17 @@
 """
 Этот файл служит для хранения вспомогательных функций для тестов в tests/routes/*.py:
 общих assert-хелперов для ответов сервера и проверки валидации параметров запросов
-(`OPTIONS <endpoint>`). Предполагает, что тестовый сервер уже поднят fixture `server`.
+по OpenAPI 3.1 спецификации (`GET /openapi.json`). Предполагает, что тестовый
+сервер уже поднят fixture `server`.
 """
 
 import os
 from pathlib import Path
+import re
 
 import requests
+
+from src.api.schemas.base import PATTERN_REASONS
 
 LOCALHOST = "http://127.0.0.1:5000"
 # Единый таймаут HTTP-запросов e2e-тестов: не даёт тестам зависнуть при сбое сервера.
@@ -485,8 +489,181 @@ def _check_field_rules(
         _assert_rejected(endpoint, method, key, without_field, name, "is required")
 
 
+_JSON_TYPE_TO_PY = {
+    "string": "str",
+    "integer": "int",
+    "boolean": "bool",
+    "object": "dict",
+    "array": "list",
+}
+
+_OPENAPI_CACHE: dict[str, object] | None = None
+
+
+def _get_openapi_spec() -> dict[str, object]:
+    """Загружает и кеширует OpenAPI-спецификацию с работающего тестового сервера."""
+    global _OPENAPI_CACHE
+    if _OPENAPI_CACHE is None:
+        resp = requests.get(f"{LOCALHOST}/openapi.json", timeout=REQUEST_TIMEOUT_S)
+        assert_ok(resp, 200)
+        data = resp.json()
+        assert isinstance(data, dict)
+        _OPENAPI_CACHE = data
+    return _OPENAPI_CACHE
+
+
+def _resolve_schema(
+    spec: dict[str, object], schema: dict[str, object]
+) -> dict[str, object]:
+    """Разыменовывает локальную ссылку `$ref` внутри OpenAPI-спецификации."""
+    ref = schema.get("$ref")
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        return schema
+    current: object = spec
+    for part in ref[2:].split("/"):
+        assert isinstance(current, dict)
+        current = current[part]
+    assert isinstance(current, dict)
+    return current
+
+
+def _match_openapi_path(paths: dict[str, object], endpoint: str) -> dict[str, object]:
+    """Находит объект пути OpenAPI для конкретного URL-пути эндпоинта."""
+    if endpoint in paths:
+        matched = paths[endpoint]
+        assert isinstance(matched, dict)
+        return matched
+    for template, path_item in paths.items():
+        if "{" not in template:
+            continue
+        pattern = "^" + re.sub(r"\{[^}]+\}", r"[^/]+", template) + "$"
+        if re.match(pattern, endpoint):
+            assert isinstance(path_item, dict)
+            return path_item
+    raise AssertionError(f"Endpoint {endpoint!r} not found in OpenAPI paths")
+
+
+def _apply_list_schema_fields(
+    field: dict[str, object], prop: dict[str, object]
+) -> None:
+    """Дополняет описание списочного поля ограничениями `maxItems` и `items.*`."""
+    if isinstance(prop.get("maxItems"), int):
+        field["max_items"] = prop["maxItems"]
+    items = prop.get("items")
+    if not isinstance(items, dict):
+        return
+    item_json_type = items.get("type")
+    if isinstance(item_json_type, str) and item_json_type in _JSON_TYPE_TO_PY:
+        field["item_type"] = _JSON_TYPE_TO_PY[item_json_type]
+    if isinstance(items.get("minimum"), int):
+        field["item_min"] = items["minimum"]
+    if isinstance(items.get("maxLength"), int):
+        field["item_max_length"] = items["maxLength"]
+    if items.get("x-not-blank"):
+        field["item_not_blank"] = True
+    item_pattern = items.get("pattern")
+    if isinstance(item_pattern, str):
+        field["item_pattern"] = item_pattern
+        reason = PATTERN_REASONS.get(item_pattern, "invalid format")
+        field["item_pattern_reason"] = (
+            reason if reason.startswith("items ") else f"items {reason}"
+        )
+    item_enum = items.get("enum")
+    if isinstance(item_enum, list):
+        field["structure"] = [{"name": val} for val in item_enum]
+
+
+def _json_schema_to_field(
+    name: str,
+    prop: dict[str, object],
+    *,
+    is_required: bool,
+    container: str,
+) -> dict[str, object]:
+    """Преобразует JSON Schema поля из OpenAPI в описание для проверок валидации."""
+    json_type = str(prop.get("type", "string"))
+    py_type = _JSON_TYPE_TO_PY[json_type]
+    field: dict[str, object] = {
+        "name": name,
+        "type": py_type,
+        "is_required": is_required,
+        "container": container,
+    }
+    if isinstance(prop.get("minLength"), int):
+        field["min_length"] = prop["minLength"]
+    if isinstance(prop.get("maxLength"), int):
+        field["max_length"] = prop["maxLength"]
+    if prop.get("x-not-blank"):
+        field["not_blank"] = True
+    if isinstance(prop.get("x-max-bytes"), int):
+        field["max_bytes"] = prop["x-max-bytes"]
+    pattern = prop.get("pattern")
+    if isinstance(pattern, str):
+        field["pattern"] = pattern
+        field["pattern_reason"] = PATTERN_REASONS.get(pattern, "invalid format")
+    enum_vals = prop.get("enum")
+    if isinstance(enum_vals, list):
+        field["allowed"] = enum_vals
+    if py_type == "list":
+        _apply_list_schema_fields(field, prop)
+    return field
+
+
+def _openapi_operation_fields(endpoint: str, method: str) -> list[dict[str, object]]:
+    """Извлекает список описаний входных параметров операции из `GET /openapi.json`."""
+    spec = _get_openapi_spec()
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+    path_item = _match_openapi_path(paths, endpoint)
+    operation = path_item[method]
+    assert isinstance(operation, dict)
+
+    request_body = operation.get("requestBody")
+    if isinstance(request_body, dict):
+        content = request_body["content"]
+        assert isinstance(content, dict)
+        json_media = content["application/json"]
+        assert isinstance(json_media, dict)
+        raw_schema = json_media["schema"]
+        assert isinstance(raw_schema, dict)
+        body_schema = _resolve_schema(spec, raw_schema)
+        props = body_schema.get("properties")
+        required = set(body_schema.get("required") or [])
+        if not isinstance(props, dict):
+            return []
+        return [
+            _json_schema_to_field(
+                name,
+                prop,
+                is_required=name in required,
+                container="body",
+            )
+            for name, prop in props.items()
+            if isinstance(prop, dict)
+        ]
+
+    params = operation.get("parameters")
+    if isinstance(params, list):
+        fields: list[dict[str, object]] = []
+        for param in params:
+            if not isinstance(param, dict) or param.get("in") != "query":
+                continue
+            param_schema = param.get("schema")
+            if isinstance(param_schema, dict):
+                fields.append(
+                    _json_schema_to_field(
+                        str(param["name"]),
+                        _resolve_schema(spec, param_schema),
+                        is_required=bool(param.get("required", False)),
+                        container="query",
+                    )
+                )
+        return fields
+    return []
+
+
 def check_endpoint_structure(endpoint: str, method: str) -> None:
-    """Запрашивает описание параметров через `OPTIONS <endpoint>` и проверяет, что
+    """Читает описание параметров из OpenAPI (`GET /openapi.json`) и проверяет, что
     метод отвергает с понятной причиной неверный тип, нарушение ограничений,
     невалидный Unicode в каждом параметре, неизвестные поля, повторение скалярных
     query-параметров, отсутствие обязательных и тело, не являющееся JSON-объектом.
@@ -498,9 +675,7 @@ def check_endpoint_structure(endpoint: str, method: str) -> None:
     Returns:
         None
     """
-    structure = requests.options(
-        LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S
-    ).json()[method]
+    structure = _openapi_operation_fields(endpoint, method)
     if not structure:
         for key in ("params", "json"):
             _assert_rejected(

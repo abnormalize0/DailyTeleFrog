@@ -56,7 +56,7 @@
 Стек: Flask, SQLAlchemy + MySQL, pytest, `black`, `ruff`, `mypy --strict`, `import-linter`, `vulture`. Подробная шпаргалка по `venv`, `start.py` и Docker — в [docs/dev-commands.md](docs/dev-commands.md).
 
 ```bash
-make verify      # guard, quality/tests + test_api_info.py + test_openapi.py, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
+make verify      # guard, quality/tests + test_openapi.py + test_cors.py, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
 make test        # полный прогон unit + e2e в Docker (логи сохраняются в test_logs/)
 make test-unit   # только unit-тесты в Docker
 ```

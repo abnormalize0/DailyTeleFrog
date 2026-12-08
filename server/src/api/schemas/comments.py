@@ -4,11 +4,22 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
-from .base import ApiResponseModel, StrictQueryModel, field_meta
+from .base import ApiResponseModel, StrictQueryModel
 
 COMMENT_DATA_FIELDS = [
+    "likes",
+    "dislikes",
+    "rating",
+    "creation_date",
+    "is_liked",
+    "is_disliked",
+]
+
+CommentDataField = Literal[
     "likes",
     "dislikes",
     "rating",
@@ -27,12 +38,9 @@ class CommentCreateResponse(ApiResponseModel):
 class CommentsItemGetQuery(StrictQueryModel):
     """Query-параметры GET /comments/{id}."""
 
-    requested_data: list[str] = Field(
+    requested_data: list[CommentDataField] = Field(
         ...,
-        json_schema_extra=field_meta(
-            structure=COMMENT_DATA_FIELDS,
-            max_items=len(COMMENT_DATA_FIELDS),
-        ),
+        max_length=len(COMMENT_DATA_FIELDS),
     )
 
 
