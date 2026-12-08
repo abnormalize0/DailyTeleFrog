@@ -38,16 +38,12 @@ def _capture_sql(session: Session) -> Generator[list[str], None, None]:
         event.remove(bind, "before_cursor_execute", on_execute)
 
 
-def _reaction_count_queries(
-    statements: list[str], likes_table: str, dislikes_table: str
-) -> list[str]:
-    """Возвращает SQL-запросы с COUNT(*) по таблицам лайков/дизлайков."""
+def _reaction_count_queries(statements: list[str], table_name: str) -> list[str]:
+    """Возвращает SQL-запросы с COUNT(...) по таблице реакций."""
     result: list[str] = []
     for stmt in statements:
         lowered = stmt.lower()
-        if "count(" in lowered and (
-            likes_table in lowered or dislikes_table in lowered
-        ):
+        if "count(" in lowered and table_name in lowered:
             result.append(stmt)
     return result
 
@@ -74,10 +70,9 @@ def test_get_article_counts_reactions_in_single_query(
     assert data["rating"] == 1
     assert data["rating"] == int(data["likes"]) - int(data["dislikes"])
 
-    count_queries = _reaction_count_queries(sql, "article_likes", "article_dislikes")
+    count_queries = _reaction_count_queries(sql, "article_reactions")
     assert len(count_queries) == 1
-    assert "article_likes" in count_queries[0].lower()
-    assert "article_dislikes" in count_queries[0].lower()
+    assert "case" in count_queries[0].lower()
 
 
 def test_get_article_data_reaction_query_count_and_consistency(
@@ -92,33 +87,29 @@ def test_get_article_data_reaction_query_count_and_consistency(
     assert not article.like(session, article_id, "u2").is_error
     assert not article.dislike(session, article_id, "u3").is_error
 
-    # Только likes -> одиночный COUNT(*) без article_dislikes.
+    # Только likes -> одиночный COUNT(*) без условного CASE по обоим типам.
     with _capture_sql(session) as sql_likes:
         st, data = backend.get_article_data(session, article_id, "u1", ["likes"])
     assert not st.is_error and data == {"likes": 2}
-    q_likes = _reaction_count_queries(sql_likes, "article_likes", "article_dislikes")
+    q_likes = _reaction_count_queries(sql_likes, "article_reactions")
     assert len(q_likes) == 1
-    assert "article_likes" in q_likes[0].lower()
-    assert "article_dislikes" not in q_likes[0].lower()
+    assert "case" not in q_likes[0].lower()
 
-    # Только dislikes -> одиночный COUNT(*) без article_likes.
+    # Только dislikes -> одиночный COUNT(*) без условного CASE по обоим типам.
     with _capture_sql(session) as sql_dislikes:
         st, data = backend.get_article_data(session, article_id, "u1", ["dislikes"])
     assert not st.is_error and data == {"dislikes": 1}
-    q_dislikes = _reaction_count_queries(
-        sql_dislikes, "article_likes", "article_dislikes"
-    )
+    q_dislikes = _reaction_count_queries(sql_dislikes, "article_reactions")
     assert len(q_dislikes) == 1
-    assert "article_dislikes" in q_dislikes[0].lower()
-    assert "article_likes" not in q_dislikes[0].lower()
+    assert "case" not in q_dislikes[0].lower()
 
-    # Без полей реакций -> 0 COUNT(*) к таблицам реакций.
+    # Без полей реакций -> 0 COUNT к таблице реакций.
     with _capture_sql(session) as sql_tags:
         st, data = backend.get_article_data(session, article_id, "u1", ["tags"])
     assert not st.is_error and data == {"tags": []}
-    assert _reaction_count_queries(sql_tags, "article_likes", "article_dislikes") == []
+    assert _reaction_count_queries(sql_tags, "article_reactions") == []
 
-    # Любая комбинация с rating или likes+dislikes -> строго 1 SQL-запрос COUNT(*).
+    # Любая комбинация с rating или likes+dislikes -> 1 SQL-запрос COUNT(CASE...).
     expected_values = {"likes": 2, "dislikes": 1, "rating": 1}
     combos = [
         ["rating"],
@@ -133,12 +124,9 @@ def test_get_article_data_reaction_query_count_and_consistency(
         assert not st.is_error and data is not None
         assert list(data.keys()) == fields
         assert data == {k: expected_values[k] for k in fields}
-        q_combo = _reaction_count_queries(
-            sql_combo, "article_likes", "article_dislikes"
-        )
+        q_combo = _reaction_count_queries(sql_combo, "article_reactions")
         assert len(q_combo) == 1
-        assert "article_likes" in q_combo[0].lower()
-        assert "article_dislikes" in q_combo[0].lower()
+        assert "case" in q_combo[0].lower()
 
     # Негативный случай: несуществующая статья -> NotFound.
     st_missing, data_missing = backend.get_article_data(
@@ -164,27 +152,23 @@ def test_get_comment_data_reaction_query_count_and_consistency(
     assert not comment.like(session, comment_id, "u2").is_error
     assert not comment.dislike(session, comment_id, "u3").is_error
 
-    # Только likes -> одиночный COUNT(*) без comment_dislikes.
+    # Только likes -> одиночный COUNT(*) без условного CASE по обоим типам.
     with _capture_sql(session) as sql_likes:
         st, data = backend.get_comment_data(session, comment_id, "u1", ["likes"])
     assert not st.is_error and data == {"likes": 2}
-    q_likes = _reaction_count_queries(sql_likes, "comment_likes", "comment_dislikes")
+    q_likes = _reaction_count_queries(sql_likes, "comment_reactions")
     assert len(q_likes) == 1
-    assert "comment_likes" in q_likes[0].lower()
-    assert "comment_dislikes" not in q_likes[0].lower()
+    assert "case" not in q_likes[0].lower()
 
-    # Только dislikes -> одиночный COUNT(*) без comment_likes.
+    # Только dislikes -> одиночный COUNT(*) без условного CASE по обоим типам.
     with _capture_sql(session) as sql_dislikes:
         st, data = backend.get_comment_data(session, comment_id, "u1", ["dislikes"])
     assert not st.is_error and data == {"dislikes": 1}
-    q_dislikes = _reaction_count_queries(
-        sql_dislikes, "comment_likes", "comment_dislikes"
-    )
+    q_dislikes = _reaction_count_queries(sql_dislikes, "comment_reactions")
     assert len(q_dislikes) == 1
-    assert "comment_dislikes" in q_dislikes[0].lower()
-    assert "comment_likes" not in q_dislikes[0].lower()
+    assert "case" not in q_dislikes[0].lower()
 
-    # Комбинации с rating или likes+dislikes -> строго 1 SQL-запрос COUNT(*).
+    # Комбинации с rating или likes+dislikes -> строго 1 SQL-запрос COUNT(CASE...).
     expected_values = {"likes": 2, "dislikes": 1, "rating": 1}
     combos = [
         ["rating"],
@@ -199,12 +183,9 @@ def test_get_comment_data_reaction_query_count_and_consistency(
         assert not st.is_error and data is not None
         assert list(data.keys()) == fields
         assert data == {k: expected_values[k] for k in fields}
-        q_combo = _reaction_count_queries(
-            sql_combo, "comment_likes", "comment_dislikes"
-        )
+        q_combo = _reaction_count_queries(sql_combo, "comment_reactions")
         assert len(q_combo) == 1
-        assert "comment_likes" in q_combo[0].lower()
-        assert "comment_dislikes" in q_combo[0].lower()
+        assert "case" in q_combo[0].lower()
 
     # Негативные случаи: несуществующий и удалённый комментарий.
     st_missing, data_missing = backend.get_comment_data(
@@ -221,9 +202,7 @@ def test_get_comment_data_reaction_query_count_and_consistency(
             session, comment_id, "u1", ["likes", "dislikes", "rating"]
         )
     assert not st_del.is_error and data_del == {"is_deleted": True}
-    assert (
-        _reaction_count_queries(sql_deleted, "comment_likes", "comment_dislikes") == []
-    )
+    assert _reaction_count_queries(sql_deleted, "comment_reactions") == []
 
 
 def test_article_and_comment_rating_single_query(
@@ -240,16 +219,12 @@ def test_article_and_comment_rating_single_query(
     with _capture_sql(session) as art_sql:
         st_a, rating_a = article.rating(session, article_id, check_exists=False)
     assert not st_a.is_error and rating_a == 1
-    assert (
-        len(_reaction_count_queries(art_sql, "article_likes", "article_dislikes")) == 1
-    )
+    assert len(_reaction_count_queries(art_sql, "article_reactions")) == 1
 
     with _capture_sql(session) as cmt_sql:
         st_c, rating_c = comment.rating(session, comment_id)
     assert not st_c.is_error and rating_c == -1
-    assert (
-        len(_reaction_count_queries(cmt_sql, "comment_likes", "comment_dislikes")) == 1
-    )
+    assert len(_reaction_count_queries(cmt_sql, "comment_reactions")) == 1
 
     st_art_missing, val_art_missing = article.reaction_counts(session, 0)
     assert_error_status(
@@ -280,10 +255,7 @@ def test_get_article_preview_and_pages_get_single_reaction_query(
     assert preview["likes"] == 1
     assert preview["dislikes"] == 1
     assert preview["rating"] == 0
-    assert (
-        len(_reaction_count_queries(preview_sql, "article_likes", "article_dislikes"))
-        == 1
-    )
+    assert len(_reaction_count_queries(preview_sql, "article_reactions")) == 1
 
     with _capture_sql(session) as feed_sql:
         st_f, pages = backend.pages_get(
@@ -294,9 +266,7 @@ def test_get_article_preview_and_pages_get_single_reaction_query(
     assert item["likes"] == 1
     assert item["dislikes"] == 1
     assert item["rating"] == 0
-    assert (
-        len(_reaction_count_queries(feed_sql, "article_likes", "article_dislikes")) == 1
-    )
+    assert len(_reaction_count_queries(feed_sql, "article_reactions")) == 1
 
 
 def test_reaction_counts_consistent_under_read_committed_concurrent_switch(
@@ -325,7 +295,11 @@ def test_reaction_counts_consistent_under_read_committed_concurrent_switch(
     ) -> None:
         nonlocal switched_article
         lowered = statement.lower()
-        if not switched_article and "count(" in lowered and "article_likes" in lowered:
+        if (
+            not switched_article
+            and "count(" in lowered
+            and "article_reactions" in lowered
+        ):
             switched_article = True
             with Session(db_engine) as rival:
                 assert not article.dislike(rival, article_id, "reader").is_error
@@ -363,7 +337,11 @@ def test_reaction_counts_consistent_under_read_committed_concurrent_switch(
     ) -> None:
         nonlocal switched_comment
         lowered = statement.lower()
-        if not switched_comment and "count(" in lowered and "comment_likes" in lowered:
+        if (
+            not switched_comment
+            and "count(" in lowered
+            and "comment_reactions" in lowered
+        ):
             switched_comment = True
             with Session(db_engine) as rival:
                 assert not comment.dislike(rival, comment_id, "reader").is_error

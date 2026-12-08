@@ -79,8 +79,7 @@ def test_rating_sort_with_bounds_computes_rating_once(session: Session) -> None:
     )
     sql = _compile_mysql(query)
 
-    assert sql.count("FROM article_likes") == 1
-    assert sql.count("FROM article_dislikes") == 1
+    assert sql.count("FROM article_reactions") == 1
 
 
 def test_pages_get_tie_breaker_stability_across_pages(

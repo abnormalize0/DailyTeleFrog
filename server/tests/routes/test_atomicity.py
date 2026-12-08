@@ -124,8 +124,10 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
-    # Прежняя реакция снимается первой, поэтому вставка новой и есть поздняя запись.
-    fail_write("INSERT", f"{resource}_{reaction}s")
+    # Переключение реакции идёт единым INSERT ... ON DUPLICATE KEY UPDATE в
+    # `{resource}_reactions`; триггер BEFORE INSERT в MySQL срабатывает до
+    # ветки UPDATE и откатывает всю транзакцию.
+    fail_write("INSERT", f"{resource}_reactions")
     before = read_all_rows()
 
     # Проверка, что новая реакция и снятие прежней применяются только вместе

@@ -18,6 +18,7 @@ from src.db import article as db_article
 from src.db import comment as db_comment
 from src.db import scheme
 from src.db import user as db_user
+from src.db.scheme.base import ReactionType
 
 _SqlParams = Sequence[object] | Mapping[str, object] | None
 
@@ -160,20 +161,22 @@ def test_explain_uses_composite_indexes(
                 parent_id=None,
             )
         )
-    # Наполняем таблицы реакций статей, чтобы при JOIN в `user.get_rating`
+    # Наполняем таблицу реакций статей, чтобы при JOIN в `user.get_rating`
     # оптимизатор начинал с `articles` по `ix_articles_author_username_is_deleted`,
-    # а не с пустой таблицы `article_likes`/`article_dislikes`.
+    # а не с пустой таблицы `article_reactions`.
     for i, art in enumerate(articles):
         session.add(
-            scheme.ArticleLike(
+            scheme.ArticleReaction(
                 article_id=art.id,
                 username=f"author_{(i + 1) % 3}",
+                reaction_type=ReactionType.LIKE.value,
             )
         )
         session.add(
-            scheme.ArticleDislike(
+            scheme.ArticleReaction(
                 article_id=art.id,
                 username=f"author_{(i + 2) % 3}",
+                reaction_type=ReactionType.DISLIKE.value,
             )
         )
     session.flush()
@@ -220,8 +223,8 @@ def test_explain_uses_composite_indexes(
     assert "Using filesort" not in str(feed_plan["Extra"] or "")
 
     # 3. Статьи автора для расчёта рейтинга (`user.get_rating`): покрывающий
-    # составной индекс по обеим колонкам (`ref == 'const,const'`) в обоих
-    # подзапросах по реакциям статей.
+    # составной индекс по обеим колонкам (`ref == 'const,const'`) в подзапросе
+    # по реакциям статей (`article_reactions`).
     with _capture_sql(db_engine) as captured:
         status, _ = db_user.get_rating(session, "author_1")
     assert not status.is_error
@@ -238,7 +241,7 @@ def test_explain_uses_composite_indexes(
         if row["table"] == "articles"
         and row["key"] == "ix_articles_author_username_is_deleted"
     ]
-    assert len(article_index_rows) == 2
+    assert len(article_index_rows) == 1
     for row in article_index_rows:
         assert row["type"] == "ref"
         assert row["ref"] == "const,const"

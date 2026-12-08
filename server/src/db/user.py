@@ -5,9 +5,9 @@
 
 from . import scheme
 from .rows import add_if_missing
-from .scheme.base import RelationType
+from .scheme.base import ReactionType, RelationType
 from collections.abc import Sequence
-from sqlalchemy import false, func, select
+from sqlalchemy import case, false, func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -846,29 +846,38 @@ def get_rating(
     username = username.lower()
     if check_exists and is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
-    # Считаем все 4 составляющие рейтинга одним SELECT с четырьмя скалярными
-    # подзапросами через JOIN + COUNT(*): не гоняем списки id между MySQL и
-    # Python, не строим IN (...) и получаем все 4 числа на одном MVCC-снимке
-    # даже под READ COMMITTED (см. decisions/0002 и decisions/0005).
+    # Считаем обе составляющие рейтинга (по статьям и комментариям) одним SELECT
+    # с двумя скалярными подзапросами через JOIN + условный COUNT: не гоняем
+    # списки id между MySQL и Python, не строим IN (...), обходимся без COALESCE
+    # и получаем оба значения на одном MVCC-снимке даже под READ COMMITTED
+    # (см. decisions/0002, 0005, 0026).
     # `== false()`, а не `.is_(False)`: в MySQL 8 `IS false` не позволяет
     # использовать вторую колонку составного индекса
     # `ix_articles_author_username_is_deleted` для ref-поиска.
-    article_likes = (
-        select(func.count())
-        .select_from(scheme.Article)
-        .join(scheme.ArticleLike, scheme.ArticleLike.article_id == scheme.Article.id)
-        .where(
-            scheme.Article.author_username == username,
-            scheme.Article.is_deleted == false(),
+    article_rating = (
+        select(
+            func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            )
+            - func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            )
         )
-        .scalar_subquery()
-    )
-    article_dislikes = (
-        select(func.count())
         .select_from(scheme.Article)
         .join(
-            scheme.ArticleDislike,
-            scheme.ArticleDislike.article_id == scheme.Article.id,
+            scheme.ArticleReaction,
+            scheme.ArticleReaction.article_id == scheme.Article.id,
         )
         .where(
             scheme.Article.author_username == username,
@@ -876,11 +885,32 @@ def get_rating(
         )
         .scalar_subquery()
     )
-    comment_likes = (
-        select(func.count())
+    comment_rating = (
+        select(
+            func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            )
+            - func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            )
+        )
         .select_from(scheme.Comment)
         .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
-        .join(scheme.CommentLike, scheme.CommentLike.comment_id == scheme.Comment.id)
+        .join(
+            scheme.CommentReaction,
+            scheme.CommentReaction.comment_id == scheme.Comment.id,
+        )
         .where(
             scheme.Comment.author_username == username,
             scheme.Comment.is_deleted == false(),
@@ -888,27 +918,10 @@ def get_rating(
         )
         .scalar_subquery()
     )
-    comment_dislikes = (
-        select(func.count())
-        .select_from(scheme.Comment)
-        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
-        .join(
-            scheme.CommentDislike,
-            scheme.CommentDislike.comment_id == scheme.Comment.id,
-        )
-        .where(
-            scheme.Comment.author_username == username,
-            scheme.Comment.is_deleted == false(),
-            scheme.Article.is_deleted == false(),
-        )
-        .scalar_subquery()
-    )
-    row = session.execute(
-        select(article_likes, article_dislikes, comment_likes, comment_dislikes)
-    ).one()
+    row = session.execute(select(article_rating, comment_rating)).one()
     return (
         request_status.Status.ok(),
-        int(row[0]) - int(row[1]) + int(row[2]) - int(row[3]),
+        int(row[0]) + int(row[1]),
     )
 
 
