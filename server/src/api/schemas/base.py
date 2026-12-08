@@ -72,6 +72,14 @@ AVATAR_PATTERN = r"^[^\x00-\x1f\x7f]*$"
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 
+# Единый защитный потолок длины строковых полей аутентификации и проверки
+# текущего пароля (login/refresh/logout, удаление аккаунта, смена email/пароля).
+# Нужен из-за глобального MAX_CONTENT_LENGTH = 20 MB (для articles.body), чтобы
+# многомегабайтные строки не доходили до hashlib/PBKDF2 и MySQL, при этом не
+# раскрывая форматные ограничения и не ломая вход старых аккаунтов.
+# См. decisions/0007-input-rules.md.
+AUTH_FIELD_MAX_LENGTH = 1024
+
 # Таблица человекочитаемых причин для `string_pattern_mismatch` в `validation.py`,
 # чтобы не загрязнять `openapi.json` нестандартным ключом `pattern_reason`.
 PATTERN_REASONS: dict[str, str] = {

@@ -467,15 +467,18 @@
         "properties": {
           "email": {
             "default": "",
+            "maxLength": 1024,
             "title": "Email",
             "type": "string"
           },
           "password": {
+            "maxLength": 1024,
             "title": "Password",
             "type": "string"
           },
           "username": {
             "default": "",
+            "maxLength": 1024,
             "title": "Username",
             "type": "string"
           }
@@ -491,6 +494,7 @@
         "description": "Тело запроса POST /auth/logout.",
         "properties": {
           "refresh_token": {
+            "maxLength": 1024,
             "title": "Refresh Token",
             "type": "string"
           }
@@ -506,6 +510,7 @@
         "description": "Тело запроса POST /auth/refresh.",
         "properties": {
           "refresh_token": {
+            "maxLength": 1024,
             "title": "Refresh Token",
             "type": "string"
           }
@@ -951,6 +956,7 @@
         "description": "Тело запроса DELETE /users/me.",
         "properties": {
           "password": {
+            "maxLength": 1024,
             "title": "Password",
             "type": "string"
           }
@@ -972,6 +978,7 @@
             "type": "string"
           },
           "password": {
+            "maxLength": 1024,
             "title": "Password",
             "type": "string"
           }
@@ -1026,6 +1033,7 @@
             "type": "string"
           },
           "previous_password": {
+            "maxLength": 1024,
             "title": "Previous Password",
             "type": "string"
           }

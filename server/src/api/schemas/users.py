@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BeforeValidator, Field
 
 from .base import (
+    AUTH_FIELD_MAX_LENGTH,
     AVATAR_MAX_LENGTH,
     AVATAR_PATTERN,
     EMAIL_MAX_LENGTH,
@@ -145,13 +146,13 @@ class UsersMePatchRequest(StrictBodyModel):
 class UsersMeDeleteRequest(StrictBodyModel):
     """Тело запроса DELETE /users/me."""
 
-    password: str
+    password: str = Field(..., max_length=AUTH_FIELD_MAX_LENGTH)
 
 
 class UsersMeEmailPutRequest(StrictBodyModel):
     """Тело запроса PUT /users/me/email."""
 
-    password: str
+    password: str = Field(..., max_length=AUTH_FIELD_MAX_LENGTH)
     email: str = Field(
         ...,
         max_length=EMAIL_MAX_LENGTH,
@@ -162,7 +163,7 @@ class UsersMeEmailPutRequest(StrictBodyModel):
 class UsersMePasswordPutRequest(StrictBodyModel):
     """Тело запроса PUT /users/me/password."""
 
-    previous_password: str
+    previous_password: str = Field(..., max_length=AUTH_FIELD_MAX_LENGTH)
     new_password: str = Field(
         ...,
         min_length=PASSWORD_MIN_LENGTH,

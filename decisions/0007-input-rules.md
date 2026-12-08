@@ -15,7 +15,7 @@ supersedes:
 # 0007. Минимальные правила ввода для аккаунта и контента
 
 ## Правило для агента
-Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `TAG_MAX_LENGTH`, `TAG_ITEM_EXTRA`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES` и `field_meta(...)`). При входе эти правила не применяй.
+Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
 
 ## Контекст
 Проверка всех методов некорректными запросами показала, что регистрация принимала пустые строки, NUL-символы и невалидный email, а API принимал статью с пустым заголовком и пустой комментарий. Пользователь попросил добавить минимальные проверки по принятым в индустрии нормам.
@@ -30,6 +30,7 @@ supersedes:
 | `email` | до 255 символов, вид `имя@домен.зона`, без пробелов и управляющих символов |
 | `avatar` | до 4096 символов, без управляющих символов (пустая строка `""` допустима для сброса) |
 | `password`, `new_password` | 8–128 символов, без требований к составу (кроме глобального запрета `\x00`) |
+| поля входа, рефреша/логаута и проверки текущего пароля (`username`/`email`/`password` в `/auth/login`, `refresh_token` в `/auth/refresh` и `/auth/logout`, `password` в `DELETE /users/me` и `PUT /users/me/email`, `previous_password` в `PUT /users/me/password`) | защитный потолок `AUTH_FIELD_MAX_LENGTH` (1024 символа), без форматных правил и `min_length` |
 | `title` статьи | до 512 символов, хотя бы один видимый символ, без управляющих символов |
 | `text` комментария | до 65 535 байт, хотя бы один видимый символ (многострочный: `\n`, `\r`, `\t` разрешены) |
 | теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов |
@@ -55,7 +56,7 @@ supersedes:
 ## Последствия
 - Клиенту нужно показывать новые причины отказа из `errors` и не отправлять пустые статьи и комментарии.
 - `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "[a-z0-9_-]+"` в `OPTIONS /users` и `openapi.json`).
-- Вход не проверяет формат: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы правила вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру.
+- Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 20 MB`) отсекает многомегабайтные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
 - `preview` статьи на пустоту не проверяется.
 - `include_tags` и `exclude_tags` в ленте не проверяются: это фильтры, они ничего не записывают.
 - Символы, которых нет в базе Unicode этой версии Python, считаются видимыми: иначе новые эмодзи отвергались бы как пустота.
