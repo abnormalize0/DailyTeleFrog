@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, users, articles, comments]
-files: [server/src/api/api_info.py, server/src/api/shared.py, server/tests/helpers.py]
+files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-07
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -15,7 +15,7 @@ supersedes:
 # 0007. Минимальные правила ввода для аккаунта и контента
 
 ## Правило для агента
-Описывай ограничения поля в схеме `api_info.py`, а не в коде метода. Для данных аккаунта используй общие `_USERNAME_RULES`, `_NICKNAME_RULES`, `_EMAIL_RULES`, `_AVATAR_RULES` и `_NEW_PASSWORD_RULES`. При входе эти правила не применяй.
+Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `TAG_MAX_LENGTH`, `TAG_ITEM_EXTRA`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES` и `field_meta(...)`). При входе эти правила не применяй.
 
 ## Контекст
 Проверка всех методов некорректными запросами показала, что регистрация принимала пустые строки, NUL-символы и невалидный email, а API принимал статью с пустым заголовком и пустой комментарий. Пользователь попросил добавить минимальные проверки по принятым в индустрии нормам.
@@ -35,16 +35,16 @@ supersedes:
 | теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов |
 | `body` статьи | не пустой объект (многострочный текст внутри разрешён) |
 
-Видимым не считается всё, что выглядит как пустота: пробелы любой ширины, табы, переносы строк, управляющие и форматирующие символы (например U+200B) и символы-заполнители (например U+3164). Символ определяется по категории Unicode из `unicodedata`, заполнители перечислены в `shared._INVISIBLE_CHARS`.
+Видимым не считается всё, что выглядит как пустота: пробелы любой ширины, табы, переносы строк, управляющие и форматирующие символы (например U+200B) и символы-заполнители (например U+3164). Символ определяется по категории Unicode из `unicodedata`, заполнители перечислены в `src/api/text_rules.py` (`_INVISIBLE_CHARS`).
 
-В схеме появились ключи `min_length`, `not_blank`, `item_not_blank`, `pattern`, `pattern_reason`, `item_pattern` и `item_pattern_reason`. Клиент получает их через `OPTIONS`.
+В метаданных Pydantic-схем (`Field` и `field_meta(...)` в `src/api/schemas/base.py`) задаются `min_length`, `max_length`, `max_bytes`, `not_blank`, `item_not_blank`, `pattern`, `pattern_reason`, `item_pattern` и `item_pattern_reason`. Клиент получает их через `openapi.json` и автогенерируемые ответы `OPTIONS` ([0020](0020-contract-first-openapi.md)).
 
 ## Почему
 Схема уже хранит пределы длины и отдаёт их клиенту, поэтому новые правила ложатся туда же и действуют на всех методах. Длина пароля и отказ от требований к составу следуют NIST SP 800-63B: обязательные классы символов приводят к предсказуемым паролям. Email проверяется грубо, потому что существование адреса подтверждает только письмо.
 
 ## Варианты
 
-### Правила в схеме api_info (выбран)
+### Правила в схеме параметров (выбран; изначально `api_info.py`, перенесены в `src/api/schemas/` по [0020](0020-contract-first-openapi.md))
 - Плюсы: один источник правил для сервера и клиента, проверка работает автоматически в `check_endpoint_structure`.
 - Минусы: `pattern` должен быть совместим с регулярными выражениями JavaScript.
 
@@ -54,7 +54,7 @@ supersedes:
 
 ## Последствия
 - Клиенту нужно показывать новые причины отказа из `errors` и не отправлять пустые статьи и комментарии.
-- `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "[a-z0-9_-]+"` в `OPTIONS /users`).
+- `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "[a-z0-9_-]+"` в `OPTIONS /users` и `openapi.json`).
 - Вход не проверяет формат: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы правила вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру.
 - `preview` статьи на пустоту не проверяется.
 - `include_tags` и `exclude_tags` в ленте не проверяются: это фильтры, они ничего не записывают.

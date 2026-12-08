@@ -5,22 +5,22 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, articles, comments, users, tests]
-files: [server/src/request_status.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/api_info.py, server/src/api/routes/, server/src/db/, server/tests/helpers.py]
+files: [server/src/request_status.py, server/src/api/errors.py, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/schemas/, server/src/api/routes/, server/src/db/, server/tests/helpers.py]
 date: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
 
 # 0011. Разделение 400 и 422, единый формат errors (pointer/detail) и декларативные перечисления
 
-Уточняет и обновляет таблицу ошибок и формат поля `errors` из [0004](0004-rest-api.md).
+Уточняет и обновляет таблицу ошибок и формат поля `errors` из [0004](0004-rest-api.md). В [0020](0020-contract-first-openapi.md) сама валидация перенесена на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`) с полным сохранением контракта `400`/`422` и `pointer`/`detail`.
 
 ## Правило для агента
 - Синтаксически некорректное JSON-тело (битый JSON, не-объект, пустое тело, неверный `Content-Type`) возвращает `400 /errors/bad-request` (`ErrorType.BadRequest`) **без** `errors`.
 - Любая семантическая ошибка валидации параметров или значений (включая императивные проверки в роутах и `src/db/`) возвращает `422 /errors/validation` (`ErrorType.InvalidParameters`) с непустым массивом `errors: [{"pointer", "detail"}]`.
 - Формат `pointer`: `"/<имя>"` для параметров body и query; `""` для ошибки уровня всего запроса.
-- Список допустимых значений скалярного поля задаётся ключом `"allowed"` в `api_info.py`, а не ручной проверкой в роуте.
+- Список допустимых значений скалярного поля задаётся через `field_meta(allowed=[...])` в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не ручной проверкой в роуте.
 
 ## Контекст
 После перехода на Problem Details ([0004](0004-rest-api.md)) в API оставались три расхождения:
@@ -39,13 +39,16 @@ supersedes:
 
 ### Единый формат `errors` и инвариант `Status`
 - Каждый ответ `422 /errors/validation` обязан содержать непустой список `errors`, где каждый элемент имеет вид `{"pointer": "<строка>", "detail": "<непустая строка>"}`.
-- `pointer` имеет вид `"/<имя>"` как для JSON-тела, так и для query-параметров (`"/title"`, `"/sort_column"`, `"/tags"`, `"/parent"`, `"/sub-users"`, `"/blocked-users"`). Для ошибки уровня всего запроса используется корневой указатель `""`.
+- `pointer` имеет вид `"/<имя>"` как для JSON-тела, так и для query-параметров (`"/title"`, `"/sort_column"`, `"/tags"`, `"/parent"`; исторически также `"/sub-users"`, `"/blocked-users"` до их выноса в отдельные эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md)). Для ошибки уровня всего запроса используется корневой указатель `""`.
 - Для взаимоисключающей пары `username`/`email` в `POST /auth/login` возвращаются два элемента: на `"/username"` и `"/email"`.
 - Инвариант проверяется программно в `src/request_status.py::Status.__init__`: `InvalidParameters` без непустого корректного списка `errors` бросает `TypeError`/`ValueError`, а любое другое значение `ErrorType` (включая `BadRequest`) с `errors is not None` бросает `ValueError`.
 
 ### Декларативные перечисления и проверка тела
-- `shared.read_body` проверяет `isinstance(body, dict)` до `check_structure` и при любом отклонении сразу возвращает `400 /errors/bad-request` (`"Request body must be a JSON object"`) — одинаково для всех методов с JSON-телом, включая `PATCH /users/me`. Валидный `{}` с `Content-Type: application/json` в `PATCH /users/me` по-прежнему допустим.
-- `shared.check_structure` поддерживает `"allowed": [...]` для скалярных полей (`detail`: `"must be one of {allowed}"`). `sort_column` и `sort_direction` перенесены в `api_info.articles_get`.
+- Изначально `shared.read_body` проверяла `isinstance(body, dict)` до `check_structure` и при любом отклонении сразу возвращала `400 /errors/bad-request` (`"Request body must be a JSON object"`) — одинаково для всех методов с JSON-телом, включая `PATCH /users/me`. Валидный `{}` с `Content-Type: application/json` в `PATCH /users/me` по-прежнему допустим.
+- Изначально `shared.check_structure` поддерживала `"allowed": [...]` для скалярных полей (`detail`: `"must be one of {allowed}"`), а `sort_column` и `sort_direction` были перенесены в `api_info.articles_get`.
+
+> [!NOTE]
+> **Актуализация после [0020](0020-contract-first-openapi.md) и задачи `server/issues/done/0076-remove-legacy-api-validation-layer.md`:** функции `shared.read_body`, `shared.check_structure` и ручной `api_info.articles_get` удалены. Проверка JSON-объекта (`400`) и скалярного перечисления `allowed` (`422`) выполняется в `src/api/validation.py` (`parse_body`, `parse_query`, `_validate_single_field`) поверх Pydantic-схем в `src/api/schemas/` (например, `ArticlesGetQuery` в `src/api/schemas/articles.py`), а `OPTIONS` и `openapi.json` генерируются автоматически.
 
 ## Почему
 - **400 vs 422 по RFC 9110:** клиент отличает синтаксически битый запрос от ошибок заполнения полей по HTTP-коду, не разбирая текст `detail`.

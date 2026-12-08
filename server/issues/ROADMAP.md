@@ -10,6 +10,8 @@
 2. ~~[0039](done/0039-restrict-cors-origins.md) — ограничить CORS через `CORS_ORIGINS` (fail-closed).~~
 3. ~~[0040](0040-logging-decorators-and-stdout-stream.md) — переставить `@safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`).~~
 4. ~~[0007](done/0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](0040-logging-decorators-and-stdout-stream.md))*.~~
+3. ~~[0040](done/0040-logging-decorators-and-stdout-stream.md) — переставить `@safe_api` внутрь, добавить `@functools.wraps`, перевести логи на `StreamHandler` (`stdout`/`stderr`).~~
+4. ~~[0007](done/0007-sensible-logging.md) — писать в лог только операции и полезные данные (без 16 МБ тел) + `MAX_CONTENT_LENGTH` *(после [0040](done/0040-logging-decorators-and-stdout-stream.md))*.~~
 5. ~~[0036](done/0036-gunicorn-wsgi-server.md) — перевести продакшн и e2e-тесты на WSGI-сервер Gunicorn *(опирается на `0037`, `0039`, `0040`, `0041`)*.~~
 6. ~~[0038](done/0038-docker-secrets-and-pinned-requirements.md) — убрать секреты из Docker-образов, добавить `.dockerignore`, зафиксировать версии и разделить `requirements.txt` / `requirements-dev.txt`.~~
 
@@ -29,7 +31,7 @@
 
 ## Исправления, валидация и окружение (по итогам аудита)
 
-14. [0092](0092-sync-adrs-rules-and-docs.md) — синхронизировать устаревшие ADR (`0009`, `0021`), правила агента (`AGENTS.md` / скиллы) и документацию (`README.md`, `ROADMAP.md`).
+14. ~~[0092](done/0092-sync-adrs-rules-and-docs.md) — синхронизировать устаревшие ADR (`0009`, `0021`), правила агента (`AGENTS.md` / скиллы) и документацию (`README.md`, `ROADMAP.md`).~~
 15. [0082](0082-unified-reaction-tables.md) — объединить таблицы реакций в `article_reactions` и `comment_reactions` (взаимоисключение лайка и дизлайка на уровне БД).
 16. [0091](0091-reproducible-env-pinned-versions-and-db-bootstrap.md) — зафиксировать и выровнять версии всех зависимостей/утилит и сделать поднятие БД и окружения с нуля (`init-db`, `make run`, `/health`).
 17. [0089](0089-auth-fields-max-length.md) — добавить защитные ограничения `max_length` на поля auth и паролей при глобальном лимите `MAX_CONTENT_LENGTH = 20 MB`.

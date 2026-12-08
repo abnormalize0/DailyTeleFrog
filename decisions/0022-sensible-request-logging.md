@@ -7,7 +7,7 @@ scope: [backend]
 areas: [api, logging]
 files: [server/src/api/decorators.py, server/src/api/shared.py, server/src/api/tests/test_decorators.py, server/tests/routes/test_logging.py]
 date: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -25,7 +25,7 @@ supersedes:
 2. **Состав записи в логе:**
    - операция: HTTP-метод, путь (`request.path`), имя обработчика;
    - актор: `flask.g.actor`, выставляемый в `require_auth` / `optional_auth` (`server/src/api/shared.py`), либо `anonymous` для неавторизованных запросов;
-   - тело запроса: размер в байтах (`request.content_length`) и отсортированный список верхнеуровневых ключей JSON-объекта без значений (либо маркеры `<empty>`, `<non-dict>`, `<invalid-json>`, `<too-deeply-nested>`, `<payload-too-large>`);
+   - тело запроса: размер в байтах (`request.content_length`) и отсортированный список верхнеуровневых ключей JSON-объекта без значений (либо маркеры `<empty>`, `<non-dict>`, `<non-json-or-invalid>`, `<too-deeply-nested>`, `<payload-too-large>`);
    - query-строка: компактное представление с жёсткой обрезкой до 512 символов (с суффиксом `...`);
    - заголовки запроса в лог не пишутся (что исключает утечку `Authorization` в любом регистре и иных чувствительных заголовков);
    - результат: HTTP-статус, заголовок `Location` (если есть, например при `201 Created`) и тело ответа только при `status_code >= 400` (успешные ответы не логируются, так как содержат токены).

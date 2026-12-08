@@ -11,9 +11,9 @@ description: "Use at the end of every DailyTeleFrog backend task before reportin
 
 - В конце кодовой задачи, **строго после** `black`, `make verify` и полного `make test`, до записи `## Итог` и переноса тикета в `issues/done/`.
 - Найденные проблемы записываются в [issues/REJECT_LOG.md](../../../issues/REJECT_LOG.md) (Шаг 4).
-- **Критерий пропуска ревьюера:** пропускать субагента разрешено, если:
-  1. в `git status --short` нет изменений в `*.py`, SQL/схемах, `pyproject.toml`, `Makefile`, `deployment/*`, `.gitignore`, `.agents/**`, `openapi.json`, `quality/*` (строго документация/текстовые `.md` файлы); или
-  2. это мелкая локальная правка (<= 40 изменённых строк в 1–2 файлах без изменения схемы БД, Auth или API-контракта).
+- **Критерий пропуска ревьюера (единый источник правды — `AGENTS.md`, п. 9):** пропускать субагента разрешено, если:
+  1. в `git status --short` нет изменений в `*.py`, SQL/схемах, `pyproject.toml`, `Makefile`, `deployment/*`, `.gitignore`, `AGENTS.md`, `ARCH_INVARIANTS.md`, `.agents/**`, `openapi.json`, `quality/*` (строго документация/текстовые `.md` файлы); или
+  2. это мелкая локальная правка (<= 100 изменённых строк в 1–3 файлах без изменения схемы БД, Auth или API-контракта).
 
 ## Шаг 1. Подготовка diff от `main`
 

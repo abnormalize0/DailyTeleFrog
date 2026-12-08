@@ -5,14 +5,14 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, auth, db]
-files: [server/src/db/scheme/, server/src/db/auth.py, server/src/backend.py, server/src/api/routes/, server/src/api/shared.py, server/src/api/api_info.py, server/tests/conftest.py, server/tests/routes/]
+files: [server/src/db/scheme/, server/src/db/auth.py, server/src/backend.py, server/src/api/routes/, server/src/api/shared.py, server/src/api/schemas/, server/tests/conftest.py, server/tests/routes/]
 date: 2026-09-27
-updated: 2026-12-02
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
 
-> Пути и формат ошибок в этой записи указаны на момент решения. Актуальные — в [0004](0004-rest-api.md): например, `POST /login` стал `POST /auth/login`, а `/users/data` стал `/users/me`. Смысл решения не изменился.
+> Пути, модули и формат ошибок в тексте ниже указаны на момент решения. Актуальные — в [0004](0004-rest-api.md), [0012](0012-account-security.md) и [0020](0020-contract-first-openapi.md): `POST /login` → `POST /auth/login`, `/users/data` → `/users/me`, `require_auth`/`optional_auth` лежат в `src/api/shared.py`, ошибка токена — `401 /errors/invalid-token` (`ErrorType.InvalidToken`), схемы описываются в `src/api/schemas/`, а `POST /auth/logout-all` уже реализован. Смысл решения не изменился.
 
 # 0003. Авторизация через access/refresh токены вместо username в запросе
 
@@ -20,12 +20,12 @@ supersedes:
 Личность вызывающего для всех методов, которым она нужна, определяется access
 token'ом из заголовка `Authorization: Bearer <access_token>`, а не полем
 `username` в теле запроса — такого поля у этих методов больше нет. Метод либо:
-- **обязательно авторизован** (`require_auth` в api.py) — отсутствие/невалидность/
-  истечение токена это `ValueError "Missing or invalid token"`;
+- **обязательно авторизован** (`require_auth` в `src/api/shared.py`) — отсутствие/невалидность/
+  истечение токена даёт `401 /errors/invalid-token` (`ErrorType.InvalidToken`, см. [0004](0004-rest-api.md));
 - **опционально авторизован** (`optional_auth`) — отсутствие заголовка означает
-  анонимного вызывающего (внутри — `None`, см. 0008), но **присутствующий и
-  невалидный** токен — это ошибка, а не тихий откат к анонимному доступу;
-- **публичный** (регистрация, `/login`, `/auth/refresh`) — токен не участвует.
+  анонимного вызывающего (внутри — `None`, см. [0008](0008-anonymous-user.md)), но **присутствующий и
+  невалидный** токен — это `401`, а не тихий откат к анонимному доступу;
+- **публичный** (регистрация, `/auth/login`, `/auth/refresh`) — токен не участвует.
 
 Новый защищённый или персонализированный метод обязан использовать
 `require_auth`/`optional_auth`, а не принимать `username` от клиента как факт.
@@ -127,5 +127,4 @@ token'ом из заголовка `Authorization: Bearer <access_token>`, а н
 - Если нагрузка вырастет настолько, что лишний `SELECT` на каждый запрос станет
   заметен — тогда пересмотреть в пользу варианта B (JWT access token).
 - Если понадобится «выйти со всех устройств одной кнопкой» отдельно от смены
-  пароля — уже есть `auth.revoke_all_tokens`, нужно только завести отдельный
-  API-метод.
+  пароля — уже реализовано в `POST /auth/logout-all` (`src/api/routes/auth_logout_all.py`, поверх `auth.revoke_all_tokens`).

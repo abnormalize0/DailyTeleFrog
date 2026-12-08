@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, users, subscriptions]
 files: [server/src/db/scheme/article_tag.py, server/src/db/scheme/tag_relation.py, server/src/db/user.py, server/src/backend.py, server/src/api/schemas/users.py, server/src/api/schemas/tags.py, server/src/api/routes/users_me.py, server/src/api/routes/users_subscription.py, server/src/api/routes/users_blacklist.py, server/src/api/routes/tags_subscription.py, server/src/api/routes/tags_blacklist.py, server/openapi.json]
 date: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -21,7 +21,7 @@ supersedes:
 - `PUT` идемпотентно устанавливает связь (снимая противоположную, если она была) и возвращает `204`; `DELETE` идемпотентно удаляет только указанный тип связи (не затрагивая противоположный) и возвращает `204`.
 
 ## Контекст
-Задача `issues/0015-subscriptions-blacklists-rest-endpoints.md`. Ранее подписки и блокировки передавались в `PATCH /users/me` через `kebab-case` поля (`sub-tags`, `blocked-tags`, `sub-users`, `blocked-users`), которые смешивались с полями профиля и не позволяли снять подписку или блокировку, вернув нейтральное состояние.
+Задача `server/issues/done/0015-subscriptions-blacklists-rest-endpoints.md`. Ранее подписки и блокировки передавались в `PATCH /users/me` через `kebab-case` поля (`sub-tags`, `blocked-tags`, `sub-users`, `blocked-users`), которые смешивались с полями профиля и не позволяли снять подписку или блокировку, вернув нейтральное состояние.
 
 ## Решение
 1. **Эндпоинты подписок и блокировок пользователей:**

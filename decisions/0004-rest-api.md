@@ -5,21 +5,24 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, tests]
-files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/decorators.py, server/src/api/routes/, server/src/api/api_info.py, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
+files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/schemas/, server/src/api/decorators.py, server/src/api/routes/, server/src/api/api_info.py, server/openapi.json, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-01
+updated: 2026-12-08
 superseded_by:
 supersedes: 0001
 ---
 
 # 0004. Устройство API
 
-Единственная действующая запись про API-методы. Заменяет [0001](0001-api-method-conventions.md) целиком: правила структуры из неё перенесены сюда, чтобы всё про API лежало в одном месте.
+Единственная действующая запись про базовое устройство API-методов. Заменяет [0001](0001-api-method-conventions.md) целиком: правила структуры из неё перенесены сюда, чтобы всё про API лежало в одном месте.
+
+> [!NOTE]
+> Коды валидации `400` vs `422` и формат `errors` (`pointer`/`detail`) уточнены в [0011](0011-validation-422-and-pointer-detail.md). Валидация, схемы и автогенерация `OPTIONS`/`openapi.json` переведены на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`, `src/api/registry.py`) в [0020](0020-contract-first-openapi.md). Подписки и блокировки вынесены из `PATCH /users/me` в отдельные REST-эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md).
 
 ## Правило для агента
 
 ### Структура и инварианты метода
-1. Один файл на путь в `server/src/api/routes/`. Общие хелперы и `app` лежат в `server/src/api/shared.py`, а `api.py` только собирает их и запускает сервер.
+1. Один файл на путь в `server/src/api/routes/`. Общие хелперы и `app` лежат в `server/src/api/shared.py`, `api.py` собирает маршруты и регистрирует `OPTIONS`, а точка входа WSGI/запуска вынесена в `server/src/api/wsgi.py` (`create_app`) и `server/start.py` (см. [0023](0023-gunicorn-wsgi-server.md)).
 2. На каждый `api_<путь>_<глагол>` есть отдельный e2e-тест `test_<путь>_<глагол>` в `server/tests/routes/test_<путь>.py`.
 3. У метода есть подробный докстринг: Принимает, Отдает, Ошибки, Контракт.
 4. Метод атомарен: `session.rollback()` при ошибке и `session.commit()` при успехе внутри `with get_session() as session:`.
@@ -83,9 +86,9 @@ supersedes: 0001
 - **Два вида 401:** на `invalid-token` клиент обновляет токены через `/auth/refresh`, а неверный пароль так не исправить. По той же причине неверный текущий пароль при смене даёт 403: токен в этом случае валиден.
 - **`/errors/not-found` один на все сущности:** какая именно сущность не найдена, ясно из URL запроса. Отдельные виды не дали бы клиенту новой информации.
 - **400 на ссылку внутри тела** (неверный `root` у комментария, несуществующий пользователь в подписках): URL при этом существует, ошибочно только содержимое запроса.
-- **Пределы длины живут в схеме параметров** (`max_length`, `max_bytes`, `item_max_length` в `api_info.py`): значение длиннее колонки иначе дошло бы до MySQL и вернулось как 500. Предел `String(n)` берётся прямо из колонки, а не дублируется числом. Клиент видит пределы в ответе `OPTIONS`.
-- **Одинаковые теги статьи запрещены и дают 400:** их определяет первичный ключ `article_tags`, а не сравнение в Python, потому что правило сравнения (например, без учёта регистра) задаёт БД.
-- **Повторная подписка или блокировка не считается ошибкой:** `PATCH` описывает нужное состояние, и оно уже достигнуто.
+- **Пределы длины живут в схеме параметров** (`Field(max_length=...)` и `field_meta(...)` в Pydantic-схемах `src/api/schemas/`, см. [0020](0020-contract-first-openapi.md)): значение длиннее колонки иначе дошло бы до MySQL и вернулось как 500. Предел `String(n)` берётся прямо из колонки, а не дублируется числом. Клиент видит пределы в `openapi.json` и автогенерируемых ответах `OPTIONS`.
+- **Одинаковые теги статьи запрещены и дают 422** (изначально 400 до [0011](0011-validation-422-and-pointer-detail.md)): их определяет первичный ключ `article_tags`, а не сравнение в Python, потому что правило сравнения (например, без учёта регистра) задаёт БД.
+- **Повторное применение того же состояния не считается ошибкой:** `PATCH /users/me` и идемпотентные `PUT`/`DELETE` подписок и блокировок ([0024](0024-subscriptions-and-blacklists-rest-api.md)) описывают нужное состояние, и оно уже достигнуто.
 
 ## Варианты
 ### Половинчатый REST из 0001
@@ -100,8 +103,8 @@ supersedes: 0001
 
 ## Примеры
 ```python
-parameters, error = read_body(api_info.articles_post)
-if error:
+payload, error = parse_body(ArticlesPostRequest)
+if error is not None:
     return error
 ...
 if status.is_error:
@@ -109,16 +112,17 @@ if status.is_error:
     return problem_response(status)
 
 session.commit()
-return {"article_id": article_id}, 201, {"Location": f"/articles/{article_id}"}
+response_body = ArticleCreateResponse(article_id=article_id).model_dump(mode="json")
+return response_body, 201, {"Location": f"/articles/{article_id}"}
 ```
 
 ```json
 {
   "type": "/errors/validation",
   "title": "Invalid request parameters",
-  "status": 400,
-  "detail": "Wrong request parameters structure.",
-  "errors": [{ "name": "title", "reason": "is required" }]
+  "status": 422,
+  "detail": "Wrong request parameters structure",
+  "errors": [{ "pointer": "/title", "detail": "is required" }]
 }
 ```
 

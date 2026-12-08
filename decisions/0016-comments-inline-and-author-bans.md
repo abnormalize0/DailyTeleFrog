@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, comments, articles, moderation, ui]
 files: [server/src/db/scheme/comment.py, server/src/db/comment.py, server/src/api/routes/comments_item.py, server/src/api/routes/articles_comments.py]
 date: 2026-11-30
-updated: 2026-12-07
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -43,7 +43,7 @@ supersedes:
 Запрет самоудаления защищает ветки обсуждения от потери контекста по прихоти комментатора, а разделение бана от автора и читательского игнор-листа не лишает забаненного читателя уже оплаченного доступа к контенту.
 
 ## Последствия
-- Текущая реализация `DELETE /comments/{id}` (`src/db/comment.py::delete`, `src/api/routes/comments_item.py`) не соответствует этому решению и вынесена в задачу `issues/0046-comment-delete-permissions.md`.
+- Права `DELETE /comments/{id}` (`src/db/comment.py::delete`, `src/api/routes/comments_item.py`) обновлены в задаче `server/issues/done/0046-comment-delete-permissions.md`: удалять комментарий может только автор статьи (проверка модератора сообщества и админа добавится после реализации сообществ).
 - Для инлайн-комментариев в бэклоге (`0019`) остаётся открытым вопрос гранулярности привязки и поведения при редактировании/удалении текста статьи.
 
 ## Что осталось сделать

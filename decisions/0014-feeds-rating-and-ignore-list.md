@@ -5,9 +5,9 @@ status: accepted
 implementation: partial
 scope: [backend, frontend]
 areas: [api, db, articles, users, feeds, subscriptions, ui]
-files: [server/src/api/routes/articles.py, server/src/db/article.py, server/src/db/user.py]
+files: [server/src/api/routes/articles.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/user.py]
 date: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -46,8 +46,8 @@ supersedes:
 Единый приоритет «платная подписка > игнор-лист» гарантирует, что пользователь всегда видит контент автора, которого поддержал деньгами, а простая формула рейтинга без порогов и антиабуз-задержек убирает непрозрачность на этапе запуска.
 
 ## Последствия
-- В `server/src/db/article.py` при добавлении платных подписок, игнор-листа сообществ и стартовой ленты нужно учитывать инвариант приоритета прямо в SQL-условиях выборки.
-- Читательский игнор-лист (`user_blacklist`, `tag_blacklist`, будущий `community_blacklist`) остаётся отдельным механизмом от «бана от автора» (`0016`) — при доработке эндпоинтов в задаче `0015-subscriptions-blacklists-rest-endpoints.md` термины должны быть чётко разделены.
+- В `server/src/db/article.py` и `server/src/db/article_feed.py` при добавлении платных подписок, игнор-листа сообществ и стартовой ленты нужно учитывать инвариант приоритета прямо в SQL-условиях выборки.
+- Читательский игнор-лист (`user_relations`, `tag_relations` с `relation_type='blacklist'` по [0021](0021-unified-subscription-blacklist-tables.md), будущий игнор сообществ; API-эндпоинты вынесены в [0024](0024-subscriptions-and-blacklists-rest-api.md), задача `server/issues/done/0015-subscriptions-blacklists-rest-endpoints.md`) остаётся отдельным механизмом от «бана от автора» ([0016](0016-comments-inline-and-author-bans.md)).
 
 ## Что осталось сделать
 - [x] [backend] Базовый рейтинг `upvotes - downvotes` и общая карма профиля по постам и комментариям.

@@ -7,7 +7,7 @@ scope: [backend]
 areas: [api, tests]
 files: [server/src/api/routes/, server/src/api/shared.py, server/src/backend.py, server/src/db/, server/src/db/rows.py, server/src/api/tests/test_transactions.py, server/src/conftest.py, server/src/tests/helpers.py, server/tests/routes/test_atomicity.py, server/tests/routes/test_concurrency.py, server/tests/conftest.py, server/Makefile]
 date: 2026-11-01
-updated: 2026-11-26
+updated: 2026-12-08
 superseded_by:
 supersedes:
 ---
@@ -22,7 +22,7 @@ supersedes:
 - Метод с двумя и более записями получает тест в `tests/routes/test_atomicity.py`: сбой последней записи через `fail_write`, сравнение `read_all_rows()` до и после запроса.
 - Запись, которая должна пережить ошибочный ответ, противоречит правилу. Такой случай сначала обсуди с пользователем.
 - Проверка перед записью не защищает от параллельного запроса, поэтому конфликт ключа не должен давать 500. Строку-связь добавляй через `rows.add_if_missing`. Если значение обязано быть уникальным, перехватывай `IntegrityError` при `flush` и возвращай `Status` с ошибкой. `rollback` при этом остаётся за методом.
-- Сервер работает на READ COMMITTED (`shared.get_session`). Если взаимоисключающие строки лежат в разных таблицах, ключ их не защитит: блокируй строку владельца перед чтением, как `rows.lock_user_reactions`. Блокирующее чтение несуществующей строки не используй.
+- Сервер работает на READ COMMITTED (`shared.get_session`). Строгие строковые блокировки (`rows.lock_user`, `lock_user=True`, `FOR UPDATE`/`FOR SHARE`) применяются в контуре Auth и безопасности аккаунта (см. [0019](0019-accepted-risks-and-open-backlog.md), §1.1); блокирующее чтение несуществующей строки не используй. Для взаимоисключающих контентных связей используй единую таблицу с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` (см. [0021](0021-unified-subscription-blacklist-tables.md); для реакций перенос на единые таблицы запланирован в `server/issues/0082-unified-reaction-tables.md`).
 
 ## Контекст
 Задача `issues/done/0004-api-atomicity.md`. Пункт 4 из 0004 описывал только паттерн и ничем не проверялся.
@@ -35,10 +35,13 @@ supersedes:
 Параллельные запросы в это определение не входят: связку «проверили, потом записали» не защищают ни REPEATABLE READ, ни READ COMMITTED. Частичных записей такие запросы не оставляют, но конфликт ключа не должен доходить до клиента как 500.
 
 ### Конфликты параллельных запросов
-- `rows.add_if_missing` вставляет строку-связь в точке сохранения. Повтор считается успехом, а остальные изменения запроса сохраняются. Через эту функцию идут реакции, подписки, блокировки и история имён.
+- `rows.add_if_missing` вставляет строку-связь в точке сохранения. Повтор считается успехом, а остальные изменения запроса сохраняются. Через эту функцию идут реакции (до закрытия `0082`) и история имён (`user_name_history`); подписки и блокировки переведены на `INSERT ... ON DUPLICATE KEY UPDATE` в единых таблицах ([0021](0021-unified-subscription-blacklist-tables.md)).
 - `user.add_user` и `user.update_email` перехватывают `IntegrityError` при `flush` и возвращают 409. Транзакция к этому моменту уже откачена, поэтому `add_user` не различает username и email и отвечает общим текстом `Username or email is already taken`.
-- Лайк и дизлайк лежат в разных таблицах, поэтому ключ не запрещает им существовать вместе. `rows.lock_user_reactions` блокирует строку пользователя, и `PUT` реакций одного пользователя выполняются по очереди. Реакции разных пользователей друг друга не ждут.
+- Лайк и дизлайк лежат в разных таблицах, поэтому ключ не запрещает им существовать вместе. Изначально `rows.lock_user_reactions` блокировала строку пользователя, чтобы `PUT` реакций одного пользователя выполнялись по очереди.
 - Сервер работает на READ COMMITTED. Иначе запрос, дождавшийся блокировки, читал бы снимок из начала транзакции и не видел бы реакцию предыдущего запроса.
+
+> [!NOTE]
+> **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1):** функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). До выполнения задачи `server/issues/0082-unified-reaction-tables.md` (перенос реакций на единые таблицы `article_reactions` и `comment_reactions` по образцу [0021](0021-unified-subscription-blacklist-tables.md)) в раздельных таблицах `article_likes`/`article_dislikes` и `comment_likes`/`comment_dislikes` остаётся открытое окно гонки при параллельных `PUT /like` и `PUT /dislike` одного пользователя.
 
 ### Результат проверки методов
 Просмотрены все методы в `src/api/routes/`. Каждый работает в одной транзакции, правило соблюдается.
@@ -50,7 +53,7 @@ supersedes:
 | `POST /auth/login` | access, refresh | сбой записи refresh |
 | `POST /auth/refresh` | отзыв старого, access, refresh | сбой записи refresh |
 | `POST /auth/logout`, `POST /auth/logout-all` | access, refresh | сбой отзыва refresh |
-| `PATCH /users/me` | любое число полей и связей | ошибка в последнем значении и сбой записи |
+| `PATCH /users/me` | поля профиля (при смене `nickname` — также `user_name_history`; связи вынесены в [0024](0024-subscriptions-and-blacklists-rest-api.md)) | ошибка в значении и сбой записи |
 | `DELETE /users/me` | аккаунт, связи, токены | сбой отзыва refresh |
 | `PUT /users/me/password` | пароль, токены | сбой отзыва refresh |
 | `POST /users`, `PUT /users/me/email`, `POST /articles/{id}/comments`, `DELETE` статьи, комментария и реакций | одна | тест не нужен |
@@ -58,7 +61,7 @@ supersedes:
 
 ### Как проверяется
 - `tests/routes/test_atomicity.py`: сервер получает настоящую ошибку MySQL на последней записи, после чего тест сравнивает содержимое всех таблиц со снимком.
-- `tests/routes/test_concurrency.py`: одновременные одинаковые запросы не дают 500. Unit-тесты воспроизводят ту же гонку детерминированно: `open_snapshot` фиксирует снимок транзакции, а `commit_rows` коммитит строку из другой транзакции. Проверка её не видит, а ключ видит.
+- `tests/routes/test_concurrency.py`: одновременные запросы в контуре Auth и безопасности аккаунта не дают 500 и не нарушают инварианты ([0019](0019-accepted-risks-and-open-backlog.md), §1.1). Unit-тесты воспроизводят гонки детерминированно: `open_snapshot` фиксирует снимок транзакции, а `commit_rows` коммитит строку из другой транзакции. Проверка её не видит, а ключ видит.
 - `src/api/tests/test_transactions.py`: разбор исходников без запуска. `commit` и `rollback` есть только в `routes`, у каждого метода не больше одной сессии и одного `commit`. Эта проверка работает и для новых методов, у которых ещё нет своего теста.
 - `make test-env` запускает тестовую MySQL с `--log-bin-trust-function-creators=1`: иначе пользователю без SUPER нельзя создавать триггеры.
 
@@ -107,7 +110,7 @@ supersedes:
 - Просроченные токены удаляются при успешных `login` и `refresh`. Токены пользователей, которые больше не вернутся, остаются в таблицах (осознанно отложено в [0012](0012-account-security.md)).
 - Прогон e2e-тестов стал дольше примерно на две с половиной минуты.
 - `POST /auth/refresh` с одним токеном при одновременных запросах строго сериализуется через `rows.lock_user`: выигрывает ровно один запрос (`200`), остальные получают `401 /errors/invalid-token` (см. `issues/done/0012-auth-revocation-race.md`). Обнаружение кражи refresh-токена и вопрос гонки вкладок осознанно отложены в [0012](0012-account-security.md).
-- Пропускная способность встроенного сервера Flask около 20 запросов в секунду на `GET /articles/{id}`. Дальше ответы замедляются до 1–3 секунд, ошибок при этом нет.
+- Пропускная способность встроенного сервера Flask составляла около 20 запросов в секунду на `GET /articles/{id}` (исторический замер до перехода на Gunicorn в [0023](0023-gunicorn-wsgi-server.md)). Дальше ответы замедлялись до 1–3 секунд, ошибок при этом нет.
 
 ## Что осталось сделать
 - [x] Проверить все методы в `src/api/routes/`.
