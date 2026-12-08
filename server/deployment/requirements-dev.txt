@@ -1,5 +1,5 @@
 # Dev-зависимости для детерминированного Quality Gate и локальной проверки типов.
-# Версии зафиксированы для воспроизводимости `make verify` и `quality/quality_baseline.json`.
+# Версии зафиксированы для воспроизводимости `make verify`.
 black==26.10.1
 ruff==0.17.6
 mypy==2.4.1
@@ -8,12 +8,11 @@ vulture==2.16
 types-requests==2.33.0.20261030
 
 # Pure-Python рантайм- и тестовые зависимости для локального анализа типов без mysqlclient.
-# Версии синхронизированы с requirements.txt и requirements-test.txt, кроме SQLAlchemy:
-# локальный Quality Gate на Python 3.12 использует 2.1.9 (зафиксировано в quality_baseline.json),
-# а прод-образ на ubuntu:22.04 (Python 3.10) — 2.0.59.
+# Версии строго синхронизированы с requirements.txt и requirements-test.txt (Python 3.12).
 Flask==3.1.3
 Flask-Cors==6.0.5
 SQLAlchemy==2.1.9
+gunicorn==27.0.1
 python-dotenv==1.2.4
 requests==2.34.2
 pytest==9.2.0

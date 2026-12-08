@@ -27,6 +27,11 @@ def test_error_type_table() -> None:
         ErrorType.Forbidden: ("forbidden", "Forbidden", 403),
         ErrorType.NotFound: ("not-found", "Resource not found", 404),
         ErrorType.Conflict: ("conflict", "Resource conflict", 409),
+        ErrorType.ServiceUnavailable: (
+            "service-unavailable",
+            "Service unavailable",
+            503,
+        ),
         ErrorType.UnexpectedError: ("internal-error", "Internal server error", 500),
     }
     assert expected_map == ERROR_HTTP_MAP

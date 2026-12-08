@@ -24,7 +24,7 @@ pip install -r deployment/requirements.txt
 - `CORS_ORIGINS` — список разрешённых origin для CORS через запятую (например, `http://localhost:5173`). Если переменная не задана или пуста, CORS закрыт для всех внешних origin (fail-closed); при локальной разработке и деплое нужно явно прописать origin фронтенда в `.env`.
 - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнера `mysql:1.0` (`make run`, `make test-env`).
 
-Схема базы данных не создаётся через `start.py` — она должна уже существовать (тестовый набор пересоздаёт таблицы из `scheme.Base.metadata`).
+Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте таблицы идемпотентной командой `python3 -m src.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы сам).
 
 ## Запуск сервера
 
@@ -45,11 +45,16 @@ python3 start.py -t --working-directory <dir>  # перейти в <dir> пер�
 В директории `server/` команда `make` без аргументов выводит список всех доступных целей:
 
 ```bash
-make build-os    # базовый образ с системными пакетами и прод Python-зависимостями (requirements.txt)
-make build-code  # продакшн-образ сервера (stage prod, без тестовых пакетов и .env)
-make build-db    # образ MySQL
-make run         # поднять сеть и контейнеры БД и сервера
+make build-os       # базовый образ (Python 3.12.3 multi-stage + прод-зависимости из requirements.txt)
+make build-code     # продакшн-образ сервера (stage prod, non-root appuser, CMD Gunicorn, без тестовых пакетов и .env)
+make build-db       # образ MySQL (8.3.0)
+make run            # с нуля поднять сеть, MySQL с volume mvp-mysql-data, проинициализировать схему и запустить сервер
+make init-db        # идемпотентно создать таблицы БД с нуля (без pytest)
+make stop           # остановить и удалить контейнеры server и db (данные в volume сохраняются)
+make restart-server # пересобрать prod-образ и перезапустить контейнер server
 ```
+
+Готовность сервера и подключения к MySQL проверяется через `GET /health` (`200 {"status": "ok"}`, при недоступности БД — `503`).
 
 ## Тестирование
 

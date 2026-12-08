@@ -25,6 +25,7 @@ ERROR_HTTP_MAP: dict[ErrorType, tuple[str, str, int]] = {
     ErrorType.Forbidden: ("forbidden", "Forbidden", 403),
     ErrorType.NotFound: ("not-found", "Resource not found", 404),
     ErrorType.Conflict: ("conflict", "Resource conflict", 409),
+    ErrorType.ServiceUnavailable: ("service-unavailable", "Service unavailable", 503),
     ErrorType.UnexpectedError: ("internal-error", "Internal server error", 500),
 }
 

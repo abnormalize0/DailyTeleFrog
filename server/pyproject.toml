@@ -4,7 +4,7 @@
 line-length = 88
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 88
 
 [tool.ruff.lint]
@@ -25,7 +25,9 @@ select = [
 ]
 # Проект использует русские комментарии, докстринги и сообщения об ошибках;
 # RUF001-RUF003 дают ложные срабатывания на кириллицу рядом с латиницей.
-ignore = ["RUF001", "RUF002", "RUF003"]
+# UP042 (StrEnum) и UP047 (PEP 695) отключены, чтобы переход на py312 не
+# требовал массовой переписки существующих Enum/TypeVar и старых тестов.
+ignore = ["RUF001", "RUF002", "RUF003", "UP042", "UP047"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -43,7 +45,7 @@ max-complexity = 15
 "src/api/decorators.py" = ["BLE001"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 plugins = ["pydantic.mypy"]
 strict = true
 disallow_any_explicit = true

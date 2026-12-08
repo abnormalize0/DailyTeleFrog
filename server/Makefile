@@ -17,21 +17,50 @@ build-code: ## Собрать продакшн-образ с кодом серв
 build-db: ## Собрать образ базы данных.
 	docker build -t mysql\:1.0 -f deployment/code_mysql.dockerfile .
 
-# Команда задаётся здесь, потому что CMD образа code_server только держит контейнер
-# живым: тесты сами запускают и останавливают сервер внутри него.
-# Без --preload: каждый воркер создаёт собственный пул SQLAlchemy после fork
+# Продакшн-образ code_server:1.0 сам задаёт CMD с Gunicorn (без --preload)
+# и работает от непривилегированного пользователя appuser
 # (см. decisions/0023-gunicorn-wsgi-server.md).
-RUN_SERVER = docker run --env-file .env -dp 127.0.0.1:5000:5000 --name=server --network=mvp-net -w /app code_server\:1.0 gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"
+RUN_SERVER = docker run --env-file .env -dp 127.0.0.1:5000:5000 --name=server --network=mvp-net code_server\:1.0
+
+.PHONY: init-db
+init-db: ## Идемпотентно создать таблицы БД с нуля (без pytest).
+	docker run --rm --env-file .env --network=mvp-net code_server\:1.0 python3 -m src.db.init_db
 
 .PHONY: run
-run: ## Запустить контейнеры базы данных и сервера.
-	docker network create mvp-net
-	docker run --env-file .env -dp 127.0.0.1:3306:3306 --name=db --network=mvp-net mysql\:1.0
+run: ## Поднять с нуля (или перезапустить) БД с volume, проинициализировать схему и запустить сервер.
+	@docker image inspect mysql:1.0 >/dev/null 2>&1 || $(MAKE) build-db
+	@docker image inspect os_server:1.0 >/dev/null 2>&1 || $(MAKE) build-os
+	@docker image inspect code_server:1.0 >/dev/null 2>&1 || $(MAKE) build-code
+	@docker network inspect mvp-net >/dev/null 2>&1 || docker network create mvp-net
+	@if [ "$$(docker inspect -f '{{.State.Running}}' db 2>/dev/null)" = "true" ]; then \
+		echo "Container db is already running"; \
+	elif docker container inspect db >/dev/null 2>&1; then \
+		docker start db; \
+	else \
+		docker run --env-file .env -dp 127.0.0.1:3306:3306 -v mvp-mysql-data:/var/lib/mysql --name=db --network=mvp-net mysql\:1.0; \
+	fi
+	# Ждём реального TCP-подключения к целевой БД: временный init-сервер MySQL
+	# запускается с --skip-networking, поэтому --protocol=TCP отсекает ложную готовность.
+	@i=0; while [ $$i -lt 60 ]; do \
+		if docker exec db sh -c 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 --connect-timeout=2 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "Error: MySQL (db) did not become ready within 60 seconds" >&2; \
+	exit 1
+	$(MAKE) init-db
+	@docker rm -f server >/dev/null 2>&1 || true
 	$(RUN_SERVER)
+
+.PHONY: stop
+stop: ## Остановить и удалить контейнеры сервера и БД (данные в volume mvp-mysql-data сохраняются).
+	@docker rm -f server db >/dev/null 2>&1 || true
 
 .PHONY: restart-server
 restart-server: ## Обновляет код сервера и перезапускает контейнер.
-	docker rm server --force
+	@docker rm -f server >/dev/null 2>&1 || true
 	docker build --target prod -t code_server\:1.0 -f deployment/code_server.dockerfile .
 	$(RUN_SERVER)
 
