@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from collections.abc import Mapping
+
+from pydantic import BaseModel, ConfigDict, JsonValue, PrivateAttr
 from pydantic.config import JsonDict
 
 from ...db import scheme
+from ...db.article import SerializedJson
 
 JsonObject = dict[str, JsonValue]
 
@@ -55,6 +58,22 @@ class StrictBodyModel(BaseModel):
     """Базовая модель JSON-тела запроса: строгие типы и запрет лишних полей."""
 
     model_config = ConfigDict(strict=True, extra="forbid", populate_by_name=True)
+    # Храним уже сериализованные при валидации dict-поля (например, body/preview),
+    # чтобы не повторять json.dumps при записи в БД. PrivateAttr не влияет на
+    # JSON Schema / OpenAPI и extra="forbid".
+    _serialized_json_fields: dict[str, SerializedJson] = PrivateAttr(
+        default_factory=dict
+    )
+
+    def set_serialized_json_fields(
+        self, serialized_fields: Mapping[str, SerializedJson]
+    ) -> None:
+        """Сохраняет JSON-строки `dict`-полей, уже сериализованные при валидации."""
+        self._serialized_json_fields = dict(serialized_fields)
+
+    def get_serialized_json(self, field_name: str) -> SerializedJson | None:
+        """Возвращает JSON-строку `dict`-поля, сериализованную при валидации."""
+        return self._serialized_json_fields.get(field_name)
 
 
 class StrictQueryModel(BaseModel):

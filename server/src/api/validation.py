@@ -12,13 +12,16 @@ from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
 from .. import request_status
+from ..db.article import SerializedJson
 from .errors import problem_response
+from .schemas.base import StrictBodyModel
 from .text_rules import (
     MAX_JSON_DEPTH,
     check_field_limits,
     contains_non_finite_float,
     exceeds_max_depth,
     is_valid_text,
+    serialize_valid_json,
     unexpected_body_errors,
     unknown_field_error,
     unknown_query_errors,
@@ -121,23 +124,35 @@ def _validate_single_field(
     pointer: str,
     value: object,
     field_info: FieldInfo,
-) -> dict[str, str] | None:
-    """Проверяет одно присутствующее поле на тип, Unicode, allowed и ограничения."""
+) -> tuple[dict[str, str] | None, SerializedJson | None]:
+    """Проверяет одно присутствующее поле на тип, Unicode, allowed и ограничения.
+
+    Для `dict`-полей сериализует значение в JSON ровно один раз: тот же результат
+    используется для проверки UTF-8, лимита `max_bytes` и последующей записи в БД.
+    """
     type_name = field_type_name(field_info)
     expected_type = _BUILTIN_TYPES.get(type_name)
     if expected_type is not None and type(value) is not expected_type:
-        return {"pointer": pointer, "detail": f"must be {type_name}"}
-    # Проверяем глубину до `is_valid_text` / `stored_size` / `model_validate`,
+        return {"pointer": pointer, "detail": f"must be {type_name}"}, None
+    # Проверяем глубину до `serialize_valid_json` / `is_valid_text` / `model_validate`,
     # чтобы глубоко вложенный JSON не уронил `json.dumps` или `pydantic_core`.
     if exceeds_max_depth(value):
         return {
             "pointer": pointer,
             "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
-        }
+        }, None
     if contains_non_finite_float(value):
-        return {"pointer": pointer, "detail": "must not contain NaN or Infinity"}
-    if not is_valid_text(value):
-        return {"pointer": pointer, "detail": "must be valid Unicode text"}
+        return {"pointer": pointer, "detail": "must not contain NaN or Infinity"}, None
+    serialized_json: SerializedJson | None = None
+    byte_size: int | None = None
+    if isinstance(value, dict):
+        serialized_result = serialize_valid_json(value)
+        if serialized_result is None:
+            return {"pointer": pointer, "detail": "must be valid Unicode text"}, None
+        serialized_str, byte_size = serialized_result
+        serialized_json = SerializedJson(serialized_str)
+    elif not is_valid_text(value):
+        return {"pointer": pointer, "detail": "must be valid Unicode text"}, None
     extra = _field_extra(field_info)
     allowed_scalar = extra.get("allowed")
     if (
@@ -145,24 +160,27 @@ def _validate_single_field(
         and type_name != "list"
         and value not in allowed_scalar
     ):
-        return {"pointer": pointer, "detail": f"must be one of {allowed_scalar}"}
+        return {"pointer": pointer, "detail": f"must be one of {allowed_scalar}"}, None
     if type_name == "list" and isinstance(value, list):
         list_err = _validate_list_domain(pointer, value, extra)
         if list_err is not None:
-            return list_err
+            return list_err, None
     min_len, max_len = extract_length_bounds(field_info)
-    reason = check_field_limits(value, extra, min_len=min_len, max_len=max_len)
+    reason = check_field_limits(
+        value, extra, min_len=min_len, max_len=max_len, byte_size=byte_size
+    )
     if reason is not None:
-        return {"pointer": pointer, "detail": reason}
-    return None
+        return {"pointer": pointer, "detail": reason}, None
+    return None, serialized_json
 
 
-def collect_field_errors(
+def _collect_field_errors_and_serialized(
     model_cls: type[BaseModel],
     data: dict[str, object],
-) -> list[dict[str, str]]:
-    """Собирает все ошибки полей модели и неизвестных ключей."""
+) -> tuple[list[dict[str, str]], dict[str, SerializedJson]]:
+    """Собирает ошибки полей модели и уже сериализованные JSON-строки `dict`-полей."""
     errors: list[dict[str, str]] = []
+    serialized_fields: dict[str, SerializedJson] = {}
     known_input_keys: set[str] = set()
     for name, field_info in model_cls.model_fields.items():
         input_key = field_info.alias or name
@@ -172,12 +190,23 @@ def collect_field_errors(
             if field_info.is_required():
                 errors.append({"pointer": pointer, "detail": "is required"})
             continue
-        err = _validate_single_field(pointer, data[input_key], field_info)
+        err, serialized = _validate_single_field(pointer, data[input_key], field_info)
         if err is not None:
             errors.append(err)
+        elif serialized is not None:
+            serialized_fields[name] = serialized
     for key in data:
         if key not in known_input_keys:
             errors.append(unknown_field_error(key))
+    return errors, serialized_fields
+
+
+def collect_field_errors(
+    model_cls: type[BaseModel],
+    data: dict[str, object],
+) -> list[dict[str, str]]:
+    """Собирает все ошибки полей модели и неизвестных ключей."""
+    errors, _ = _collect_field_errors_and_serialized(model_cls, data)
     return errors
 
 
@@ -218,7 +247,10 @@ def validate_model(
     extra_errors: list[dict[str, str]] | None = None,
 ) -> tuple[TModel | None, list[dict[str, str]]]:
     """Валидирует и парсит словарь в типизированную Pydantic-модель."""
-    errors = collect_field_errors(model_cls, data) + (extra_errors or [])
+    field_errors, serialized_fields = _collect_field_errors_and_serialized(
+        model_cls, data
+    )
+    errors = field_errors + (extra_errors or [])
     if errors:
         return None, errors
     try:
@@ -232,6 +264,8 @@ def validate_model(
                 "detail": f"must not exceed {MAX_JSON_DEPTH} nesting levels",
             }
         ]
+    if isinstance(parsed, StrictBodyModel) and serialized_fields:
+        parsed.set_serialized_json_fields(serialized_fields)
     return parsed, []
 
 

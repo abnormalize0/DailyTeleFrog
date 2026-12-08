@@ -98,15 +98,35 @@ def contains_non_finite_float(value: object) -> bool:
     return False
 
 
+def serialize_valid_json(value: object) -> tuple[str, int] | None:
+    """Проверяет текстовые инварианты и один раз сериализует значение в JSON.
+
+    Возвращает кортеж `(json_str, utf8_byte_length)` в том же формате, в каком
+    `dict`-поля сохраняются в БД (`ensure_ascii=False, allow_nan=False`), либо
+    `None`, если значение содержит NUL-байт, non-finite float, некорректный
+    UTF-8 (суррогаты) или превышает лимит рекурсии.
+    """
+    if _contains_nul(value) or contains_non_finite_float(value):
+        return None
+    try:
+        serialized = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        encoded = serialized.encode("utf8")
+    except (UnicodeEncodeError, ValueError, RecursionError):
+        return None
+    return serialized, len(encoded)
+
+
 def is_valid_text(value: object) -> bool:
     """Проверяет отсутствие NUL-байт, non-finite float и корректность UTF-8."""
-    if _contains_nul(value) or contains_non_finite_float(value):
-        return False
-    try:
-        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf8")
-    except (UnicodeEncodeError, ValueError, RecursionError):
-        return False
-    return True
+    if isinstance(value, str):
+        if "\x00" in value:
+            return False
+        try:
+            value.encode("utf8")
+        except UnicodeEncodeError:
+            return False
+        return True
+    return serialize_valid_json(value) is not None
 
 
 def is_blank(value: object) -> bool:
@@ -154,6 +174,8 @@ def _check_string_and_bytes(
     extra: Mapping[str, object],
     min_len: int | None,
     max_len: int | None,
+    *,
+    byte_size: int | None = None,
 ) -> str | None:
     """Проверяет ограничения длины, пустоты, шаблона и размера в байтах."""
     if (
@@ -179,8 +201,10 @@ def _check_string_and_bytes(
         reason = extra.get("pattern_reason")
         return str(reason) if reason else "invalid format"
     max_bytes = extra.get("max_bytes")
-    if isinstance(max_bytes, int) and stored_size(value) > max_bytes:
-        return f"must be at most {max_bytes} bytes"
+    if isinstance(max_bytes, int):
+        actual_bytes = byte_size if byte_size is not None else stored_size(value)
+        if actual_bytes > max_bytes:
+            return f"must be at most {max_bytes} bytes"
     return None
 
 
@@ -217,9 +241,11 @@ def check_field_limits(
     extra: Mapping[str, object],
     min_len: int | None = None,
     max_len: int | None = None,
+    *,
+    byte_size: int | None = None,
 ) -> str | None:
     """Проверяет все ограничения на значение поля, тип которого уже проверен."""
-    err = _check_string_and_bytes(value, extra, min_len, max_len)
+    err = _check_string_and_bytes(value, extra, min_len, max_len, byte_size=byte_size)
     if err is not None:
         return err
     return _check_list_limits(value, extra)

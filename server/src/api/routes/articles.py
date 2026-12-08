@@ -110,12 +110,14 @@ def api_articles_post() -> ResponseReturnValue:
             return auth_error
         if username is None:
             raise RuntimeError("Unreachable")
+        serialized_body = payload.get_serialized_json("body")
+        serialized_preview = payload.get_serialized_json("preview")
         status, article_id = backend.post_article(
             session,
             username,
             payload.title,
-            payload.body,
-            payload.preview,
+            serialized_body if serialized_body is not None else payload.body,
+            serialized_preview if serialized_preview is not None else payload.preview,
             payload.tags,
         )
         if status.is_error:

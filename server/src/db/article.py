@@ -9,9 +9,16 @@ from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
+from typing import NewType
 from sqlalchemy import false, func, literal, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+
+# Уже провалидированная и сериализованная JSON-строка (ensure_ascii=False,
+# allow_nan=False). NewType не даёт случайно передать обычную строку вроде title
+# вместо JSON-поля и позволяет переиспользовать результат валидации без
+# повторного json.dumps на границе БД.
+SerializedJson = NewType("SerializedJson", str)
 
 _JsonMap = Mapping[str, object]
 _FilterMap = Mapping[str, Sequence[str]]
@@ -49,27 +56,43 @@ def is_article_not_exist(session: Session, article_id: int) -> bool:
 
 
 def post(
-    session: Session, title: str, body: _JsonMap, author: str, preview: _JsonMap
+    session: Session,
+    title: str,
+    body: _JsonMap | SerializedJson,
+    author: str,
+    preview: _JsonMap | SerializedJson,
 ) -> int:
     """Создает статью и её предпоказ.
 
     Args:
         session: сессия SQLAlchemy.
         title: заголовок статьи.
-        body: тело статьи (сериализуется в JSON).
+        body: тело статьи (словарь для сериализации в JSON или уже готовый
+            `SerializedJson` с границы API).
         author: username автора.
-        preview: контент предпоказа (сериализуется в JSON).
+        preview: контент предпоказа (словарь для сериализации в JSON или уже
+            готовый `SerializedJson` с границы API).
 
     Returns:
         id созданной статьи.
     """
     author = author.lower()
+    # ensure_ascii=False: иначе каждая русская буква хранилась бы как \uXXXX и
+    # занимала 6 байт вместо 2. allow_nan=False: запрещаем невалидный для
+    # JSON.parse() в браузерах NaN/Infinity на уровне сериализации в БД.
+    body_json = (
+        body
+        if isinstance(body, str)
+        else json.dumps(body, ensure_ascii=False, allow_nan=False)
+    )
+    preview_json = (
+        preview
+        if isinstance(preview, str)
+        else json.dumps(preview, ensure_ascii=False, allow_nan=False)
+    )
     article = scheme.Article(
         title=title,
-        # ensure_ascii=False: иначе каждая русская буква хранилась бы как \uXXXX и
-        # занимала 6 байт вместо 2. allow_nan=False: запрещаем невалидный для
-        # JSON.parse() в браузерах NaN/Infinity на уровне сериализации в БД.
-        body=json.dumps(body, ensure_ascii=False, allow_nan=False),
+        body=body_json,
         author_username=author,
         creation_date=round(time.time() * 1000),
     )
@@ -78,7 +101,7 @@ def post(
     session.add(
         scheme.ArticlePreview(
             article_id=article.id,
-            preview_content=json.dumps(preview, ensure_ascii=False, allow_nan=False),
+            preview_content=preview_json,
         )
     )
     session.flush()

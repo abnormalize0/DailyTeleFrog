@@ -118,8 +118,8 @@ def post_article(
     session: Session,
     author: str,
     title: str,
-    body: Mapping[str, object],
-    preview: Mapping[str, object],
+    body: Mapping[str, object] | article.SerializedJson,
+    preview: Mapping[str, object] | article.SerializedJson,
     tags: list[str],
 ) -> tuple[request_status.Status, int | None]:
     """Публикует новую статью и создает её теги.
@@ -128,8 +128,8 @@ def post_article(
         session: сессия SQLAlchemy.
         author: username автора.
         title: заголовок статьи.
-        body: тело статьи.
-        preview: контент предпоказа.
+        body: тело статьи (словарь или уже сериализованный `SerializedJson`).
+        preview: контент предпоказа (словарь или `SerializedJson`).
         tags: список тегов статьи.
 
     Returns:

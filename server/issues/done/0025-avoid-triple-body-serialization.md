@@ -26,3 +26,12 @@ date: 2026-11-23
 - В `POST /articles` поля `body` и `preview` сериализуются в JSON не более одного раза за запрос (объединены проверка валидности/размера и запись в БД).
 - Все проверки валидации (`must be valid Unicode text`, `must be at most ... bytes`, `must not be blank`) работают как прежде.
 - Полный `make test` проходит.
+
+## Итог
+- **Ветка:** `issue-0025-avoid-triple-body-serialization`
+- **Что сделано:**
+  - В `src/api/text_rules.py` добавлена функция `serialize_valid_json`, совмещающая проверку текстовых инвариантов (NUL, non-finite float, UTF-8) с однократной сериализацией в JSON (`ensure_ascii=False, allow_nan=False`) и подсчётом длины в байтах; `check_field_limits` / `_check_string_and_bytes` принимают опциональный `byte_size` для переиспользования уже вычисленного размера.
+  - В `src/db/article.py` введён тип `SerializedJson = NewType("SerializedJson", str)`; `article.post` и `backend.post_article` принимают как `Mapping[str, object]`, так и готовый `SerializedJson` без повторного `json.dumps`.
+  - В `src/api/schemas/base.py` (`StrictBodyModel`) добавлено приватное поле `_serialized_json_fields` (`PrivateAttr`) с методами `set_serialized_json_fields` / `get_serialized_json`; `src/api/validation.py` заполняет его при валидации `dict`-полей, а `src/api/routes/articles.py::api_articles_post` передаёт готовые строки `body` и `preview` в `backend.post_article`.
+  - Добавлен набор тестов `src/api/tests/test_article_serialization.py`, проверяющий однократность `json.dumps` через `sys.setprofile`, сохранение всех правил валидации и обратную совместимость прямых вызовов с `dict`.
+- **Причины и решения:** использование `PrivateAttr` на `StrictBodyModel` не затрагивает JSON Schema / OpenAPI и `extra="forbid"`, а `NewType("SerializedJson", str)` исключает случайную подстановку обычных строковых полей (`title`, `author`) вместо сериализованного JSON при сохранении полной обратной совместимости для прямых вызовов `backend.post_article` и `article.post` с `dict`.
