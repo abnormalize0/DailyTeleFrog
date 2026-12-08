@@ -25,3 +25,14 @@ date: 2026-11-23
 - `user.get_rating` считает рейтинг через `JOIN` + `COUNT(*)` в одном SQL-запросе (после проверки существования пользователя), не выгружая списки `Article.id` и `Comment.id` в Python.
 - Сокращение числа SQL-запросов и отсутствие `IN (...)` подтверждены unit-тестом в `src/db/tests/test_user.py`, а мягкое удаление по-прежнему учитывается корректно.
 - Полный `make test` проходит.
+
+## Итог
+
+- **Ветка:** `issue-0027-optimize-user-get-rating`
+- **Что сделано:**
+  - В `src/db/user.py::get_rating` расчёт рейтинга переведён с выгрузки списков `Article.id`/`Comment.id` и 4 отдельных `IN (...)`-запросов на один SQL `SELECT` с четырьмя скалярными подзапросами (`JOIN` + `COUNT(*)`), с сохранением фильтрации мягко удалённых статей и комментариев (`== false()` для использования `ix_articles_author_username_is_deleted`).
+  - В `src/db/tests/test_user.py` добавлен unit-тест `test_get_rating_single_query_without_in_clause`, проверяющий число SQL-запросов (2 с `check_exists=True`, 1 с `check_exists=False`), отсутствие `IN (...)`, корректный учёт мягкого удаления и реакции удалённых пользователей, граничный случай пользователя без контента и негативный случай мягко удалённого пользователя.
+  - В `src/db/tests/test_scheme.py` (по согласованию, `ALLOW_TEST_CHANGES_PATHS="src/db/tests/test_scheme.py"`) обновлена проверка `EXPLAIN` для `user.get_rating`: читаются все строки плана (`_explain_captured_rows`), наполняются таблицы `article_likes`/`article_dislikes` и проверяется, что оба подзапроса по статьям используют `ix_articles_author_username_is_deleted` с `type == "ref"` и `ref == "const,const"`.
+- **Причины и решения:**
+  - Четыре скалярных подзапроса в одном `SELECT` выполняются в одном MVCC-снимке даже под `READ COMMITTED` и полностью исключают передачу списков ID между MySQL и Python.
+  - В `test_scheme.py` таблицы `article_likes`/`article_dislikes` были пусты, из-за чего при `JOIN` оптимизатор MySQL начинал план с пустой таблицы реакций, а не с `articles`; наполнение реакций для тестовых статей воспроизводит реалистичное распределение и сохраняет проверку составного индекса.

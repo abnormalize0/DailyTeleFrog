@@ -6,9 +6,12 @@
 import hashlib
 import time
 from collections.abc import Callable
+from collections.abc import Generator
+from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import Engine
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -645,3 +648,111 @@ def test_tag_relation_case_insensitive_switch(
     rows = session.query(scheme.TagRelation).all()
     assert len(rows) == 1
     assert rows[0].relation_type == RelationType.BLACKLIST.value
+
+
+@contextmanager
+def _capture_sql(session: Session) -> Generator[list[str], None, None]:
+    """Перехватывает тексты SQL-запросов, выполняемых в текущей сессии."""
+    statements: list[str] = []
+
+    def on_execute(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        *_rest: object,
+    ) -> None:
+        statements.append(statement)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", on_execute)
+    try:
+        yield statements
+    finally:
+        event.remove(bind, "before_cursor_execute", on_execute)
+
+
+def test_get_rating_single_query_without_in_clause(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("other_author")
+    add_user("u1")
+    add_user("u2")
+    add_user("u3")
+    add_user("deleted_user")
+
+    # Активная статья автора: 3 лайка (включая от удалённого позже пользователя)
+    # и 1 дизлайк -> +2.
+    a1 = article.post(session, "Active", {}, "author", {})
+    assert not article.like(session, a1, "u1").is_error
+    assert not article.like(session, a1, "u2").is_error
+    assert not article.like(session, a1, "deleted_user").is_error
+    assert not article.dislike(session, a1, "u3").is_error
+
+    # Удалённая статья автора и комментарий автора в ней: не должны учитываться.
+    a_deleted = article.post(session, "Deleted", {}, "author", {})
+    assert not article.like(session, a_deleted, "u1").is_error
+    assert not article.like(session, a_deleted, "u2").is_error
+    _, c_in_deleted_article = comment.add(session, a_deleted, -1, "hidden", "author")
+    assert c_in_deleted_article is not None
+    assert not comment.like(session, c_in_deleted_article, "u1").is_error
+    assert not comment.like(session, c_in_deleted_article, "u2").is_error
+    assert not article.delete(session, a_deleted, "author").is_error
+
+    # Комментарии автора в чужой активной статье: активный (+1) и удалённый (0),
+    # плюс чужой комментарий для проверки фильтра по author_username.
+    a_other = article.post(session, "Other", {}, "other_author", {})
+    _, c1 = comment.add(session, a_other, -1, "active comment", "author")
+    _, c_deleted = comment.add(session, a_other, -1, "deleted comment", "author")
+    _, c_other = comment.add(session, a_other, -1, "other comment", "other_author")
+    assert c1 is not None
+    assert c_deleted is not None
+    assert c_other is not None
+    assert not comment.like(session, c1, "u1").is_error
+    assert not comment.like(session, c1, "u2").is_error
+    assert not comment.dislike(session, c1, "u3").is_error
+    assert not comment.like(session, c_deleted, "u1").is_error
+    assert not comment.like(session, c_deleted, "u2").is_error
+    assert not comment.delete(session, c_deleted, "other_author").is_error
+    assert not comment.like(session, c_other, "u1").is_error
+
+    # Реакции удалённого пользователя продолжают считаться (decisions/0005).
+    assert not user.delete(session, "deleted_user").is_error
+
+    # С проверкой существования: 1 SELECT проверки пользователя + 1 SELECT рейтинга.
+    with _capture_sql(session) as sql_with_check:
+        status, rating = user.get_rating(session, "AUTHOR")
+    assert not status.is_error
+    assert rating == 3
+    assert len(sql_with_check) == 2
+    rating_sql = sql_with_check[1].lower()
+    assert " in (" not in rating_sql
+    assert "join " in rating_sql
+    assert "count(" in rating_sql
+
+    # Без проверки существования: строго 1 SELECT без IN (...).
+    with _capture_sql(session) as sql_no_check:
+        status_nc, rating_nc = user.get_rating(session, "author", check_exists=False)
+    assert not status_nc.is_error
+    assert rating_nc == 3
+    assert len(sql_no_check) == 1
+    assert " in (" not in sql_no_check[0].lower()
+
+    # Граничный случай: пользователь без статей и комментариев -> 0 за 1 SELECT.
+    with _capture_sql(session) as sql_empty:
+        status_empty, rating_empty = user.get_rating(session, "u1", check_exists=False)
+    assert not status_empty.is_error
+    assert rating_empty == 0
+    assert len(sql_empty) == 1
+    assert " in (" not in sql_empty[0].lower()
+
+    # Негативный случай: мягко удалённый пользователь -> NotFound без расчёта рейтинга.
+    with _capture_sql(session) as sql_deleted:
+        status_del, rating_del = user.get_rating(session, "deleted_user")
+    assert_error_status(
+        status_del,
+        ErrorType.NotFound,
+        "Cannot find user with username: deleted_user",
+    )
+    assert rating_del is None
+    assert len(sql_deleted) == 1

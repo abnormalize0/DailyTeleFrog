@@ -44,21 +44,29 @@ def _capture_sql(engine: Engine) -> Iterator[list[tuple[str, _SqlParams]]]:
         event.remove(engine, "before_cursor_execute", _before_cursor_execute)
 
 
-def _explain_captured(
+def _explain_captured_rows(
     session: Session, statement: str, parameters: _SqlParams
-) -> dict[str, object]:
-    """Выполняет `EXPLAIN` для перехваченного параметризованного SQL-запроса."""
+) -> list[dict[str, object]]:
+    """Выполняет `EXPLAIN` для перехваченного параметризованного SQL-запроса
+    и возвращает все строки плана."""
     raw_conn = session.connection().connection
     cursor = raw_conn.cursor()
     try:
         cursor.execute(f"EXPLAIN {statement}", parameters)
         assert cursor.description is not None
         columns = [str(col[0]) for col in cursor.description]
-        row = cursor.fetchone()
-        assert row is not None
-        return dict(zip(columns, row, strict=True))
+        rows = cursor.fetchall()
+        assert rows
+        return [dict(zip(columns, row, strict=True)) for row in rows]
     finally:
         cursor.close()
+
+
+def _explain_captured(
+    session: Session, statement: str, parameters: _SqlParams
+) -> dict[str, object]:
+    """Выполняет `EXPLAIN` для перехваченного параметризованного SQL-запроса."""
+    return _explain_captured_rows(session, statement, parameters)[0]
 
 
 def _index_columns_by_name(
@@ -152,6 +160,22 @@ def test_explain_uses_composite_indexes(
                 parent_id=None,
             )
         )
+    # Наполняем таблицы реакций статей, чтобы при JOIN в `user.get_rating`
+    # оптимизатор начинал с `articles` по `ix_articles_author_username_is_deleted`,
+    # а не с пустой таблицы `article_likes`/`article_dislikes`.
+    for i, art in enumerate(articles):
+        session.add(
+            scheme.ArticleLike(
+                article_id=art.id,
+                username=f"author_{(i + 1) % 3}",
+            )
+        )
+        session.add(
+            scheme.ArticleDislike(
+                article_id=art.id,
+                username=f"author_{(i + 2) % 3}",
+            )
+        )
     session.flush()
 
     # 1. Комментарии статьи (`comment.from_article`): без `Using filesort`.
@@ -196,7 +220,8 @@ def test_explain_uses_composite_indexes(
     assert "Using filesort" not in str(feed_plan["Extra"] or "")
 
     # 3. Статьи автора для расчёта рейтинга (`user.get_rating`): покрывающий
-    # составной индекс по обеим колонкам (`ref == 'const,const'`).
+    # составной индекс по обеим колонкам (`ref == 'const,const'`) в обоих
+    # подзапросах по реакциям статей.
     with _capture_sql(db_engine) as captured:
         status, _ = db_user.get_rating(session, "author_1")
     assert not status.is_error
@@ -206,10 +231,17 @@ def test_explain_uses_composite_indexes(
         if "FROM articles" in item[0] and "author_username" in item[0]
     ]
     assert len(rating_queries) == 1
-    rating_plan = _explain_captured(session, *rating_queries[0])
-    assert rating_plan["type"] == "ref"
-    assert rating_plan["key"] == "ix_articles_author_username_is_deleted"
-    assert rating_plan["ref"] == "const,const"
+    rating_rows = _explain_captured_rows(session, *rating_queries[0])
+    article_index_rows = [
+        row
+        for row in rating_rows
+        if row["table"] == "articles"
+        and row["key"] == "ix_articles_author_username_is_deleted"
+    ]
+    assert len(article_index_rows) == 2
+    for row in article_index_rows:
+        assert row["type"] == "ref"
+        assert row["ref"] == "const,const"
 
 
 def test_is_deleted_server_default_allows_raw_sql_insert(session: Session) -> None:
