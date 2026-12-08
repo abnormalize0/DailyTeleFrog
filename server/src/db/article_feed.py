@@ -5,17 +5,25 @@
 
 from collections.abc import Mapping, Sequence
 
-from sqlalchemy import ColumnElement, SQLColumnExpression, exists, false, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    SQLColumnExpression,
+    case,
+    exists,
+    false,
+    or_,
+    select,
+)
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
 
 from . import scheme
-from .scheme.base import RelationType
+from .scheme.base import ReactionType, RelationType
 
 
 def rating_expression() -> ColumnElement[int]:
-    """Строит SQL-выражение рейтинга статьи (likes - dislikes).
+    """Строит SQL-выражение рейтинга статьи (likes - dislikes) одним подзапросом.
 
     Args:
         None
@@ -23,17 +31,16 @@ def rating_expression() -> ColumnElement[int]:
     Returns:
         SQLAlchemy-выражение, пригодное для order_by/where на уровне запроса.
     """
-    likes = (
-        select(sqlfunc.count(scheme.ArticleLike.article_id))
-        .where(scheme.ArticleLike.article_id == scheme.Article.id)
+    rating_delta = case(
+        (scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value, 1),
+        (scheme.ArticleReaction.reaction_type == ReactionType.DISLIKE.value, -1),
+        else_=0,
+    )
+    return (
+        select(sqlfunc.coalesce(sqlfunc.sum(rating_delta), 0))
+        .where(scheme.ArticleReaction.article_id == scheme.Article.id)
         .scalar_subquery()
     )
-    dislikes = (
-        select(sqlfunc.count(scheme.ArticleDislike.article_id))
-        .where(scheme.ArticleDislike.article_id == scheme.Article.id)
-        .scalar_subquery()
-    )
-    return likes - dislikes
 
 
 def apply_exclude_filters(

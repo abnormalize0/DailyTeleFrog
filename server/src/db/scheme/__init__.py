@@ -15,25 +15,21 @@ from .user_relation import UserRelation
 from .article import Article
 from .article_tag import ArticleTag
 from .article_preview import ArticlePreview
-from .article_like import ArticleLike
-from .article_dislike import ArticleDislike
+from .article_reaction import ArticleReaction
 from .comment import Comment
-from .comment_like import CommentLike
-from .comment_dislike import CommentDislike
+from .comment_reaction import CommentReaction
 from .access_token import AccessToken
 from .refresh_token import RefreshToken
 
 __all__ = [
     "AccessToken",
     "Article",
-    "ArticleDislike",
-    "ArticleLike",
     "ArticlePreview",
+    "ArticleReaction",
     "ArticleTag",
     "Base",
     "Comment",
-    "CommentDislike",
-    "CommentLike",
+    "CommentReaction",
     "RefreshToken",
     "TagRelation",
     "User",

@@ -6,9 +6,10 @@
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from . import scheme
-from .rows import add_if_missing
+from .scheme.base import ReactionType
 import time
-from sqlalchemy import Row, func, select
+from sqlalchemy import Row, case, func, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
 from .. import request_status
@@ -167,18 +168,23 @@ def delete(session: Session, comment_id: int, username: str) -> request_status.S
     return request_status.Status.ok()
 
 
-def like(session: Session, comment_id: int, username: str) -> request_status.Status:
-    """Ставит лайк username на комментарий, заодно снимая его дизлайк. Идемпотентно
-    (это PUT): повторный вызов ничего не меняет.
+def _set_reaction(
+    session: Session,
+    comment_id: int,
+    username: str,
+    reaction_type: ReactionType,
+) -> request_status.Status:
+    """Создаёт или переключает реакцию пользователя на комментарий атомарным UPSERT.
 
     Args:
         session: сессия SQLAlchemy.
         comment_id: id комментария.
-        username: кто ставит лайк.
+        username: кто ставит реакцию.
+        reaction_type: целевой тип реакции (LIKE или DISLIKE).
 
     Returns:
         `Status`:
-            - OK — лайк стоит.
+            - OK — реакция установлена.
             - NotFound — комментарий не найден.
             - Forbidden — username является его автором.
     """
@@ -201,15 +207,69 @@ def like(session: Session, comment_id: int, username: str) -> request_status.Sta
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own comment",
         )
-    session.query(scheme.CommentDislike).where(
-        scheme.CommentDislike.comment_id == comment_id,
-        scheme.CommentDislike.username == username,
-    ).delete()
-    add_if_missing(
-        session, scheme.CommentLike, comment_id=comment_id, username=username
+    # Единый INSERT ... ON DUPLICATE KEY UPDATE в comment_reactions гарантирует
+    # взаимоисключение лайка и дизлайка даже при параллельных запросах под
+    # READ COMMITTED (см. decisions/0026-unified-reaction-tables.md).
+    stmt = mysql_insert(scheme.CommentReaction).values(
+        comment_id=comment_id,
+        username=username,
+        reaction_type=reaction_type.value,
     )
+    stmt = stmt.on_duplicate_key_update(reaction_type=stmt.inserted.reaction_type)
+    session.execute(stmt)
     session.flush()
     return request_status.Status.ok()
+
+
+def _remove_reaction(
+    session: Session,
+    comment_id: int,
+    username: str,
+    reaction_type: ReactionType,
+) -> request_status.Status:
+    """Снимает реакцию указанного типа с комментария.
+
+    Удаляется только строка с совпадающим `reaction_type`, чтобы снятие лайка
+    не затрагивало дизлайк и наоборот.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+        username: чья реакция снимается.
+        reaction_type: удаляемый тип реакции (LIKE или DISLIKE).
+
+    Returns:
+        `Status`:
+            - OK — реакции указанного типа нет.
+            - NotFound — комментарий не найден.
+    """
+    username = username.lower()
+    if is_comment_not_exist(session, comment_id):
+        return request_status.not_found("comment with id", comment_id)
+    session.query(scheme.CommentReaction).where(
+        scheme.CommentReaction.comment_id == comment_id,
+        scheme.CommentReaction.username == username,
+        scheme.CommentReaction.reaction_type == reaction_type.value,
+    ).delete()
+    return request_status.Status.ok()
+
+
+def like(session: Session, comment_id: int, username: str) -> request_status.Status:
+    """Ставит лайк username на комментарий, заодно снимая его дизлайк. Идемпотентно
+    (это PUT): повторный вызов ничего не меняет.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+        username: кто ставит лайк.
+
+    Returns:
+        `Status`:
+            - OK — лайк стоит.
+            - NotFound — комментарий не найден.
+            - Forbidden — username является его автором.
+    """
+    return _set_reaction(session, comment_id, username, ReactionType.LIKE)
 
 
 def dislike(session: Session, comment_id: int, username: str) -> request_status.Status:
@@ -227,34 +287,7 @@ def dislike(session: Session, comment_id: int, username: str) -> request_status.
             - NotFound — комментарий не найден.
             - Forbidden — username является его автором.
     """
-    username = username.lower()
-    row = (
-        session.query(scheme.Comment.author_username)
-        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
-        .where(
-            scheme.Comment.id == comment_id,
-            scheme.Comment.is_deleted.is_(False),
-            scheme.Article.is_deleted.is_(False),
-        )
-        .first()
-    )
-    if row is None:
-        return request_status.not_found("comment with id", comment_id)
-    author_username = row[0]
-    if author_username is not None and author_username.lower() == username:
-        return request_status.Status.error(
-            request_status.ErrorType.Forbidden,
-            "User cannot like or dislike their own comment",
-        )
-    session.query(scheme.CommentLike).where(
-        scheme.CommentLike.comment_id == comment_id,
-        scheme.CommentLike.username == username,
-    ).delete()
-    add_if_missing(
-        session, scheme.CommentDislike, comment_id=comment_id, username=username
-    )
-    session.flush()
-    return request_status.Status.ok()
+    return _set_reaction(session, comment_id, username, ReactionType.DISLIKE)
 
 
 def remove_like(
@@ -274,14 +307,7 @@ def remove_like(
             - OK — лайка больше нет.
             - NotFound — комментарий не найден.
     """
-    username = username.lower()
-    if is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id)
-    session.query(scheme.CommentLike).where(
-        scheme.CommentLike.comment_id == comment_id,
-        scheme.CommentLike.username == username,
-    ).delete()
-    return request_status.Status.ok()
+    return _remove_reaction(session, comment_id, username, ReactionType.LIKE)
 
 
 def remove_dislike(
@@ -300,14 +326,7 @@ def remove_dislike(
             - OK — дизлайка больше нет.
             - NotFound — комментарий не найден.
     """
-    username = username.lower()
-    if is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id)
-    session.query(scheme.CommentDislike).where(
-        scheme.CommentDislike.comment_id == comment_id,
-        scheme.CommentDislike.username == username,
-    ).delete()
-    return request_status.Status.ok()
+    return _remove_reaction(session, comment_id, username, ReactionType.DISLIKE)
 
 
 _CommentRow = Row[str, int, int | None, str, bool, int]
@@ -425,59 +444,56 @@ def from_article(
     if not any(not row.is_deleted for row in comments):
         return request_status.Status.ok(), answers(None, comments)
 
-    likes_by_id: dict[int, int] = {
-        int(comment_id): int(cnt)
-        for comment_id, cnt in session.query(
-            scheme.CommentLike.comment_id, func.count()
+    # Считаем лайки и дизлайки всех активных комментариев статьи одним SELECT
+    # по comment_reactions: единый MVCC-снимок под READ COMMITTED исключает
+    # рассинхронизацию likes/dislikes при параллельном переключении реакции.
+    likes_by_id: dict[int, int] = {}
+    dislikes_by_id: dict[int, int] = {}
+    for comment_id, reaction_type, cnt in (
+        session.query(
+            scheme.CommentReaction.comment_id,
+            scheme.CommentReaction.reaction_type,
+            func.count(),
         )
-        .join(scheme.Comment, scheme.CommentLike.comment_id == scheme.Comment.id)
+        .join(scheme.Comment, scheme.CommentReaction.comment_id == scheme.Comment.id)
         .where(
             scheme.Comment.article_id == article_id,
             scheme.Comment.is_deleted.is_(False),
         )
-        .group_by(scheme.CommentLike.comment_id)
-        .all()
-    }
-    dislikes_by_id: dict[int, int] = {
-        int(comment_id): int(cnt)
-        for comment_id, cnt in session.query(
-            scheme.CommentDislike.comment_id, func.count()
+        .group_by(
+            scheme.CommentReaction.comment_id,
+            scheme.CommentReaction.reaction_type,
         )
-        .join(scheme.Comment, scheme.CommentDislike.comment_id == scheme.Comment.id)
-        .where(
-            scheme.Comment.article_id == article_id,
-            scheme.Comment.is_deleted.is_(False),
-        )
-        .group_by(scheme.CommentDislike.comment_id)
         .all()
-    }
+    ):
+        if reaction_type == ReactionType.LIKE.value:
+            likes_by_id[int(comment_id)] = int(cnt)
+        else:
+            dislikes_by_id[int(comment_id)] = int(cnt)
 
     liked_ids: set[int] = set()
     disliked_ids: set[int] = set()
     if username is not None:
         normalized_user = username.lower()
-        liked_ids = {
-            int(row[0])
-            for row in session.query(scheme.CommentLike.comment_id)
-            .join(scheme.Comment, scheme.CommentLike.comment_id == scheme.Comment.id)
+        for comment_id, reaction_type in (
+            session.query(
+                scheme.CommentReaction.comment_id,
+                scheme.CommentReaction.reaction_type,
+            )
+            .join(
+                scheme.Comment, scheme.CommentReaction.comment_id == scheme.Comment.id
+            )
             .where(
                 scheme.Comment.article_id == article_id,
                 scheme.Comment.is_deleted.is_(False),
-                scheme.CommentLike.username == normalized_user,
+                scheme.CommentReaction.username == normalized_user,
             )
             .all()
-        }
-        disliked_ids = {
-            int(row[0])
-            for row in session.query(scheme.CommentDislike.comment_id)
-            .join(scheme.Comment, scheme.CommentDislike.comment_id == scheme.Comment.id)
-            .where(
-                scheme.Comment.article_id == article_id,
-                scheme.Comment.is_deleted.is_(False),
-                scheme.CommentDislike.username == normalized_user,
-            )
-            .all()
-        }
+        ):
+            if reaction_type == ReactionType.LIKE.value:
+                liked_ids.add(int(comment_id))
+            else:
+                disliked_ids.add(int(comment_id))
 
     return request_status.Status.ok(), answers(
         None, comments, likes_by_id, dislikes_by_id, liked_ids, disliked_ids
@@ -495,8 +511,11 @@ def _count_likes(session: Session, comment_id: int) -> int:
         Количество лайков.
     """
     return (
-        session.query(scheme.CommentLike)
-        .where(scheme.CommentLike.comment_id == comment_id)
+        session.query(scheme.CommentReaction)
+        .where(
+            scheme.CommentReaction.comment_id == comment_id,
+            scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+        )
         .count()
     )
 
@@ -512,8 +531,11 @@ def _count_dislikes(session: Session, comment_id: int) -> int:
         Количество дизлайков.
     """
     return (
-        session.query(scheme.CommentDislike)
-        .where(scheme.CommentDislike.comment_id == comment_id)
+        session.query(scheme.CommentReaction)
+        .where(
+            scheme.CommentReaction.comment_id == comment_id,
+            scheme.CommentReaction.reaction_type == ReactionType.DISLIKE.value,
+        )
         .count()
     )
 
@@ -521,9 +543,10 @@ def _count_dislikes(session: Session, comment_id: int) -> int:
 def _count_reactions(session: Session, comment_id: int) -> tuple[int, int]:
     """Считает лайки и дизлайки комментария одним SQL-запросом (внутренний вызов).
 
-    Два скалярных подзапроса COUNT(*) в одном SELECT выполняются в едином
-    MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes и вычисляемый
-    из них rating не могут разойтись при параллельном переключении реакции.
+    Условный COUNT по единой таблице `comment_reactions` выполняется за один
+    проход в едином MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes
+    и вычисляемый из них rating не могут разойтись при параллельном переключении
+    реакции.
 
     Args:
         session: сессия SQLAlchemy.
@@ -532,19 +555,27 @@ def _count_reactions(session: Session, comment_id: int) -> tuple[int, int]:
     Returns:
         Кортеж `(likes, dislikes)`.
     """
-    likes_subquery = (
-        select(func.count())
-        .select_from(scheme.CommentLike)
-        .where(scheme.CommentLike.comment_id == comment_id)
-        .scalar_subquery()
-    )
-    dislikes_subquery = (
-        select(func.count())
-        .select_from(scheme.CommentDislike)
-        .where(scheme.CommentDislike.comment_id == comment_id)
-        .scalar_subquery()
-    )
-    row = session.execute(select(likes_subquery, dislikes_subquery)).one()
+    row = session.execute(
+        select(
+            func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            ),
+            func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            ),
+        ).where(scheme.CommentReaction.comment_id == comment_id)
+    ).one()
     return int(row[0]), int(row[1])
 
 
@@ -678,10 +709,11 @@ def is_liked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        session.query(scheme.CommentLike)
+        session.query(scheme.CommentReaction.comment_id)
         .where(
-            scheme.CommentLike.comment_id == comment_id,
-            scheme.CommentLike.username == username,
+            scheme.CommentReaction.comment_id == comment_id,
+            scheme.CommentReaction.username == username,
+            scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
         )
         .scalar()
         is not None,
@@ -708,10 +740,11 @@ def is_disliked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        session.query(scheme.CommentDislike)
+        session.query(scheme.CommentReaction.comment_id)
         .where(
-            scheme.CommentDislike.comment_id == comment_id,
-            scheme.CommentDislike.username == username,
+            scheme.CommentReaction.comment_id == comment_id,
+            scheme.CommentReaction.username == username,
+            scheme.CommentReaction.reaction_type == ReactionType.DISLIKE.value,
         )
         .scalar()
         is not None,

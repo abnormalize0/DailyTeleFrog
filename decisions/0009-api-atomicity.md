@@ -22,7 +22,7 @@ supersedes:
 - Метод с двумя и более записями получает тест в `tests/routes/test_atomicity.py`: сбой последней записи через `fail_write`, сравнение `read_all_rows()` до и после запроса.
 - Запись, которая должна пережить ошибочный ответ, противоречит правилу. Такой случай сначала обсуди с пользователем.
 - Проверка перед записью не защищает от параллельного запроса, поэтому конфликт ключа не должен давать 500. Строку-связь добавляй через `rows.add_if_missing`. Если значение обязано быть уникальным, перехватывай `IntegrityError` при `flush` и возвращай `Status` с ошибкой. `rollback` при этом остаётся за методом.
-- Сервер работает на READ COMMITTED (`shared.get_session`). Строгие строковые блокировки (`rows.lock_user`, `lock_user=True`, `FOR UPDATE`/`FOR SHARE`) применяются в контуре Auth и безопасности аккаунта (см. [0019](0019-accepted-risks-and-open-backlog.md), §1.1); блокирующее чтение несуществующей строки не используй. Для взаимоисключающих контентных связей используй единую таблицу с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` (см. [0021](0021-unified-subscription-blacklist-tables.md); для реакций перенос на единые таблицы запланирован в `server/issues/0082-unified-reaction-tables.md`).
+- Сервер работает на READ COMMITTED (`shared.get_session`). Строгие строковые блокировки (`rows.lock_user`, `lock_user=True`, `FOR UPDATE`/`FOR SHARE`) применяются в контуре Auth и безопасности аккаунта (см. [0019](0019-accepted-risks-and-open-backlog.md), §1.1); блокирующее чтение несуществующей строки не используй. Для взаимоисключающих контентных связей и реакций используй единую таблицу с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` (см. [0021](0021-unified-subscription-blacklist-tables.md) и [0026](0026-unified-reaction-tables.md)).
 
 ## Контекст
 Задача `issues/done/0004-api-atomicity.md`. Пункт 4 из 0004 описывал только паттерн и ничем не проверялся.
@@ -35,13 +35,13 @@ supersedes:
 Параллельные запросы в это определение не входят: связку «проверили, потом записали» не защищают ни REPEATABLE READ, ни READ COMMITTED. Частичных записей такие запросы не оставляют, но конфликт ключа не должен доходить до клиента как 500.
 
 ### Конфликты параллельных запросов
-- `rows.add_if_missing` вставляет строку-связь в точке сохранения. Повтор считается успехом, а остальные изменения запроса сохраняются. Через эту функцию идут реакции (до закрытия `0082`) и история имён (`user_name_history`); подписки и блокировки переведены на `INSERT ... ON DUPLICATE KEY UPDATE` в единых таблицах ([0021](0021-unified-subscription-blacklist-tables.md)).
+- `rows.add_if_missing` вставляет строку-связь в точке сохранения. Повтор считается успехом, а остальные изменения запроса сохраняются. Через эту функцию идёт история имён (`user_name_history`); подписки/блокировки и реакции переведены на `INSERT ... ON DUPLICATE KEY UPDATE` в единых таблицах ([0021](0021-unified-subscription-blacklist-tables.md), [0026](0026-unified-reaction-tables.md)).
 - `user.add_user` и `user.update_email` перехватывают `IntegrityError` при `flush` и возвращают 409. Транзакция к этому моменту уже откачена, поэтому `add_user` не различает username и email и отвечает общим текстом `Username or email is already taken`.
 - Лайк и дизлайк лежат в разных таблицах, поэтому ключ не запрещает им существовать вместе. Изначально `rows.lock_user_reactions` блокировала строку пользователя, чтобы `PUT` реакций одного пользователя выполнялись по очереди.
 - Сервер работает на READ COMMITTED. Иначе запрос, дождавшийся блокировки, читал бы снимок из начала транзакции и не видел бы реакцию предыдущего запроса.
 
 > [!NOTE]
-> **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1):** функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). До выполнения задачи `server/issues/0082-unified-reaction-tables.md` (перенос реакций на единые таблицы `article_reactions` и `comment_reactions` по образцу [0021](0021-unified-subscription-blacklist-tables.md)) в раздельных таблицах `article_likes`/`article_dislikes` и `comment_likes`/`comment_dislikes` остаётся открытое окно гонки при параллельных `PUT /like` и `PUT /dislike` одного пользователя.
+> **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1) и [0026](0026-unified-reaction-tables.md):** функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). Реакции перенесены на единые таблицы `article_reactions` и `comment_reactions` с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` ([0026](0026-unified-reaction-tables.md)), что закрывает гонку параллельных `PUT /like` и `PUT /dislike` на уровне схемы БД.
 
 ### Результат проверки методов
 Просмотрены все методы в `src/api/routes/`. Каждый работает в одной транзакции, правило соблюдается.
@@ -49,7 +49,7 @@ supersedes:
 | Методы | Записей | Что проверяется в `test_atomicity.py` |
 |---|---|---|
 | `POST /articles` | статья, предпоказ, теги | сбой записи тегов и одинаковые теги |
-| `PUT` лайка и дизлайка статьи и комментария | снятие прежней реакции, новая реакция | сбой вставки новой реакции |
+| `PUT` лайка и дизлайка статьи и комментария | атомарный upsert в `article_reactions` / `comment_reactions` | сбой записи сохраняет прежнюю реакцию |
 | `POST /auth/login` | access, refresh | сбой записи refresh |
 | `POST /auth/refresh` | отзыв старого, access, refresh | сбой записи refresh |
 | `POST /auth/logout`, `POST /auth/logout-all` | access, refresh | сбой отзыва refresh |

@@ -4,13 +4,15 @@
 """
 
 from . import article_feed, scheme
-from .rows import add_if_missing, is_duplicate_entry_error
+from .rows import is_duplicate_entry_error
+from .scheme.base import ReactionType
 from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
 from typing import NewType
-from sqlalchemy import false, func, literal, select, union_all
+from sqlalchemy import case, false, func, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -208,10 +210,11 @@ def is_liked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        session.query(scheme.ArticleLike)
+        session.query(scheme.ArticleReaction.article_id)
         .where(
-            scheme.ArticleLike.article_id == article_id,
-            scheme.ArticleLike.username == username,
+            scheme.ArticleReaction.article_id == article_id,
+            scheme.ArticleReaction.username == username,
+            scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
         )
         .scalar()
         is not None,
@@ -244,10 +247,11 @@ def is_disliked(
     username = username.lower()
     return (
         request_status.Status.ok(),
-        session.query(scheme.ArticleDislike)
+        session.query(scheme.ArticleReaction.article_id)
         .where(
-            scheme.ArticleDislike.article_id == article_id,
-            scheme.ArticleDislike.username == username,
+            scheme.ArticleReaction.article_id == article_id,
+            scheme.ArticleReaction.username == username,
+            scheme.ArticleReaction.reaction_type == ReactionType.DISLIKE.value,
         )
         .scalar()
         is not None,
@@ -265,8 +269,11 @@ def _count_likes(session: Session, article_id: int) -> int:
         Количество лайков.
     """
     return (
-        session.query(scheme.ArticleLike)
-        .where(scheme.ArticleLike.article_id == article_id)
+        session.query(scheme.ArticleReaction)
+        .where(
+            scheme.ArticleReaction.article_id == article_id,
+            scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+        )
         .count()
     )
 
@@ -282,8 +289,11 @@ def _count_dislikes(session: Session, article_id: int) -> int:
         Количество дизлайков.
     """
     return (
-        session.query(scheme.ArticleDislike)
-        .where(scheme.ArticleDislike.article_id == article_id)
+        session.query(scheme.ArticleReaction)
+        .where(
+            scheme.ArticleReaction.article_id == article_id,
+            scheme.ArticleReaction.reaction_type == ReactionType.DISLIKE.value,
+        )
         .count()
     )
 
@@ -331,9 +341,10 @@ def dislikes_count(
 def _count_reactions(session: Session, article_id: int) -> tuple[int, int]:
     """Считает лайки и дизлайки статьи одним SQL-запросом без проверки существования.
 
-    Два скалярных подзапроса COUNT(*) в одном SELECT выполняются в едином
-    MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes и вычисляемый
-    из них rating не могут разойтись при параллельном переключении реакции.
+    Условный COUNT по единой таблице `article_reactions` выполняется за один
+    проход в едином MVCC-снимке даже под READ COMMITTED, поэтому likes, dislikes
+    и вычисляемый из них rating не могут разойтись при параллельном переключении
+    реакции.
 
     Args:
         session: сессия SQLAlchemy.
@@ -342,19 +353,27 @@ def _count_reactions(session: Session, article_id: int) -> tuple[int, int]:
     Returns:
         Кортеж `(likes, dislikes)`.
     """
-    likes_subquery = (
-        select(func.count())
-        .select_from(scheme.ArticleLike)
-        .where(scheme.ArticleLike.article_id == article_id)
-        .scalar_subquery()
-    )
-    dislikes_subquery = (
-        select(func.count())
-        .select_from(scheme.ArticleDislike)
-        .where(scheme.ArticleDislike.article_id == article_id)
-        .scalar_subquery()
-    )
-    row = session.execute(select(likes_subquery, dislikes_subquery)).one()
+    row = session.execute(
+        select(
+            func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            ),
+            func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            ),
+        ).where(scheme.ArticleReaction.article_id == article_id)
+    ).one()
     return int(row[0]), int(row[1])
 
 
@@ -528,18 +547,23 @@ def tags(
     return request_status.Status.ok(), [tag[0] for tag in tags]
 
 
-def like(session: Session, article_id: int, username: str) -> request_status.Status:
-    """Ставит лайк username на статью, заодно снимая его дизлайк. Идемпотентно
-    (это PUT): повторный вызов ничего не меняет.
+def _set_reaction(
+    session: Session,
+    article_id: int,
+    username: str,
+    reaction_type: ReactionType,
+) -> request_status.Status:
+    """Создаёт или переключает реакцию пользователя на статью атомарным UPSERT.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
-        username: кто ставит лайк.
+        username: кто ставит реакцию.
+        reaction_type: целевой тип реакции (LIKE или DISLIKE).
 
     Returns:
         `Status`:
-            - OK — лайк стоит.
+            - OK — реакция установлена.
             - NotFound — статья не найдена.
             - Forbidden — username является её автором.
     """
@@ -557,15 +581,69 @@ def like(session: Session, article_id: int, username: str) -> request_status.Sta
             request_status.ErrorType.Forbidden,
             "User cannot like or dislike their own article",
         )
-    session.query(scheme.ArticleDislike).where(
-        scheme.ArticleDislike.article_id == article_id,
-        scheme.ArticleDislike.username == username,
-    ).delete()
-    add_if_missing(
-        session, scheme.ArticleLike, article_id=article_id, username=username
+    # Единый INSERT ... ON DUPLICATE KEY UPDATE в article_reactions гарантирует
+    # взаимоисключение лайка и дизлайка даже при параллельных запросах под
+    # READ COMMITTED (см. decisions/0026-unified-reaction-tables.md).
+    stmt = mysql_insert(scheme.ArticleReaction).values(
+        article_id=article_id,
+        username=username,
+        reaction_type=reaction_type.value,
     )
+    stmt = stmt.on_duplicate_key_update(reaction_type=stmt.inserted.reaction_type)
+    session.execute(stmt)
     session.flush()
     return request_status.Status.ok()
+
+
+def _remove_reaction(
+    session: Session,
+    article_id: int,
+    username: str,
+    reaction_type: ReactionType,
+) -> request_status.Status:
+    """Снимает реакцию указанного типа со статьи.
+
+    Удаляется только строка с совпадающим `reaction_type`, чтобы снятие лайка
+    не затрагивало дизлайк и наоборот.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+        username: чья реакция снимается.
+        reaction_type: удаляемый тип реакции (LIKE или DISLIKE).
+
+    Returns:
+        `Status`:
+            - OK — реакции указанного типа нет.
+            - NotFound — статья не найдена.
+    """
+    username = username.lower()
+    if is_article_not_exist(session, article_id):
+        return request_status.not_found("article with id", article_id)
+    session.query(scheme.ArticleReaction).where(
+        scheme.ArticleReaction.article_id == article_id,
+        scheme.ArticleReaction.username == username,
+        scheme.ArticleReaction.reaction_type == reaction_type.value,
+    ).delete()
+    return request_status.Status.ok()
+
+
+def like(session: Session, article_id: int, username: str) -> request_status.Status:
+    """Ставит лайк username на статью, заодно снимая его дизлайк. Идемпотентно
+    (это PUT): повторный вызов ничего не меняет.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+        username: кто ставит лайк.
+
+    Returns:
+        `Status`:
+            - OK — лайк стоит.
+            - NotFound — статья не найдена.
+            - Forbidden — username является её автором.
+    """
+    return _set_reaction(session, article_id, username, ReactionType.LIKE)
 
 
 def dislike(session: Session, article_id: int, username: str) -> request_status.Status:
@@ -583,29 +661,7 @@ def dislike(session: Session, article_id: int, username: str) -> request_status.
             - NotFound — статья не найдена.
             - Forbidden — username является её автором.
     """
-    username = username.lower()
-    row = (
-        session.query(scheme.Article.author_username)
-        .where(scheme.Article.id == article_id, scheme.Article.is_deleted.is_(False))
-        .first()
-    )
-    if row is None:
-        return request_status.not_found("article with id", article_id)
-    author_username = row[0]
-    if author_username is not None and author_username.lower() == username:
-        return request_status.Status.error(
-            request_status.ErrorType.Forbidden,
-            "User cannot like or dislike their own article",
-        )
-    session.query(scheme.ArticleLike).where(
-        scheme.ArticleLike.article_id == article_id,
-        scheme.ArticleLike.username == username,
-    ).delete()
-    add_if_missing(
-        session, scheme.ArticleDislike, article_id=article_id, username=username
-    )
-    session.flush()
-    return request_status.Status.ok()
+    return _set_reaction(session, article_id, username, ReactionType.DISLIKE)
 
 
 def remove_like(
@@ -625,14 +681,7 @@ def remove_like(
             - OK — лайка больше нет.
             - NotFound — статья не найдена.
     """
-    username = username.lower()
-    if is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id)
-    session.query(scheme.ArticleLike).where(
-        scheme.ArticleLike.article_id == article_id,
-        scheme.ArticleLike.username == username,
-    ).delete()
-    return request_status.Status.ok()
+    return _remove_reaction(session, article_id, username, ReactionType.LIKE)
 
 
 def remove_dislike(
@@ -651,14 +700,7 @@ def remove_dislike(
             - OK — дизлайка больше нет.
             - NotFound — статья не найдена.
     """
-    username = username.lower()
-    if is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id)
-    session.query(scheme.ArticleDislike).where(
-        scheme.ArticleDislike.article_id == article_id,
-        scheme.ArticleDislike.username == username,
-    ).delete()
-    return request_status.Status.ok()
+    return _remove_reaction(session, article_id, username, ReactionType.DISLIKE)
 
 
 def pages_get(
@@ -797,33 +839,25 @@ def previews_by_ids(
 
     existing_ids = [int(row.id) for row in article_rows]
 
-    # Считаем лайки и дизлайки пакетом за один SQL-запрос (UNION ALL): единый
-    # MVCC-снимок под READ COMMITTED исключает рассинхронизацию при переключении
-    # реакции, а rating вычисляется из этих же значений без повторных COUNT(*).
-    likes_select = (
-        select(
-            scheme.ArticleLike.article_id.label("article_id"),
-            literal("like").label("kind"),
-            func.count().label("cnt"),
-        )
-        .where(scheme.ArticleLike.article_id.in_(existing_ids))
-        .group_by(scheme.ArticleLike.article_id)
-    )
-    dislikes_select = (
-        select(
-            scheme.ArticleDislike.article_id.label("article_id"),
-            literal("dislike").label("kind"),
-            func.count().label("cnt"),
-        )
-        .where(scheme.ArticleDislike.article_id.in_(existing_ids))
-        .group_by(scheme.ArticleDislike.article_id)
-    )
+    # Считаем лайки и дизлайки пакетом за один SQL-запрос по article_reactions:
+    # единый MVCC-снимок под READ COMMITTED исключает рассинхронизацию при
+    # переключении реакции, а rating вычисляется из этих же значений.
     likes_by_id: dict[int, int] = {}
     dislikes_by_id: dict[int, int] = {}
-    for art_id, kind, cnt in session.execute(
-        union_all(likes_select, dislikes_select)
-    ).all():
-        if kind == "like":
+    for art_id, reaction_type, cnt in (
+        session.query(
+            scheme.ArticleReaction.article_id,
+            scheme.ArticleReaction.reaction_type,
+            func.count(),
+        )
+        .where(scheme.ArticleReaction.article_id.in_(existing_ids))
+        .group_by(
+            scheme.ArticleReaction.article_id,
+            scheme.ArticleReaction.reaction_type,
+        )
+        .all()
+    ):
+        if reaction_type == ReactionType.LIKE.value:
             likes_by_id[int(art_id)] = int(cnt)
         else:
             dislikes_by_id[int(art_id)] = int(cnt)
@@ -849,24 +883,21 @@ def previews_by_ids(
     disliked_ids: set[int] = set()
     if username is not None:
         normalized_user = username.lower()
-        liked_ids = {
-            int(row[0])
-            for row in session.query(scheme.ArticleLike.article_id)
+        for art_id, reaction_type in (
+            session.query(
+                scheme.ArticleReaction.article_id,
+                scheme.ArticleReaction.reaction_type,
+            )
             .where(
-                scheme.ArticleLike.article_id.in_(existing_ids),
-                scheme.ArticleLike.username == normalized_user,
+                scheme.ArticleReaction.article_id.in_(existing_ids),
+                scheme.ArticleReaction.username == normalized_user,
             )
             .all()
-        }
-        disliked_ids = {
-            int(row[0])
-            for row in session.query(scheme.ArticleDislike.article_id)
-            .where(
-                scheme.ArticleDislike.article_id.in_(existing_ids),
-                scheme.ArticleDislike.username == normalized_user,
-            )
-            .all()
-        }
+        ):
+            if reaction_type == ReactionType.LIKE.value:
+                liked_ids.add(int(art_id))
+            else:
+                disliked_ids.add(int(art_id))
 
     result: dict[int, dict[str, object]] = {}
     for row in article_rows:

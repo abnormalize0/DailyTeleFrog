@@ -655,10 +655,7 @@ def test_from_article_uses_constant_query_count(
         status_empty, tree_empty = comment.from_article(session, article_id, "viewer")
     assert not status_empty.is_error
     assert tree_empty is not None
-    assert all(
-        "comment_likes" not in stmt and "comment_dislikes" not in stmt
-        for stmt in sql_no_active
-    )
+    assert all("comment_reactions" not in stmt for stmt in sql_no_active)
 
     # 1 активный комментарий с реакцией.
     _, c1 = comment.add(session, article_id, -1, "c1", "author")
