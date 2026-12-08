@@ -743,6 +743,21 @@
         "title": "DeletedAuthorPreview",
         "type": "object"
       },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "description": "Ответ 200 GET /health о готовности приложения и подключения к БД.",
+        "properties": {
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "description": "Состояние сервиса и подключения к БД.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "HealthResponse",
+        "type": "object"
+      },
       "JsonValue": {},
       "OpenApiSpecResponse": {
         "additionalProperties": true,
@@ -2660,6 +2675,47 @@
         "summary": "Поставить лайк комментарию",
         "tags": [
           "comments"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Проверить готовность приложения и подключения к БД",
+        "tags": [
+          "meta"
         ]
       }
     },

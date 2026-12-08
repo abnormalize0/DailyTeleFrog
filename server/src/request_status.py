@@ -27,6 +27,7 @@ class ErrorType(enum.Enum):
     Forbidden = enum.auto()
     NotFound = enum.auto()
     Conflict = enum.auto()
+    ServiceUnavailable = enum.auto()
     UnexpectedError = enum.auto()
 
 

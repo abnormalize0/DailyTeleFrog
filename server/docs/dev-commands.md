@@ -8,7 +8,7 @@ source venv/bin/activate
 pip install -r deployment/requirements.txt
 ```
 
-Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). Схема БД через `start.py` не создаётся — она должна уже существовать (тестовый набор пересоздаёт её сам).
+Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). Схема БД через `start.py` не создаётся — для первичной инициализации используйте `python3 -m src.db.init_db` (`make init-db` / `make run` в Docker; тестовый набор пересоздаёт её сам).
 
 ```bash
 # Продакшн-запуск через Gunicorn (без --preload; см. decisions/0023-gunicorn-wsgi-server.md)
@@ -22,7 +22,7 @@ python3 start.py -t --working-directory <dir>       # перейти в <dir> п
 
 ## Сборка Docker и запуск тестов
 
-`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` (multi-stage: `prod` → `code_server:1.0`, `test` → `code_server:test` с `deployment/requirements-test.txt`) начинается с `FROM os_server:1.0`, поэтому сначала собирается `make build-os`, затем `make build-code` (или `make test`).
+`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` (multi-stage: `prod` → `code_server:1.0` от `appuser` с `CMD` Gunicorn, `test` → `code_server:test` с `deployment/requirements-test.txt`) начинается с `FROM os_server:1.0` (`python:3.12.3-slim-bookworm`), поэтому сначала собирается `make build-os`, затем `make build-code` (или `make test`). Команда `make run` идемпотентно поднимает сеть `mvp-net`, MySQL с персистентным volume `mvp-mysql-data`, ждёт TCP-готовности БД, вызывает `make init-db` и запускает сервер (проверка готовности — `GET /health`, остановка — `make stop`).
 
 Предварительная настройка локального Quality Gate:
 ```bash

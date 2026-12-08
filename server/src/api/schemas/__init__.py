@@ -44,6 +44,7 @@ from .common import (
     ValidationErrorItem,
     ValidationProblemDetails,
 )
+from .health import HealthResponse
 from .tags import TagsRelationQuery
 from .users import (
     UserCreateResponse,
@@ -80,6 +81,7 @@ __all__ = [
     "CommentTreeNodeResponse",
     "CommentsItemGetQuery",
     "DeletedAuthorPreview",
+    "HealthResponse",
     "JsonObject",
     "JsonValue",
     "OpenApiSpecResponse",

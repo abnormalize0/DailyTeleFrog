@@ -1,9 +1,8 @@
 # Продакшн runtime-зависимости сервера (устанавливаются в базовый образ os_server:1.0).
-# Версии зафиксированы для воспроизводимости сборок; Python 3.10 в ubuntu:22.04
-# ограничивает SQLAlchemy веткой 2.0.x.
+# Версии зафиксированы и синхронизированы с requirements-dev.txt (Python 3.12).
 Flask==3.1.3
 Flask-Cors==6.0.5
-SQLAlchemy==2.0.59
+SQLAlchemy==2.1.9
 mysqlclient==2.1.1
 pydantic==2.14.4
 gunicorn==27.0.1

@@ -29,3 +29,18 @@ date: 2026-12-08
 - Реализован идемпотентный механизм инициализации схемы БД с нуля (`Base.metadata.create_all`, работающий на чистой БД без pytest), добавлен `GET /health` с проверкой БД (зарегистрирован в `registry.py`, перегенерирован `openapi.json`, есть e2e-тест).
 - `make run` (или `docker compose` — по итогам grill) воспроизводимо поднимает чистое окружение с нуля (сеть, MySQL с volume, ожидание готовности, инициализация схемы БД, Gunicorn в `prod`-образе от non-root пользователя с настоящим `CMD`), а повторный запуск не падает.
 - `README.md` и `docs/dev-commands.md` обновлены; `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0091-reproducible-env-pinned-versions-and-db-bootstrap`
+- **Что сделано:**
+  - Переведён базовый образ `deployment/os_server.dockerfile` на multi-stage сборку `python:3.12.3-slim-bookworm` (сборочные зависимости `build-essential`/`default-libmysqlclient-dev`/`pkg-config` остаются в `builder`, в `runtime` попадают только `libmariadb3` и `/opt/venv` без apt-кэша).
+  - Выровнены и зафиксированы версии зависимостей между `deployment/requirements.txt`, `deployment/requirements-test.txt` и `deployment/requirements-dev.txt` (`SQLAlchemy==2.1.9`, `gunicorn==27.0.1`), удалены устаревшие ссылки на `quality_baseline.json`, обновлены `target-version = "py312"` и `python_version = "3.12"` в `pyproject.toml` (с отключением `UP042`/`UP047` для сохранения совместимости старых файлов и тестов).
+  - В `deployment/code_server.dockerfile` stage `prod` переведён на непривилегированного пользователя `appuser` со штатным `CMD` Gunicorn (без `--preload`, по `decisions/0023`).
+  - Реализован идемпотентный CLI-модуль инициализации схемы БД с нуля `src/db/init_db.py` (`python3 -m src.db.init_db [--mode production|test]`) и unit-тесты `src/db/tests/test_init_db.py`.
+  - Добавлены `ErrorType.ServiceUnavailable` (`503`, `/errors/service-unavailable`), проверка БД `src/db/health.py::check_connection`, эндпоинт `GET /health` (`src/api/routes/health.py`, `src/api/schemas/health.py`), unit-тесты (`src/db/tests/test_db_health.py`, `src/api/tests/test_api_health.py`), e2e-тест (`tests/routes/test_health.py`), обновлён `src/api/tests/test_api_errors.py` и перегенерирован `openapi.json`.
+  - Обновлён `Makefile`: `make run` идемпотентно собирает отсутствующие образы, создаёт сеть `mvp-net`, поднимает MySQL с volume `mvp-mysql-data`, ждёт TCP-готовности БД, вызывает `make init-db` и запускает `server`; добавлены `make init-db` и `make stop`, обновлён `make restart-server`.
+  - Зафиксирован ADR `decisions/0027-reproducible-env-db-bootstrap-and-healthcheck.md`, обновлены `README.md` и `docs/dev-commands.md`.
+- **Причины и решения:**
+  - Единый Python 3.12.3 и `SQLAlchemy==2.1.9` устранили расхождение между локальным Quality Gate и Docker-рантаймом.
+  - Инициализация схемы вынесена в отдельный `src.db.init_db` (а не в `wsgi.create_app()`), чтобы исключить гонку DDL между 4 воркерами Gunicorn при `fork`.
+  - Для `GET /health` при недоступности БД введён `503 ServiceUnavailable` (RFC 9457), чтобы оркестраторы отличали неготовность БД от `500 UnexpectedError`. При возврате позже к `code_server.dockerfile` стоит выдать `appuser` права на `/app` (или добавить `--no-control-socket` в `CMD` Gunicorn), чтобы убрать нефатальное предупреждение `PermissionError` для `/app/.gunicorn/gunicorn.ctl`.
