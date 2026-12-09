@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-08
+updated: 2026-12-09
 superseded_by:
 supersedes:
 ---
@@ -33,12 +33,13 @@ supersedes:
 | поля входа, рефреша/логаута и проверки текущего пароля (`username`/`email`/`password` в `/auth/login`, `refresh_token` в `/auth/refresh` и `/auth/logout`, `password` в `DELETE /users/me` и `PUT /users/me/email`, `previous_password` в `PUT /users/me/password`) | защитный потолок `AUTH_FIELD_MAX_LENGTH` (1024 символа), без форматных правил и `min_length` |
 | `title` статьи | до 512 символов, хотя бы один видимый символ, без управляющих символов |
 | `text` комментария | до 65 535 байт, хотя бы один видимый символ (многострочный: `\n`, `\r`, `\t` разрешены) |
-| теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов |
+| теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов, без ведущих и хвостовых пробельных/невидимых символов (`TagItem`, `TagScalar`; внутренние пробелы разрешены) |
+| фильтры `include_tags`, `exclude_tags` в `GET /articles` | без ведущих и хвостовых пробельных/невидимых символов (`TagFilterItem`; остальные ограничения тегов к фильтрам не применяются) |
 | `body` статьи | не пустой объект (многострочный текст внутри разрешён) |
 
 Видимым не считается всё, что выглядит как пустота: пробелы любой ширины, табы, переносы строк, управляющие и форматирующие символы (например U+200B) и символы-заполнители (например U+3164). Символ определяется по категории Unicode из `unicodedata`, заполнители перечислены в `src/api/text_rules.py` (`_INVISIBLE_CHARS`).
 
-В метаданных Pydantic-схем (`Field` и `field_meta(...)` в `src/api/schemas/base.py`) задаются `min_length`, `max_length`, `max_bytes`, `not_blank`, `item_not_blank`, `pattern`, `pattern_reason`, `item_pattern` и `item_pattern_reason`. Клиент получает их через `openapi.json` и автогенерируемые ответы `OPTIONS` ([0020](0020-contract-first-openapi.md)).
+В Pydantic-схемах (`Field` и валидаторы в `src/api/schemas/base.py`) задаются ограничения длины (`min_length`, `max_length`), `pattern` и кастомные доменные проверки (`x-not-blank`, `x-no-edge-whitespace`, `x-max-bytes`). Клиент получает их через `openapi.json` ([0020](0020-contract-first-openapi.md), [0025](0025-native-pydantic-and-drop-options-schema.md)).
 
 ## Почему
 Схема уже хранит пределы длины и отдаёт их клиенту, поэтому новые правила ложатся туда же и действуют на всех методах. Длина пароля и отказ от требований к составу следуют NIST SP 800-63B: обязательные классы символов приводят к предсказуемым паролям. Email проверяется грубо, потому что существование адреса подтверждает только письмо.
@@ -58,7 +59,8 @@ supersedes:
 - `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "[a-z0-9_-]+"` в `OPTIONS /users` и `openapi.json`).
 - Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 20 MB`) отсекает многомегабайтные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
 - `preview` статьи на пустоту не проверяется.
-- `include_tags` и `exclude_tags` в ленте не проверяются: это фильтры, они ничего не записывают.
+- Теги с ведущими или хвостовыми пробельными/невидимыми символами (`" RPG"`, `"RPG "`, `"RPG\u200b"` и т.п.) явно отклоняются с `422` (`x-no-edge-whitespace: true` в `openapi.json`) без молчаливого тримминга, чтобы в MySQL (`utf8mb4_0900_ai_ci`, `NO PAD`) не плодились визуальные дубликаты и не обходились подписки/чёрный список; клиент должен сам обрезать крайние пробелы перед отправкой.
+- Фильтры `include_tags` и `exclude_tags` в `GET /articles` также отклоняют крайние пробельные/невидимые символы (`422`), но не проверяют `max_length` и `not_blank`.
 - Символы, которых нет в базе Unicode этой версии Python, считаются видимыми: иначе новые эмодзи отвергались бы как пустота.
 
 ## Условия пересмотра

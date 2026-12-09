@@ -12,6 +12,7 @@ import types
 from typing import Annotated, Protocol, Union, get_args, get_origin
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -28,6 +29,7 @@ from ..text_rules import (
     MAX_JSON_DEPTH,
     contains_non_finite_float,
     exceeds_max_depth,
+    has_edge_whitespace,
     is_blank,
     is_valid_text,
     serialize_valid_json,
@@ -129,6 +131,29 @@ def make_max_bytes_validator(max_bytes: int) -> Callable[[str], str]:
     return _validate
 
 
+def make_no_edge_whitespace_validator(
+    *,
+    item_level: bool = False,
+) -> Callable[[str], str]:
+    """Создаёт `AfterValidator`, запрещающий пробельные и невидимые символы по краям.
+
+    Выполняется после `BeforeValidator(not_blank)` и `Field(max_length, pattern)`,
+    чтобы сохранить приоритет ошибок `max_length`, `not_blank` и `pattern`.
+    См. decisions/0007-input-rules.md.
+    """
+
+    def _validate(value: str) -> str:
+        if has_edge_whitespace(value):
+            raise ValueError(
+                "items must not have leading or trailing whitespace"
+                if item_level
+                else "must not have leading or trailing whitespace"
+            )
+        return value
+
+    return _validate
+
+
 class _ValidationInfo(Protocol):
     """Минимальный протокол `pydantic.ValidationInfo` без явного `Any`."""
 
@@ -178,32 +203,41 @@ def make_json_object_validator(
     return BeforeValidator(_validate)
 
 
-# Переиспользуемые типы тега: для элементов списка (`POST /articles`) и для
-# скалярного query-параметра (`/tags/subscription`, `/tags/blacklist`).
+# Переиспользуемые типы тега: для элементов списка (`POST /articles`), для
+# скалярного query-параметра (`/tags/subscription`, `/tags/blacklist`) и для
+# фильтров ленты (`GET /articles`: `include_tags`, `exclude_tags`).
 # `Field(...)` стоит перед `BeforeValidator`, чтобы ограничения (`max_length`,
 # `pattern`) применялись непосредственно к `str` и попадали в JSON Schema, при
-# этом `BeforeValidator` всё равно выполняется до них.
+# этом `BeforeValidator` выполняется до них, а `AfterValidator` — после них.
+# См. decisions/0007-input-rules.md.
 TagItem = Annotated[
     str,
     Field(
         max_length=TAG_MAX_LENGTH,
         pattern=NO_CONTROL_CHARS_PATTERN,
-        json_schema_extra={"x-not-blank": True},
+        json_schema_extra={"x-not-blank": True, "x-no-edge-whitespace": True},
     ),
     BeforeValidator(
         make_not_blank_validator(max_length=TAG_MAX_LENGTH, item_level=True)
     ),
+    AfterValidator(make_no_edge_whitespace_validator(item_level=True)),
 ]
 TagScalar = Annotated[
     str,
     Field(
         max_length=TAG_MAX_LENGTH,
         pattern=NO_CONTROL_CHARS_PATTERN,
-        json_schema_extra={"x-not-blank": True},
+        json_schema_extra={"x-not-blank": True, "x-no-edge-whitespace": True},
     ),
     BeforeValidator(
         make_not_blank_validator(max_length=TAG_MAX_LENGTH, item_level=False)
     ),
+    AfterValidator(make_no_edge_whitespace_validator(item_level=False)),
+]
+TagFilterItem = Annotated[
+    str,
+    Field(json_schema_extra={"x-no-edge-whitespace": True}),
+    AfterValidator(make_no_edge_whitespace_validator(item_level=True)),
 ]
 
 

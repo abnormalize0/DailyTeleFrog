@@ -315,7 +315,8 @@
           },
           "exclude_tags": {
             "items": {
-              "type": "string"
+              "type": "string",
+              "x-no-edge-whitespace": true
             },
             "maxItems": 30,
             "title": "Exclude Tags",
@@ -336,7 +337,8 @@
           },
           "include_tags": {
             "items": {
-              "type": "string"
+              "type": "string",
+              "x-no-edge-whitespace": true
             },
             "maxItems": 30,
             "title": "Include Tags",
@@ -439,6 +441,7 @@
               "maxLength": 64,
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "type": "string",
+              "x-no-edge-whitespace": true,
               "x-not-blank": true
             },
             "maxItems": 30,
@@ -846,6 +849,7 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Tag",
             "type": "string",
+            "x-no-edge-whitespace": true,
             "x-not-blank": true
           }
         },
@@ -1305,7 +1309,8 @@
             "required": false,
             "schema": {
               "items": {
-                "type": "string"
+                "type": "string",
+                "x-no-edge-whitespace": true
               },
               "maxItems": 30,
               "title": "Include Tags",
@@ -1320,7 +1325,8 @@
             "required": false,
             "schema": {
               "items": {
-                "type": "string"
+                "type": "string",
+                "x-no-edge-whitespace": true
               },
               "maxItems": 30,
               "title": "Exclude Tags",
@@ -2771,6 +2777,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
               "type": "string",
+              "x-no-edge-whitespace": true,
               "x-not-blank": true
             }
           }
@@ -2822,6 +2829,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
               "type": "string",
+              "x-no-edge-whitespace": true,
               "x-not-blank": true
             }
           }
@@ -2875,6 +2883,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
               "type": "string",
+              "x-no-edge-whitespace": true,
               "x-not-blank": true
             }
           }
@@ -2926,6 +2935,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Tag",
               "type": "string",
+              "x-no-edge-whitespace": true,
               "x-not-blank": true
             }
           }

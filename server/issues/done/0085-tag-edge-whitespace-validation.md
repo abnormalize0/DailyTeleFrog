@@ -21,3 +21,16 @@ date: 2026-12-08
 - Единое правило действует во всех точках записи тегов (`POST /articles`, `PUT`/`DELETE /tags/subscription`, `PUT`/`DELETE /tags/blacklist`) и согласовано с фильтрами `GET /articles`.
 - Перегенерирован `server/openapi.json` (`make openapi`), добавлены негативные/граничные unit- и e2e-тесты (включая проверку обхода чёрного списка и дубликатов с пробелами).
 - `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0085-tag-edge-whitespace-validation`
+- **Что сделано:**
+  - В `src/api/text_rules.py` выделен общий предикат `_is_invisible_or_blank_char` (используется и в `is_blank`) и добавлена функция `has_edge_whitespace(value)` для проверки ведущих и хвостовых пробельных и невидимых символов (`_BLANK_CATEGORIES` + `_INVISIBLE_CHARS`).
+  - В `src/api/schemas/base.py` добавлен `make_no_edge_whitespace_validator(item_level=...)` (подключён как `AfterValidator` с `json_schema_extra` `"x-no-edge-whitespace": True` к `TagItem`, `TagScalar` и новому `TagFilterItem`).
+  - В `src/api/schemas/articles.py` поля `include_tags` и `exclude_tags` в `ArticlesGetQuery` переведены на `list[TagFilterItem]`.
+  - Обновлены докстринги ручек (`src/api/routes/articles.py`, `src/api/routes/tags_subscription.py`, `src/api/routes/tags_blacklist.py`), перегенерирован `server/openapi.json` и обновлена запись `decisions/0007-input-rules.md`.
+  - Добавлены unit-тесты (`src/api/tests/test_tag_edge_whitespace.py`) и e2e-тесты (`tests/routes/test_tag_edge_whitespace.py`), включая проверку невозможности дубликатов `["RPG", "RPG "]` и обхода чёрного списка.
+- **Причины и решения:**
+  - Выбран явный отказ `422` (без тихого тримминга), чтобы сохранить строгий контракт API (`decisions/0007`, `decisions/0025`) и исключить скрытые коллизии при дублировании тегов; клиент обязан триммить ввод до отправки.
+  - Валидатор подключён как `AfterValidator`, чтобы сохранить приоритет существующих ошибок (`max_length`, `not_blank`, `NO_CONTROL_CHARS_PATTERN`).
+  - Для `include_tags`/`exclude_tags` в `GET /articles` введён `TagFilterItem` (только запрет крайних пробелов/невидимых символов, без `max_length=64` и `not_blank`), чтобы не ломать существующий тест обрезки длинной query-строки `tests/routes/test_logging.py`.

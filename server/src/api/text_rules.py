@@ -127,15 +127,32 @@ def is_valid_text(value: object) -> bool:
     return serialize_valid_json(value) is not None
 
 
+def _is_invisible_or_blank_char(char: str) -> bool:
+    """Проверяет, является ли символ пробельным, управляющим или заполнителем."""
+    return char in _INVISIBLE_CHARS or unicodedata.category(char) in _BLANK_CATEGORIES
+
+
 def is_blank(value: object) -> bool:
     """Проверяет, выглядит ли строка или словарь как пустота."""
     if isinstance(value, dict):
         return not value
     if not isinstance(value, str):
         return False
-    return all(
-        char in _INVISIBLE_CHARS or unicodedata.category(char) in _BLANK_CATEGORIES
-        for char in value
+    return all(_is_invisible_or_blank_char(char) for char in value)
+
+
+def has_edge_whitespace(value: str) -> bool:
+    """Проверяет, начинается или заканчивается ли строка пробельным/невидимым символом.
+
+    Использует ту же классификацию символов, что и `is_blank`, чтобы MySQL
+    (`utf8mb4_0900_ai_ci`, правило `NO PAD`) не хранил визуально одинаковые
+    теги вроде `"RPG"` и `"RPG "` / `"RPG\\u200b"` как разные ключи.
+    См. decisions/0007-input-rules.md.
+    """
+    if not value:
+        return False
+    return _is_invisible_or_blank_char(value[0]) or _is_invisible_or_blank_char(
+        value[-1]
     )
 
 

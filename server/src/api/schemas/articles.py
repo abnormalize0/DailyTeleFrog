@@ -18,6 +18,7 @@ from .base import (
     JsonObject,
     StrictBodyModel,
     StrictQueryModel,
+    TagFilterItem,
     TagItem,
     make_json_object_validator,
     make_max_bytes_validator,
@@ -115,11 +116,11 @@ class ArticlesGetQuery(StrictQueryModel):
     lower_date: int | None = Field(default=None)
     upper_rating: int | None = Field(default=None)
     lower_rating: int | None = Field(default=None)
-    include_tags: list[str] = Field(
+    include_tags: list[TagFilterItem] = Field(
         default_factory=list,
         max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
-    exclude_tags: list[str] = Field(
+    exclude_tags: list[TagFilterItem] = Field(
         default_factory=list,
         max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
