@@ -336,14 +336,14 @@ def test_user_response_schemas_match_db_nullable() -> None:
     assert isinstance(comment_node_oa, dict)
     comment_node_props = comment_node_oa["properties"]
     assert isinstance(comment_node_props, dict)
-    for schema_field, db_col in (
-        ("author_username", "author_username"),
-        ("text", "text"),
-    ):
+    for schema_field, db_col in (("text", "text"),):
         expected_nullable = bool(comment_cols[db_col].nullable)
         prop = comment_node_props[schema_field]
         assert isinstance(prop, dict)
         assert _is_openapi_nullable(prop) is expected_nullable
+    author_preview_prop = comment_node_props["author_preview"]
+    assert isinstance(author_preview_prop, dict)
+    assert _is_openapi_nullable(author_preview_prop) is False
 
     # Проверяем все ApiResponseModel в components/schemas (включая $defs):
     # поля с default=None без nullable_response=True не должны иметь null в OpenAPI.

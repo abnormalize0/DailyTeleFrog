@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from src.db import article, comment, scheme
+from src.db import article, comment, scheme, user
 from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
 
@@ -48,12 +48,23 @@ def _row(
 
 
 def test_tree_node_top_level_uses_minus_one() -> None:
-    assert comment.answers(None, [_row(1, creation_date=12345)])[0] == {
+    authors: dict[str, dict[str, object]] = {
+        "frog": {
+            "username": "frog",
+            "nickname": "Frog",
+            "avatar": "avatar",
+            "description": "desc",
+            "is_deleted": False,
+        }
+    }
+    assert comment.answers(
+        None, [_row(1, creation_date=12345)], authors_by_username=authors
+    )[0] == {
         "id": 1,
         "parent_id": -1,
         "is_deleted": False,
         "answers": [],
-        "author_username": "frog",
+        "author_preview": authors["frog"],
         "text": "text 1",
         "creation_date": 12345,
         "likes": 0,
@@ -70,6 +81,7 @@ def test_tree_node_deleted_is_stub_with_answers() -> None:
     node = comment.answers(None, rows)[0]
 
     assert "text" not in node
+    assert "author_preview" not in node
     assert "author_username" not in node
     answers_list = node["answers"]
     assert isinstance(answers_list, list)
@@ -666,9 +678,12 @@ def test_from_article_uses_constant_query_count(
         status_one, _ = comment.from_article(session, article_id, "viewer")
     assert not status_one.is_error
 
-    # Добавляем ещё 5 активных комментариев с реакциями: число SQL-запросов не растёт.
+    # Добавляем ещё 5 активных комментариев от РАЗНЫХ авторов с реакциями:
+    # число SQL-запросов не растёт (нет N+1 ни по реакциям, ни по users).
     for idx in range(5):
-        _, cid = comment.add(session, article_id, c1, f"reply {idx}", "author")
+        commenter = f"commenter_{idx}"
+        add_user(commenter)
+        _, cid = comment.add(session, article_id, c1, f"reply {idx}", commenter)
         assert cid is not None
         if idx % 2 == 0:
             assert not comment.like(session, cid, "viewer").is_error
@@ -679,3 +694,40 @@ def test_from_article_uses_constant_query_count(
         status_six, _ = comment.from_article(session, article_id, "viewer")
     assert not status_six.is_error
     assert len(sql_six) == len(sql_one)
+
+
+def test_from_article_author_preview_active_and_deleted_author(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("active_commenter")
+    add_user("deleted_commenter")
+    article_id = article.post(session, "t", {}, "author", {})
+
+    _, active_cid = comment.add(
+        session, article_id, -1, "from active", "active_commenter"
+    )
+    assert active_cid is not None
+    _, deleted_author_cid = comment.add(
+        session, article_id, -1, "from deleted", "deleted_commenter"
+    )
+    assert deleted_author_cid is not None
+    assert not user.delete(session, "deleted_commenter").is_error
+
+    status, tree = comment.from_article(session, article_id)
+    assert not status.is_error
+    assert tree is not None
+    assert [node["id"] for node in tree] == [active_cid, deleted_author_cid]
+
+    active_node, deleted_author_node = tree
+    assert "author_username" not in active_node
+    assert active_node["author_preview"] == {
+        "username": "active_commenter",
+        "nickname": "active_commenter_nickname",
+        "avatar": None,
+        "description": None,
+        "is_deleted": False,
+    }
+    assert "author_username" not in deleted_author_node
+    assert deleted_author_node["author_preview"] == {"is_deleted": True}
+    assert deleted_author_node["text"] == "from deleted"

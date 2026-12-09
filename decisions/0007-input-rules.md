@@ -15,7 +15,7 @@ supersedes:
 # 0007. Минимальные правила ввода для аккаунта и контента
 
 ## Правило для агента
-Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
+Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта, комментариев и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `DESCRIPTION_MAX_LENGTH`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `COMMENT_TEXT_MAX_LENGTH`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
 
 ## Контекст
 Проверка всех методов некорректными запросами показала, что регистрация принимала пустые строки, NUL-символы и невалидный email, а API принимал статью с пустым заголовком и пустой комментарий. Пользователь попросил добавить минимальные проверки по принятым в индустрии нормам.
@@ -29,10 +29,11 @@ supersedes:
 | `nickname` | до 32 символов, хотя бы один видимый символ, без управляющих символов |
 | `email` | до 255 символов, вид `имя@домен.зона`, без пробелов и управляющих символов |
 | `avatar` | до 4096 символов, без управляющих символов (пустая строка `""` допустима для сброса) |
+| `description` | до 256 символов (многострочный: `\n`, `\r`, `\t` разрешены; пустая строка `""` допустима) |
 | `password`, `new_password` | 8–128 символов, без требований к составу (кроме глобального запрета `\x00`) |
 | поля входа, рефреша/логаута и проверки текущего пароля (`username`/`email`/`password` в `/auth/login`, `refresh_token` в `/auth/refresh` и `/auth/logout`, `password` в `DELETE /users/me` и `PUT /users/me/email`, `previous_password` в `PUT /users/me/password`) | защитный потолок `AUTH_FIELD_MAX_LENGTH` (1024 символа), без форматных правил и `min_length` |
 | `title` статьи | до 512 символов, хотя бы один видимый символ, без управляющих символов |
-| `text` комментария | до 65 535 байт, хотя бы один видимый символ (многострочный: `\n`, `\r`, `\t` разрешены) |
+| `text` комментария | до 512 символов, хотя бы один видимый символ (многострочный: `\n`, `\r`, `\t` разрешены) |
 | теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов, без ведущих и хвостовых пробельных/невидимых символов (`TagItem`, `TagScalar`; внутренние пробелы разрешены) |
 | фильтры `include_tags`, `exclude_tags` в `GET /articles` | без ведущих и хвостовых пробельных/невидимых символов (`TagFilterItem`; остальные ограничения тегов к фильтрам не применяются) |
 | `body` статьи | не пустой объект (многострочный текст внутри разрешён) |

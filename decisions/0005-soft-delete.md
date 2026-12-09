@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, articles, comments, users]
 files: [server/src/db/scheme/user.py, server/src/db/scheme/article.py, server/src/db/scheme/comment.py, server/src/db/user.py, server/src/db/article.py, server/src/db/comment.py, server/src/backend.py, server/src/api/routes/articles_item.py, server/src/api/routes/comments_item.py, server/src/api/routes/users_me.py]
 date: 2026-11-01
-updated: 2026-12-08
+updated: 2026-12-09
 superseded_by:
 supersedes:
 ---
@@ -27,7 +27,7 @@ supersedes:
 - Методы `DELETE /articles/{id}`, `DELETE /comments/{id}` и `DELETE /users/me`. Статью удаляет автор, аккаунт — владелец с подтверждением паролем в теле запроса; для комментариев права изначально принадлежали автору комментария, но пересмотрены в [0016](0016-comments-inline-and-author-bans.md) — удалять может только автор статьи (позже также модератор сообщества и админ).
 - **Статья.** Все методы отвечают 404, её нет в ленте. Вместе с ней скрыто всё внутри: комментарии, реакции, теги и предпоказ. Её реакции не входят в рейтинг автора.
 - **Комментарий.** В дереве остаётся узел с `id`, `parent_id`, `is_deleted` и `answers`, `GET /comments/{id}` отдаёт только `{"is_deleted": true}`. Реакции и ответы запрещены. В `comments_count` и рейтинг автора он не входит.
-- **Аккаунт.** Вход запрещён, токены отозваны, подписки и блокировки других пользователей на него сняты, новые оформить нельзя. Статьи и комментарии остаются, в `author_preview` отдаётся только `{"is_deleted": true}`. Комментарии сохраняют `author_username`.
+- **Аккаунт.** Вход запрещён, токены отозваны, подписки и блокировки других пользователей на него сняты, новые оформить нельзя. Статьи и комментарии остаются, в `author_preview` статей и комментариев отдаётся только `{"is_deleted": true}` без раскрытия `username` и данных аккаунта.
 
 ## Почему
 - Заглушка сохраняет ветку ответов: ответы других людей не должны пропадать вместе с чужим комментарием.

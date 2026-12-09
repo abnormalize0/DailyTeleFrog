@@ -3,7 +3,7 @@
 пользователя, на которую по username ссылаются все остальные таблицы.
 """
 
-from sqlalchemy import BigInteger, String, Text, false
+from sqlalchemy import BigInteger, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -50,11 +50,10 @@ class User(Base):
     # хранилищ бывают длиной в тысячи символов, поэтому предел с большим запасом.
     avatar: Mapped[str | None] = mapped_column(String(4096))
 
-    # Optional — описание профиля необязательно. Text, а не String(n): это
-    # свободный текст, в отличие от коротких полей вроде username/nickname.
-    # Предел Text в MySQL — 65 535 байт, API проверяет его до записи (см.
-    # src/api/schemas/base.py::TEXT_MAX_BYTES).
-    description: Mapped[str | None] = mapped_column(Text)
+    # Optional — описание профиля необязательно. String(256) задаёт единый
+    # лимит в символах (кодовых точках Unicode) и для MySQL, и для API-схемы
+    # (см. src/api/schemas/base.py::DESCRIPTION_MAX_LENGTH).
+    description: Mapped[str | None] = mapped_column(String(256))
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, потому
     # что на неё ссылаются статьи и комментарии. username и email остаются занятыми.

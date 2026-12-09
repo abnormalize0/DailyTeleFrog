@@ -299,7 +299,7 @@ def test_users_me_delete(add_user, add_article) -> None:
 
 
 def test_users_me_delete_keeps_user_comment(add_user, add_article, add_comment) -> None:
-    username, password, _, _, access_token, _ = add_user()
+    _, password, _, _, access_token, _ = add_user()
     _, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)
     comment_id = add_comment(access_token, article_id)
@@ -313,7 +313,8 @@ def test_users_me_delete_keeps_user_comment(add_user, add_article, add_comment) 
     assert_ok(answer, 204)
 
     # Согласно decisions/0005-soft-delete.md комментарии удалённого пользователя
-    # остаются в статье и сохраняют author_username (у них нет author_preview).
+    # остаются в статье, но в author_preview отдаётся только {"is_deleted": True}
+    # без раскрытия username и данных аккаунта.
     answer = requests.get(
         f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
     )
@@ -324,7 +325,8 @@ def test_users_me_delete_keeps_user_comment(add_user, add_article, add_comment) 
     comment_node = article["comments"][0]
     assert comment_node["id"] == comment_id
     assert comment_node["is_deleted"] is False
-    assert comment_node["author_username"] == username
+    assert "author_username" not in comment_node
+    assert comment_node["author_preview"] == {"is_deleted": True}
     assert "text" in comment_node
 
     answer = requests.get(

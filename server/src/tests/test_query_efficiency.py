@@ -499,3 +499,31 @@ def test_comment_single_query_existence_reactions_and_date(
     )
     assert hidden_date is None
     assert len(_selects_from(sql, "comments")) == 1
+
+
+def test_get_article_computes_comments_count_without_count_query(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("commenter")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+
+    _, root_id = comment.add(session, article_id, -1, "root", "author")
+    assert root_id is not None
+    _, deleted_id = comment.add(session, article_id, root_id, "deleted", "commenter")
+    assert deleted_id is not None
+    _, reply_id = comment.add(session, article_id, deleted_id, "reply", "commenter")
+    assert reply_id is not None
+    assert not comment.delete(session, deleted_id, "author").is_error
+
+    with _capture_sql(session) as sql:
+        status, full_data = backend.get_article(session, article_id, "author")
+
+    assert not status.is_error
+    assert full_data is not None
+    # В дереве 3 узла, из них 1 удалённый (заглушка) и 2 активных.
+    assert full_data["comments_count"] == 2
+    assert all(
+        not ("count(" in stmt.lower() and "from comments" in stmt.lower())
+        for stmt in sql
+    )

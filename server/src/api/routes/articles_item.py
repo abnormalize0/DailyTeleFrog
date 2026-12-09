@@ -140,7 +140,9 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
               отсортированы от старых к новым: creation_date ASC, id ASC).
               Каждый узел: id, parent_id (-1 у верхнего уровня), is_deleted,
               answers (вложенные ответы) и, только у неудалённого комментария,
-              author_username, text, creation_date (мс с 1970 года), likes,
+              author_preview (формат как у статьи: avatar, nickname, description,
+              username, is_deleted=False, либо {"is_deleted": True} для удалённого
+              аккаунта), text, creation_date (мс с 1970 года), likes,
               dislikes, rating (likes - dislikes), is_liked и is_disliked
               (для неавторизованного запроса оба False).
             - is_liked (bool), is_disliked (bool) — лайкнул/дизлайкнул ли статью

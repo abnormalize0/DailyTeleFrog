@@ -97,6 +97,8 @@ def _strip_nullable_from_property(prop: dict[str, object]) -> dict[str, object]:
         if len(non_null) == 1 and isinstance(non_null[0], dict):
             updated.pop("anyOf", None)
             updated.update(non_null[0])
+        elif len(non_null) < len(any_of):
+            updated["anyOf"] = non_null
     if updated.get("default") is None and "default" in updated:
         updated.pop("default")
     return updated

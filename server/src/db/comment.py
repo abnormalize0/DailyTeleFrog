@@ -5,7 +5,7 @@
 
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
-from . import scheme
+from . import scheme, user
 from .scheme.base import ReactionType
 import time
 from sqlalchemy import Row, case, func, select
@@ -339,12 +339,13 @@ def answers(
     dislikes_by_id: Mapping[int, int] | None = None,
     liked_ids: AbstractSet[int] | None = None,
     disliked_ids: AbstractSet[int] | None = None,
+    authors_by_username: Mapping[str, dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """Итеративно за O(N) строит дерево ответов на id (при любом порядке строк).
 
-    Неудалённый узел включает автора, текст, дату создания, счётчики реакций и
-    флаги реакций вызывающего. Удалённый узел отдаётся только заглушкой без этих
-    полей (см. decisions/0005-soft-delete.md).
+    Неудалённый узел включает превью автора (`author_preview`), текст, дату
+    создания, счётчики реакций и флаги реакций вызывающего. Удалённый узел
+    отдаётся только заглушкой без этих полей (см. decisions/0005-soft-delete.md).
 
     Экстремальная глубина (5000+ уровней) осознанно не ограничивается на этапе
     прототипа: на сервере сериализация итеративна, риск остаётся на клиенте.
@@ -356,6 +357,8 @@ def answers(
         dislikes_by_id: карта `{comment_id: dislikes}` для неудалённых комментариев.
         liked_ids: множество id комментариев, лайкнутых вызывающим.
         disliked_ids: множество id комментариев, дизлайкнутых вызывающим.
+        authors_by_username: карта `{username_lower: author_preview}` для авторов
+            неудалённых комментариев.
 
     Returns:
         Дерево ответов (list[dict]).
@@ -375,8 +378,12 @@ def answers(
             dislikes_val = (
                 dislikes_by_id.get(item.id, 0) if dislikes_by_id is not None else 0
             )
-            author = item.author_username
-            node["author_username"] = author.lower() if author is not None else None
+            author_key = item.author_username.lower()
+            node["author_preview"] = (
+                authors_by_username[author_key]
+                if authors_by_username is not None and author_key in authors_by_username
+                else {"is_deleted": True}
+            )
             node["text"] = item.text
             node["creation_date"] = item.creation_date
             node["likes"] = likes_val
@@ -444,6 +451,40 @@ def from_article(
     if not any(not row.is_deleted for row in comments):
         return request_status.Status.ok(), answers(None, comments)
 
+    # Загружаем уникальных авторов активных комментариев отдельным пакетным
+    # SELECT DISTINCT (O(1) SQL-запросов): это не дублирует avatar/description
+    # по строкам комментариев и сохраняет индексную сортировку основного
+    # SELECT FROM comments по ix_comments_article_id_creation_date_id без
+    # Using temporary / Using filesort в MySQL 8.
+    authors_by_username: dict[str, dict[str, object]] = {
+        row.username.lower(): user.author_preview(
+            username=row.username,
+            nickname=row.nickname,
+            avatar=row.avatar,
+            description=row.description,
+            is_deleted=row.is_deleted,
+        )
+        for row in (
+            session.query(
+                scheme.User.username,
+                scheme.User.nickname,
+                scheme.User.avatar,
+                scheme.User.description,
+                scheme.User.is_deleted,
+            )
+            .join(
+                scheme.Comment,
+                scheme.Comment.author_username == scheme.User.username,
+            )
+            .where(
+                scheme.Comment.article_id == article_id,
+                scheme.Comment.is_deleted.is_(False),
+            )
+            .distinct()
+            .all()
+        )
+    }
+
     # Считаем лайки и дизлайки всех активных комментариев статьи одним SELECT
     # по comment_reactions: единый MVCC-снимок под READ COMMITTED исключает
     # рассинхронизацию likes/dislikes при параллельном переключении реакции.
@@ -496,7 +537,13 @@ def from_article(
                 disliked_ids.add(int(comment_id))
 
     return request_status.Status.ok(), answers(
-        None, comments, likes_by_id, dislikes_by_id, liked_ids, disliked_ids
+        None,
+        comments,
+        likes_by_id,
+        dislikes_by_id,
+        liked_ids,
+        disliked_ids,
+        authors_by_username,
     )
 
 

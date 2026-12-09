@@ -286,6 +286,7 @@ def test_articles_item_get_deep_comment_tree(
     assert [node["id"] for node in early_answers] == sibling_ids
     assert early_answers[2]["is_deleted"] is True
     assert "text" not in early_answers[2]
+    assert "author_preview" not in early_answers[2]
     assert "author_username" not in early_answers[2]
 
     current = comments[1]
@@ -303,9 +304,9 @@ def test_articles_item_get_deep_comment_tree(
 def test_articles_item_get_comment_metadata_and_reactions(
     add_user, add_article
 ) -> None:
-    author, _, _, _, author_token, _ = add_user()
+    author, _, author_nickname, _, author_token, _ = add_user()
     _, _, _, _, viewer_token, _ = add_user()
-    other, _, _, _, other_token, _ = add_user()
+    other, _, other_nickname, _, other_token, _ = add_user()
     article_id = add_article(author_token)
 
     def post_comment(token: str, text: str, parent: int = -1) -> int:
@@ -383,7 +384,14 @@ def test_articles_item_get_comment_metadata_and_reactions(
     assert root_node["id"] == root_id
     assert root_node["parent_id"] == -1
     assert root_node["is_deleted"] is False
-    assert root_node["author_username"] == author
+    assert "author_username" not in root_node
+    assert root_node["author_preview"] == {
+        "username": author,
+        "nickname": author_nickname,
+        "avatar": "",
+        "description": "",
+        "is_deleted": False,
+    }
     assert root_node["text"] == "root comment"
     assert root_node["creation_date"] == expected_root_date
     assert root_node["likes"] == 2
@@ -396,7 +404,14 @@ def test_articles_item_get_comment_metadata_and_reactions(
     assert [node["id"] for node in answers_list] == [reply_id, deleted_id]
 
     reply_node = answers_list[0]
-    assert reply_node["author_username"] == other
+    assert "author_username" not in reply_node
+    assert reply_node["author_preview"] == {
+        "username": other,
+        "nickname": other_nickname,
+        "avatar": "",
+        "description": "",
+        "is_deleted": False,
+    }
     assert reply_node["text"] == "reply comment"
     assert reply_node["creation_date"] == expected_reply_date
     assert reply_node["likes"] == 0

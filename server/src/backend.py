@@ -86,6 +86,26 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
         return status, None
     likes_val, dislikes_val = counts
 
+    status, comments_tree = comment.from_article(
+        session, article_id, username, check_exists=False
+    )
+    if status.is_error or comments_tree is None:
+        return status, None
+
+    # Считаем comments_count итеративно по уже загруженному дереву вместо
+    # отдельного SELECT COUNT(*): это убирает лишний SQL-запрос, гарантирует
+    # согласованность счётчика с деревом комментариев под READ COMMITTED и
+    # безопасно работает при любой глубине вложенности.
+    active_comments_count = 0
+    stack: list[dict[str, object]] = list(comments_tree)
+    while stack:
+        node = stack.pop()
+        if not node.get("is_deleted"):
+            active_comments_count += 1
+        answers_list = node.get("answers")
+        if isinstance(answers_list, list):
+            stack.extend(answers_list)
+
     data: dict[str, object] = {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
@@ -97,12 +117,8 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
         "likes": lambda: (request_status.Status.ok(), likes_val),
         "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
         "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
-        "comments_count": lambda: article.comments_count(
-            session, article_id, check_exists=False
-        ),
-        "comments": lambda: comment.from_article(
-            session, article_id, username, check_exists=False
-        ),
+        "comments_count": lambda: (request_status.Status.ok(), active_comments_count),
+        "comments": lambda: (request_status.Status.ok(), comments_tree),
         "is_liked": lambda: article.is_liked(
             session, article_id, username, check_exists=False
         ),

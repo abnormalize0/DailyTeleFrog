@@ -70,7 +70,9 @@ def test_users_post() -> None:
     assert "creation_date" in answer.json()
 
     # Проверка, что значения предельной длины реально сохраняются: лимиты API
-    # совпадают с колонками, а длина String(n) считается в символах, а не в байтах.
+    # совпадают с колонками, а длина String(n) считается в символах, а не в байтах
+    # (256 четырёхбайтовых эмодзи в description занимают 1024 байта, но укладываются
+    # в String(256)).
     long_nickname = "я" * 32
     answer = requests.post(
         LOCALHOST + endpoint,
@@ -80,7 +82,7 @@ def test_users_post() -> None:
             "email": "e" * 245 + "@test.test",
             "password": password,
             "avatar": "a" * 4096,
-            "description": "о" * 32767,
+            "description": "🐸" * 256,
         },
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -120,8 +122,7 @@ def test_users_post() -> None:
     )
     assert_ok(answer)
 
-    # Проверка, что описание считается в байтах: 32768 кириллических символов
-    # занимают 65536 байт и в TEXT не помещаются.
+    # Проверка, что описание длиннее 256 символов отклоняется с 422.
     answer = requests.post(
         LOCALHOST + endpoint,
         json={
@@ -129,7 +130,7 @@ def test_users_post() -> None:
             "nickname": "n",
             "email": "too_long@test.test",
             "password": password,
-            "description": "о" * 32768,
+            "description": "о" * 257,
         },
         timeout=REQUEST_TIMEOUT_S,
     )

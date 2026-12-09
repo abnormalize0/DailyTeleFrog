@@ -3,7 +3,7 @@
 на них.
 """
 
-from sqlalchemy import BigInteger, ForeignKey, Index, Text, false
+from sqlalchemy import BigInteger, ForeignKey, Index, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -38,10 +38,10 @@ class Comment(Base):
         ForeignKey("users.username"), index=True
     )
 
-    # Текст комментария — свободный текст, поэтому Text, а не String(n). Предел
-    # Text в MySQL — 65 535 байт, API проверяет его до записи (см.
-    # src/api/schemas/base.py::TEXT_MAX_BYTES).
-    text: Mapped[str] = mapped_column(Text)
+    # Текст комментария ограничен 512 символами (кодовыми точками Unicode)
+    # на уровне колонки и API-схемы (см.
+    # src/api/schemas/base.py::COMMENT_TEXT_MAX_LENGTH).
+    text: Mapped[str] = mapped_column(String(512))
 
     # Мс с 1970 года — единый формат времени по проекту.
     creation_date: Mapped[int] = mapped_column(BigInteger)

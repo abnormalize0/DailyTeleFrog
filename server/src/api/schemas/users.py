@@ -6,25 +6,24 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BeforeValidator, Field
+from pydantic import BeforeValidator, Field
 
 from .base import (
     AUTH_FIELD_MAX_LENGTH,
     AVATAR_MAX_LENGTH,
     AVATAR_PATTERN,
+    DESCRIPTION_MAX_LENGTH,
     EMAIL_MAX_LENGTH,
     EMAIL_PATTERN,
     NICKNAME_MAX_LENGTH,
     NO_CONTROL_CHARS_PATTERN,
     PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
-    TEXT_MAX_BYTES,
     USERNAME_MAX_LENGTH,
     USERNAME_PATTERN,
     ApiResponseModel,
     StrictBodyModel,
     StrictQueryModel,
-    make_max_bytes_validator,
     make_not_blank_validator,
 )
 
@@ -71,8 +70,7 @@ _AvatarStr = Annotated[
 ]
 _DescriptionStr = Annotated[
     str,
-    AfterValidator(make_max_bytes_validator(TEXT_MAX_BYTES)),
-    Field(json_schema_extra={"x-max-bytes": TEXT_MAX_BYTES}),
+    Field(max_length=DESCRIPTION_MAX_LENGTH),
 ]
 
 

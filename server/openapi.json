@@ -259,9 +259,9 @@
             "type": "integer"
           },
           "text": {
+            "maxLength": 512,
             "title": "Text",
             "type": "string",
-            "x-max-bytes": 65535,
             "x-not-blank": true
           }
         },
@@ -655,9 +655,16 @@
             "title": "Answers",
             "type": "array"
           },
-          "author_username": {
-            "title": "Author Username",
-            "type": "string"
+          "author_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorPreview"
+              },
+              {
+                "$ref": "#/components/schemas/DeletedAuthorPreview"
+              }
+            ],
+            "title": "Author Preview"
           },
           "creation_date": {
             "title": "Creation Date",
@@ -1060,9 +1067,9 @@
             "type": "string"
           },
           "description": {
+            "maxLength": 256,
             "title": "Description",
-            "type": "string",
-            "x-max-bytes": 65535
+            "type": "string"
           },
           "nickname": {
             "maxLength": 32,
@@ -1088,9 +1095,9 @@
           },
           "description": {
             "default": "",
+            "maxLength": 256,
             "title": "Description",
-            "type": "string",
-            "x-max-bytes": 65535
+            "type": "string"
           },
           "email": {
             "maxLength": 255,

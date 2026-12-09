@@ -1248,6 +1248,41 @@ def get_creation_date(
     return _get_user_field(session, username, scheme.User.creation_date)
 
 
+def author_preview(
+    *,
+    username: str,
+    nickname: str,
+    avatar: str | None,
+    description: str | None,
+    is_deleted: bool,
+) -> dict[str, object]:
+    """Собирает словарь превью автора для статей и комментариев.
+
+    Для мягко удалённого аккаунта отдаёт только `{"is_deleted": True}` без
+    раскрытия `username` и прочих полей профиля (см.
+    decisions/0005-soft-delete.md).
+
+    Args:
+        username: имя пользователя.
+        nickname: отображаемое имя.
+        avatar: ссылка на аватар или `None`.
+        description: описание профиля или `None`.
+        is_deleted: мягко ли удалён аккаунт.
+
+    Returns:
+        Словарь превью для активного пользователя или `{"is_deleted": True}`.
+    """
+    if is_deleted:
+        return {"is_deleted": True}
+    return {
+        "avatar": avatar,
+        "nickname": nickname,
+        "description": description,
+        "username": username.lower(),
+        "is_deleted": False,
+    }
+
+
 def preview(
     session: Session, username: str
 ) -> tuple[request_status.Status, dict[str, object] | None]:
@@ -1260,8 +1295,8 @@ def preview(
     Returns:
         Кортеж (`Status`, dict):
             - OK и превью — если пользователь найден.
-            - OK и {"is_deleted": True} — если аккаунт удалён: его статьи остаются
-              видны, но данных аккаунта в них быть не должно.
+            - OK и {"is_deleted": True} — если аккаунт удалён: его статьи и
+              комментарии остаются видны, но данных аккаунта в них быть не должно.
             - NotFound и `None` — если пользователь не найден.
     """
     username = username.lower()
@@ -1278,14 +1313,10 @@ def preview(
     )
     if row is None:
         return request_status.not_found("user with username", username), None
-    if row.is_deleted:
-        return request_status.Status.ok(), {"is_deleted": True}
-
-    user_preview: dict[str, object] = {
-        "avatar": row.avatar,
-        "nickname": row.nickname,
-        "description": row.description,
-        "username": row.username.lower(),
-        "is_deleted": False,
-    }
-    return request_status.Status.ok(), user_preview
+    return request_status.Status.ok(), author_preview(
+        username=row.username,
+        nickname=row.nickname,
+        avatar=row.avatar,
+        description=row.description,
+        is_deleted=row.is_deleted,
+    )

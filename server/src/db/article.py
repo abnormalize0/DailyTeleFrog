@@ -3,7 +3,7 @@
 теги, превью и построение отфильтрованной/отсортированной ленты (pages_get).
 """
 
-from . import article_feed, scheme
+from . import article_feed, scheme, user
 from .rows import is_duplicate_entry_error
 from .scheme.base import ReactionType
 from .. import request_status
@@ -904,16 +904,13 @@ def previews_by_ids(
         art_id = int(row.id)
         if not isinstance(loaded_preview := json.loads(row.preview_content), dict):
             raise TypeError("Article preview must be a JSON object")
-        if row.author_is_deleted:
-            author_preview: dict[str, object] = {"is_deleted": True}
-        else:
-            author_preview = {
-                "avatar": row.avatar,
-                "nickname": row.nickname,
-                "description": row.description,
-                "username": str(row.username).lower(),
-                "is_deleted": False,
-            }
+        author_preview = user.author_preview(
+            username=str(row.username),
+            nickname=row.nickname,
+            avatar=row.avatar,
+            description=row.description,
+            is_deleted=bool(row.author_is_deleted),
+        )
         likes_val = likes_by_id.get(art_id, 0)
         dislikes_val = dislikes_by_id.get(art_id, 0)
         result[art_id] = {

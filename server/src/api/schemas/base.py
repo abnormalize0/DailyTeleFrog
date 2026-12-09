@@ -63,7 +63,9 @@ USERNAME_MAX_LENGTH = _col_length(scheme.User.username)
 NICKNAME_MAX_LENGTH = _col_length(scheme.User.nickname)
 EMAIL_MAX_LENGTH = _col_length(scheme.User.email)
 AVATAR_MAX_LENGTH = _col_length(scheme.User.avatar)
+DESCRIPTION_MAX_LENGTH = _col_length(scheme.User.description)
 ARTICLE_TITLE_MAX_LENGTH = _col_length(scheme.Article.title)
+COMMENT_TEXT_MAX_LENGTH = _col_length(scheme.Comment.text)
 TAG_MAX_LENGTH = _col_length(scheme.ArticleTag.tag_name)
 
 USERNAME_PATTERN = r"^[a-z0-9_-]+$"

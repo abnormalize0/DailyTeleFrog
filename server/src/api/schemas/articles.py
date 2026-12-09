@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BeforeValidator, Field
+from pydantic import BeforeValidator, Field
 
 from .base import (
     ARTICLE_BODY_MAX_BYTES,
     ARTICLE_TITLE_MAX_LENGTH,
+    COMMENT_TEXT_MAX_LENGTH,
     NO_CONTROL_CHARS_PATTERN,
     TEXT_MAX_BYTES,
     ApiResponseModel,
@@ -21,7 +22,6 @@ from .base import (
     TagFilterItem,
     TagItem,
     make_json_object_validator,
-    make_max_bytes_validator,
     make_not_blank_validator,
 )
 from .common import AuthorPreview, DeletedAuthorPreview
@@ -164,7 +164,7 @@ class CommentTreeNodeResponse(ApiResponseModel):
     parent_id: int
     is_deleted: bool
     answers: list[CommentTreeNodeResponse]
-    author_username: str | None = None
+    author_preview: AuthorPreview | DeletedAuthorPreview | None = None
     text: str | None = None
     creation_date: int | None = None
     likes: int | None = None
@@ -225,10 +225,10 @@ class ArticlesCommentsPostRequest(StrictBodyModel):
 
     text: Annotated[
         str,
-        BeforeValidator(make_not_blank_validator()),
-        AfterValidator(make_max_bytes_validator(TEXT_MAX_BYTES)),
+        BeforeValidator(make_not_blank_validator(max_length=COMMENT_TEXT_MAX_LENGTH)),
     ] = Field(
         ...,
-        json_schema_extra={"x-not-blank": True, "x-max-bytes": TEXT_MAX_BYTES},
+        max_length=COMMENT_TEXT_MAX_LENGTH,
+        json_schema_extra={"x-not-blank": True},
     )
     parent: int
