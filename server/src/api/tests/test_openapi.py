@@ -208,7 +208,7 @@ def test_strict_json_vs_query_parsing_and_error_mapping() -> None:
         assert details["/nickname"] == "must be str"
 
     with shared.app.test_request_context(
-        "/articles?indexes=0&indexes=1&include_nonsub=false&include_nonsub=true",
+        "/articles?limit=10&include_nonsub=false&include_nonsub=true",
         method="GET",
     ):
         query_model, query_err = validation.parse_query(schemas.ArticlesGetQuery)

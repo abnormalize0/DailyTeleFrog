@@ -9,8 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from src import config
-from src.db import article, scheme, user
+from src.db import article, article_feed, scheme, user
 from src.request_status import ErrorType, Status
 from src.tests.helpers import assert_error_status
 
@@ -39,11 +38,14 @@ def _feed(
     *,
     username: str | None = None,
     include_nonsub: bool = True,
-    sort_column: str = "creation_date",
-    sort_direction: str = "ascending",
+    sort_column: article_feed.SortColumn = "creation_date",
+    sort_direction: article_feed.SortDirection = "ascending",
     include: Mapping[str, Sequence[str]] | None = None,
     exclude: Mapping[str, Sequence[str]] | None = None,
-    bounds: Mapping[str, int | float | None] | None = None,
+    lower_date: int | None = None,
+    upper_date: int | None = None,
+    lower_rating: int | None = None,
+    upper_rating: int | None = None,
 ) -> list[int]:
     """Запрашивает ленту, задавая только важные для теста параметры.
 
@@ -55,23 +57,30 @@ def _feed(
         sort_direction: направление сортировки.
         include: включающие фильтры.
         exclude: исключающие фильтры.
-        bounds: границы сортируемого поля.
+        lower_date: нижняя включительная граница даты.
+        upper_date: верхняя включительная граница даты.
+        lower_rating: нижняя включительная граница рейтинга.
+        upper_rating: верхняя включительная граница рейтинга.
 
     Returns:
         Список id статей.
     """
-    return article.pages_get(
+    article_ids, _, _ = article.feed_get(
         session,
         username=username,
-        indexes=[0],
-        page_size=config.articles_per_page,
+        limit=20,
+        cursor=None,
         include_nonsub=include_nonsub,
         sort_column=sort_column,
         sort_direction=sort_direction,
         include={} if include is None else include,
         exclude={} if exclude is None else exclude,
-        bounds={} if bounds is None else bounds,
-    )[0]
+        lower_date=lower_date,
+        upper_date=upper_date,
+        lower_rating=lower_rating,
+        upper_rating=upper_rating,
+    )
+    return article_ids
 
 
 def test_post_stores_cyrillic_without_escaping(
@@ -238,13 +247,13 @@ def test_feed_sorts_by_rating(session: Session, add_user: Callable[[str], str]) 
     assert _feed(session, sort_column="rating") == [disliked, neutral, liked]
 
 
-def test_feed_bounds_are_exclusive(
+def test_feed_bounds_are_inclusive(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    articles = [_post(session, "author", creation_date=date) for date in (1, 2, 3)]
+    articles = [_post(session, "author", creation_date=date) for date in (1, 2, 3, 4)]
 
-    assert _feed(session, bounds={"lower": 1, "upper": 3}) == [articles[1]]
+    assert _feed(session, lower_date=2, upper_date=3) == [articles[1], articles[2]]
 
 
 def test_feed_include_tags_requires_all(
@@ -346,13 +355,14 @@ def test_feed_without_subscriptions_is_empty(
     assert _feed(session, username="reader", include_nonsub=False) == []
 
 
-def test_feed_anonymous_ignores_subscriptions_filter(
+def test_feed_anonymous_include_nonsub_false_raises(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = _post(session, "author")
+    _post(session, "author")
 
-    assert _feed(session, include_nonsub=False) == [article_id]
+    with pytest.raises(ValueError, match="include_nonsub=False"):
+        _feed(session, include_nonsub=False)
 
 
 def test_username_case_insensitive_ownership(

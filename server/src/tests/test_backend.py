@@ -257,56 +257,38 @@ def test_user_data_of_unknown_user(session: Session) -> None:
     assert data is None
 
 
-def test_pages_get_deduplicates_indexes(
+def test_feed_get_returns_cursor_and_has_more(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
-    article.post(session, "t1", {}, "frog", {})
-    article.post(session, "t2", {}, "frog", {})
+    a1 = article.post(session, "t1", {}, "frog", {})
+    a2 = article.post(session, "t2", {}, "frog", {})
 
-    queries = []
-
-    def count_query(*_args: object) -> None:
-        queries.append(1)
-
-    bind = session.get_bind()
-    bounds = {"upper": None, "lower": None}
-    event.listen(bind, "before_cursor_execute", count_query)
-    try:
-        status_single, pages_single = backend.pages_get(
-            session, None, [0], True, "creation_date", "descending", {}, {}, bounds
-        )
-        queries_single = len(queries)
-        queries.clear()
-
-        status_dup, pages_dup = backend.pages_get(
-            session,
-            None,
-            [0, 0, 0],
-            True,
-            "creation_date",
-            "descending",
-            {},
-            {},
-            bounds,
-        )
-        queries_duplicates = len(queries)
-    finally:
-        event.remove(bind, "before_cursor_execute", count_query)
-
-    assert not status_single.is_error
-    assert not status_dup.is_error
-    assert queries_single > 0
-    assert pages_dup == pages_single
-    assert queries_duplicates == queries_single
-
-    # Проверка сохранения порядка первого появления ключей при дедупликации.
-    status_order, pages_order = backend.pages_get(
-        session, None, [1, 0, 1], True, "creation_date", "descending", {}, {}, bounds
+    status_first, feed_first = backend.feed_get(
+        session, None, 1, None, True, "creation_date", "descending", {}, {}
     )
-    assert not status_order.is_error
-    assert pages_order is not None
-    assert list(pages_order.keys()) == [1, 0]
+    assert not status_first.is_error
+    assert feed_first is not None
+    first_articles = feed_first["articles"]
+    assert isinstance(first_articles, list)
+    assert [item["id"] for item in first_articles] == [a2]
+    assert feed_first["has_more"] is True
+    next_cursor = feed_first["next_cursor"]
+    assert isinstance(next_cursor, str)
+
+    from src.db import article_feed
+
+    cursor = article_feed.decode_cursor(next_cursor, "creation_date", "descending")
+    status_second, feed_second = backend.feed_get(
+        session, None, 1, cursor, True, "creation_date", "descending", {}, {}
+    )
+    assert not status_second.is_error
+    assert feed_second is not None
+    second_articles = feed_second["articles"]
+    assert isinstance(second_articles, list)
+    assert [item["id"] for item in second_articles] == [a1]
+    assert feed_second["has_more"] is False
+    assert feed_second["next_cursor"] is None
 
 
 def test_login_uppercase_username_normalizes_token(

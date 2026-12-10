@@ -7,8 +7,8 @@ import json
 
 from sqlalchemy.orm import Session
 
-from . import config, request_status
-from .db import article, auth, comment, rows, user
+from . import request_status
+from .db import article, article_feed, auth, comment, rows, user
 
 _Accessor = Callable[[], tuple[request_status.Status, object]]
 _StatusDict = tuple[request_status.Status, dict[str, object] | None]
@@ -601,59 +601,69 @@ def get_article_preview(
     return request_status.Status.ok(), preview
 
 
-def pages_get(
+def feed_get(
     session: Session,
     username: str | None,
-    indexes: list[int],
+    limit: int,
+    cursor: article_feed.FeedCursor | None,
     include_nonsub: bool,
-    sort_column: str,
-    sort_direction: str,
+    sort_column: article_feed.SortColumn,
+    sort_direction: article_feed.SortDirection,
     include: _FilterMap,
     exclude: _FilterMap,
-    bounds: Mapping[str, int | float | None],
-) -> tuple[request_status.Status, dict[int, list[dict[str, object]]] | None]:
-    """Собирает страницы ленты статей с пакетной загрузкой превью (O(1) запросов).
+    lower_date: int | None = None,
+    upper_date: int | None = None,
+    lower_rating: int | None = None,
+    upper_rating: int | None = None,
+) -> _StatusDict:
+    """Собирает порцию ленты статей с keyset/cursor-пагинацией и пакетной загрузкой
+    превью.
 
     Args:
         session: сессия SQLAlchemy.
-        username: пользователь, для которого формируется лента.
-        indexes: список индексов запрошенных страниц.
-        include_nonsub: если `False`, оставляет только статьи по подпискам username.
+        username: пользователь, для которого формируется лента (`None` для гостя).
+        limit: максимальное число статей в ответе.
+        cursor: позиция keyset-пагинации или `None` для начала ленты.
+        include_nonsub: если `False`, оставляет только статьи по подпискам `username`.
         sort_column: "creation_date" или "rating".
         sort_direction: "ascending" или "descending".
         include: словарь с ключами "tags"/"authors" для включающего фильтра.
         exclude: словарь с ключами "tags"/"authors" для исключающего фильтра.
-        bounds: словарь с ключами "upper"/"lower" — границы sort_column.
+        lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
+        upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
+        lower_rating: нижняя включительная граница `rating` или `None`.
+        upper_rating: верхняя включительная граница `rating` или `None`.
 
     Returns:
-        Кортеж (`Status`, dict) — OK и словарь {индекс страницы: список превью
-        статей}. Повторяющиеся индексы дедуплицируются с сохранением порядка.
+        Кортеж (`Status`, dict) — OK и словарь
+        `{"articles", "next_cursor", "has_more"}`.
     """
-    page_ids = article.pages_get(
+    article_ids, next_cursor, has_more = article.feed_get(
         session,
         username,
-        indexes,
-        config.articles_per_page,
+        limit,
+        cursor,
         include_nonsub,
         sort_column,
         sort_direction,
         include,
         exclude,
-        bounds,
+        lower_date=lower_date,
+        upper_date=upper_date,
+        lower_rating=lower_rating,
+        upper_rating=upper_rating,
     )
 
-    all_article_ids = [
-        article_id for article_ids in page_ids.values() for article_id in article_ids
-    ]
-    previews_by_id = article.previews_by_ids(session, all_article_ids, username)
+    previews_by_id = article.previews_by_ids(session, article_ids, username)
     # Статьи, мягко удалённые под READ COMMITTED между выборкой ID и пакетной
     # загрузкой превью, отсутствуют в previews_by_id и пропускаются без 404.
-    pages: dict[int, list[dict[str, object]]] = {
-        index: [
-            previews_by_id[article_id]
-            for article_id in article_ids
-            if article_id in previews_by_id
-        ]
-        for index, article_ids in page_ids.items()
+    articles = [
+        previews_by_id[article_id]
+        for article_id in article_ids
+        if article_id in previews_by_id
+    ]
+    return request_status.Status.ok(), {
+        "articles": articles,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
     }
-    return request_status.Status.ok(), pages

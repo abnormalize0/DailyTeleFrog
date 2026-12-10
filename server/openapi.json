@@ -301,10 +301,50 @@
         "title": "ArticlesDataGetQuery",
         "type": "object"
       },
+      "ArticlesFeedResponse": {
+        "additionalProperties": false,
+        "description": "Ответ 200 GET /articles (см. decisions/0028).",
+        "properties": {
+          "articles": {
+            "items": {
+              "$ref": "#/components/schemas/ArticlePreviewResponse"
+            },
+            "title": "Articles",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "articles",
+          "next_cursor",
+          "has_more"
+        ],
+        "title": "ArticlesFeedResponse",
+        "type": "object"
+      },
       "ArticlesGetQuery": {
         "additionalProperties": false,
         "description": "Query-параметры GET /articles.",
         "properties": {
+          "cursor": {
+            "maxLength": 256,
+            "title": "Cursor",
+            "type": "string"
+          },
           "exclude_authors": {
             "items": {
               "type": "string"
@@ -344,14 +384,12 @@
             "title": "Include Tags",
             "type": "array"
           },
-          "indexes": {
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "maxItems": 10,
-            "title": "Indexes",
-            "type": "array"
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
           },
           "lower_date": {
             "title": "Lower Date",
@@ -388,31 +426,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "indexes"
-        ],
         "title": "ArticlesGetQuery",
-        "type": "object"
-      },
-      "ArticlesPagesResponse": {
-        "additionalProperties": false,
-        "description": "Ответ 200 GET /articles.",
-        "properties": {
-          "pages": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/components/schemas/ArticlePreviewResponse"
-              },
-              "type": "array"
-            },
-            "title": "Pages",
-            "type": "object"
-          }
-        },
-        "required": [
-          "pages"
-        ],
-        "title": "ArticlesPagesResponse",
         "type": "object"
       },
       "ArticlesPostRequest": {
@@ -1220,20 +1234,26 @@
         "operationId": "articles_get",
         "parameters": [
           {
-            "explode": true,
             "in": "query",
-            "name": "indexes",
-            "required": true,
+            "name": "limit",
+            "required": false,
             "schema": {
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "maxItems": 10,
-              "title": "Indexes",
-              "type": "array"
-            },
-            "style": "form"
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "title": "Cursor",
+              "type": "string"
+            }
           },
           {
             "in": "query",
@@ -1377,7 +1397,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ArticlesPagesResponse"
+                  "$ref": "#/components/schemas/ArticlesFeedResponse"
                 }
               }
             },
@@ -1410,7 +1430,7 @@
           },
           {}
         ],
-        "summary": "Получить страницы ленты статей",
+        "summary": "Получить ленту статей",
         "tags": [
           "articles"
         ]

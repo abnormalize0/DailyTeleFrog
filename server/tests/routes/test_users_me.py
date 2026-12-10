@@ -281,10 +281,10 @@ def test_users_me_delete(add_user, add_article) -> None:
         f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
     ).json()["article"]
     assert article["author_preview"] == {"is_deleted": True}
-    page = requests.get(
-        LOCALHOST + "/articles", params={"indexes": 0}, timeout=REQUEST_TIMEOUT_S
-    ).json()["pages"]
-    assert page["0"][0]["author_preview"] == {"is_deleted": True}
+    feed = requests.get(LOCALHOST + "/articles", timeout=REQUEST_TIMEOUT_S).json()[
+        "articles"
+    ]
+    assert feed[0]["author_preview"] == {"is_deleted": True}
 
     # Проверка, что подписка на удалённый аккаунт снята и оформить её нельзя.
     assert read_field(ENDPOINT, "sub_users", follower_token) == []

@@ -1,9 +1,15 @@
 """
-Вспомогательные функции построения SQL-запроса ленты статей для `article.pages_get`:
-фильтрация по чёрным спискам, включениям, подпискам, сортировка и границы выборки.
+Вспомогательные функции построения SQL-запроса ленты статей для `article.feed_get`:
+фильтрация по чёрным спискам, включениям, подпискам, диапазонам дат и рейтинга,
+сортировка и keyset/cursor-пагинация (см. decisions/0028).
 """
 
+import base64
+import binascii
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import json
+from typing import Literal
 
 from sqlalchemy import (
     ColumnElement,
@@ -13,6 +19,7 @@ from sqlalchemy import (
     false,
     or_,
     select,
+    tuple_,
 )
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
@@ -20,6 +27,83 @@ from sqlalchemy.orm.query import RowReturningQuery
 
 from . import scheme
 from .scheme.base import ReactionType, RelationType
+
+SortColumn = Literal["creation_date", "rating"]
+SortDirection = Literal["ascending", "descending"]
+
+
+@dataclass(frozen=True)
+class FeedCursor:
+    """Позиция keyset-пагинации ленты статей (см. decisions/0028)."""
+
+    sort_column: SortColumn
+    sort_direction: SortDirection
+    sort_value: int
+    article_id: int
+
+
+def encode_cursor(cursor: FeedCursor) -> str:
+    """Кодирует `FeedCursor` в opaque base64url-строку без `=`."""
+    payload = json.dumps(
+        {
+            "s": cursor.sort_column,
+            "d": cursor.sort_direction,
+            "v": cursor.sort_value,
+            "id": cursor.article_id,
+        },
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def decode_cursor(
+    raw: str,
+    sort_column: SortColumn,
+    sort_direction: SortDirection,
+) -> FeedCursor:
+    """Декодирует и проверяет base64url-курсор на соответствие текущей сортировке.
+
+    Args:
+        raw: строка курсора из query-параметра `cursor`.
+        sort_column: активное поле сортировки запроса.
+        sort_direction: активное направление сортировки запроса.
+
+    Returns:
+        Валидный `FeedCursor`.
+
+    Raises:
+        ValueError: если строка повреждена, имеет неверную структуру или
+            относится к другому `sort_column` / `sort_direction`.
+    """
+    if not raw or not raw.isascii() or len(raw) % 4 == 1:
+        raise ValueError("invalid cursor")
+    padded = raw + "=" * (-len(raw) % 4)
+    try:
+        decoded_bytes = base64.b64decode(padded, altchars=b"-_", validate=True)
+        parsed: object = json.loads(decoded_bytes.decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid cursor") from exc
+
+    if not isinstance(parsed, dict) or set(parsed.keys()) != {"s", "d", "v", "id"}:
+        raise ValueError("invalid cursor")
+
+    raw_col = parsed["s"]
+    raw_dir = parsed["d"]
+    raw_val = parsed["v"]
+    raw_id = parsed["id"]
+
+    if raw_col != sort_column or raw_dir != sort_direction:
+        raise ValueError("cursor does not match current sort parameters")
+    if type(raw_val) is not int or type(raw_id) is not int or raw_id <= 0:
+        raise ValueError("invalid cursor")
+
+    return FeedCursor(
+        sort_column=sort_column,
+        sort_direction=sort_direction,
+        sort_value=raw_val,
+        article_id=raw_id,
+    )
 
 
 def rating_expression() -> ColumnElement[int]:
@@ -205,101 +289,86 @@ def apply_subscription_filter(
     return query.where(false())
 
 
-def group_contiguous_indexes(indexes: Sequence[int]) -> list[tuple[int, int]]:
-    """Группирует номера страниц в минимальный набор смежных диапазонов.
-
-    Повторяющиеся индексы дедуплицируются, а подряд идущие номера объединяются
-    в один диапазон `(start_page, page_count)`, чтобы для смежных страниц
-    выполнялся один SQL-запрос с общим `OFFSET`/`LIMIT`, а для разреженных —
-    отдельные запросы без выгрузки промежуточных строк.
-
-    Args:
-        indexes: последовательность неотрицательных номеров страниц (с 0).
-
-    Returns:
-        Отсортированный список кортежей `(start_page, page_count)`.
-
-    Raises:
-        ValueError: если среди `indexes` есть отрицательный номер страницы.
-    """
-    if not indexes:
-        return []
-    for index in indexes:
-        if index < 0:
-            raise ValueError(f"Page index must be non-negative, got {index}")
-
-    unique_sorted = sorted(set(indexes))
-    ranges: list[tuple[int, int]] = []
-    start = unique_sorted[0]
-    count = 1
-    for index in unique_sorted[1:]:
-        if index == start + count:
-            count += 1
-        else:
-            ranges.append((start, count))
-            start = index
-            count = 1
-    ranges.append((start, count))
-    return ranges
-
-
 def apply_sort_and_bounds(
     query: RowReturningQuery[int],
-    sort_column: str,
-    sort_direction: str,
-    bounds: Mapping[str, int | float | None],
-) -> RowReturningQuery[int]:
-    """Применяет границы выборки и детерминированную сортировку ленты.
+    sort_column: SortColumn,
+    sort_direction: SortDirection,
+    lower_date: int | None = None,
+    upper_date: int | None = None,
+    lower_rating: int | None = None,
+    upper_rating: int | None = None,
+    cursor: FeedCursor | None = None,
+) -> RowReturningQuery[int, int]:
+    """Применяет независимые границы дат/рейтинга, keyset-курсор и сортировку ленты.
 
-    В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
-    направлении, что и основная сортировка: при одинаковом рейтинге или дате
-    создания MySQL иначе может менять порядок строк между страницами.
-    Для `sort_column == "rating"` рейтинг вычисляется один раз в подзапросе,
-    чтобы не дублировать коррелированные подзапросы в `WHERE` и `ORDER BY`.
+    Фильтры `lower_date`/`upper_date` применяются к `articles.creation_date` всегда
+    и до вычисления рейтинга при `sort_column == "rating"`, чтобы сузить выборку по
+    составному индексу `ix_articles_is_deleted_creation_date_id`.
+    Фильтры `lower_rating`/`upper_rating` применяются независимо от `sort_column`;
+    при `sort_column == "creation_date"` подзапрос рейтинга строится только при их
+    наличии. В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
+    направлении для стабильной keyset-пагинации (см. decisions/0028).
 
     Args:
-        query: запрос выборки id статей.
+        query: базовый запрос выборки id статей.
         sort_column: "creation_date" или "rating".
         sort_direction: "ascending" или "descending".
-        bounds: словарь с опциональными ключами "upper" и "lower".
+        lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
+        upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
+        lower_rating: нижняя включительная граница `rating` или `None`.
+        upper_rating: верхняя включительная граница `rating` или `None`.
+        cursor: позиция keyset-пагинации или `None` для первой порции.
 
     Returns:
-        Запрос SQLAlchemy с добавленными условиями границ и сортировкой.
+        Запрос SQLAlchemy, возвращающий пары `(article_id, sort_value)`.
     """
-    effective_sort_column = (
-        sort_column if sort_column in ("rating", "creation_date") else "creation_date"
-    )
-    effective_sort_direction = (
-        sort_direction
-        if sort_direction in ("ascending", "descending")
-        else "descending"
+    if lower_date is not None:
+        query = query.where(scheme.Article.creation_date >= lower_date)
+    if upper_date is not None:
+        query = query.where(scheme.Article.creation_date <= upper_date)
+
+    needs_rating = (
+        sort_column == "rating" or lower_rating is not None or upper_rating is not None
     )
 
     order_expr: SQLColumnExpression[int]
     id_expr: SQLColumnExpression[int]
-    if effective_sort_column == "rating":
-        # Вычисляем рейтинг один раз на отфильтрованную строку в подзапросе:
-        # иначе при заданных upper/lower коррелированный rating_expression()
-        # попадал бы в SQL трижды (6 подзапросов на строку).
-        rated = query.add_columns(rating_expression().label("rating")).subquery(
-            "rated_articles"
-        )
-        order_expr = rated.c.rating
+    result_query: RowReturningQuery[int, int]
+    if needs_rating:
+        # Вычисляем рейтинг один раз на отфильтрованную (в том числе по дате)
+        # строку в подзапросе, чтобы не дублировать коррелированный rating_expression().
+        if sort_column == "rating":
+            rated = query.add_columns(rating_expression().label("rating")).subquery(
+                "rated_articles"
+            )
+            order_expr = rated.c.rating
+        else:
+            rated = query.add_columns(
+                scheme.Article.creation_date.label("creation_date"),
+                rating_expression().label("rating"),
+            ).subquery("rated_articles")
+            order_expr = rated.c.creation_date
         id_expr = rated.c.id
-        result_query: RowReturningQuery[int] = query.session.query(id_expr)
+        result_query = query.session.query(id_expr, order_expr)
+        if lower_rating is not None:
+            result_query = result_query.where(rated.c.rating >= lower_rating)
+        if upper_rating is not None:
+            result_query = result_query.where(rated.c.rating <= upper_rating)
     else:
         order_expr = scheme.Article.creation_date
         id_expr = scheme.Article.id
-        result_query = query
+        result_query = query.with_entities(id_expr, order_expr)
 
-    if bounds:
-        upper = bounds.get("upper")
-        lower = bounds.get("lower")
-        if upper is not None:
-            result_query = result_query.where(order_expr < upper)
-        if lower is not None:
-            result_query = result_query.where(order_expr > lower)
+    if cursor is not None:
+        if sort_direction == "descending":
+            result_query = result_query.where(
+                tuple_(order_expr, id_expr) < (cursor.sort_value, cursor.article_id)
+            )
+        else:
+            result_query = result_query.where(
+                tuple_(order_expr, id_expr) > (cursor.sort_value, cursor.article_id)
+            )
 
-    if effective_sort_direction == "descending":
+    if sort_direction == "descending":
         return result_query.order_by(order_expr.desc(), id_expr.desc())
     return result_query.order_by(order_expr.asc(), id_expr.asc())

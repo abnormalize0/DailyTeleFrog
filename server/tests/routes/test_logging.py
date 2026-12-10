@@ -135,7 +135,7 @@ def test_long_query_truncated_and_error_logged(
     ok_answer = requests.get(
         LOCALHOST + "/articles",
         headers=auth_headers(access_token),
-        params={"indexes": "0", "include_tags": long_tag},
+        params={"include_tags": long_tag},
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(ok_answer, 200)
@@ -143,7 +143,7 @@ def test_long_query_truncated_and_error_logged(
     err_answer = requests.get(
         LOCALHOST + "/articles",
         headers=auth_headers(access_token),
-        params={"indexes": "not_an_int"},
+        params={"limit": "not_an_int"},
         timeout=REQUEST_TIMEOUT_S,
     )
     assert err_answer.status_code == 422, err_answer.text

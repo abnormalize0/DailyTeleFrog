@@ -82,7 +82,7 @@ def test_articles_get_filters_reject_edge_whitespace_tags(
     """GET /articles отклоняет крайние пробельные/невидимые символы в фильтрах тегов."""
     parsed, errors = validation.validate_model(
         schemas.ArticlesGetQuery,
-        {"indexes": [0], field_name: ["RPG", bad_tag]},
+        {field_name: ["RPG", bad_tag]},
     )
     assert parsed is None
     assert errors == [
@@ -119,7 +119,7 @@ def test_valid_tags_with_inner_spaces_and_symbols_allowed(valid_tag: str) -> Non
 
     get_parsed, get_errors = validation.validate_model(
         schemas.ArticlesGetQuery,
-        {"indexes": [0], "include_tags": [valid_tag], "exclude_tags": [valid_tag]},
+        {"include_tags": [valid_tag], "exclude_tags": [valid_tag]},
     )
     assert get_errors == []
     assert get_parsed is not None

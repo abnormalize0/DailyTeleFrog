@@ -1,6 +1,6 @@
 """
 Этот файл служит для хранения логики работы со статьями: публикация, лайки/дизлайки,
-теги, превью и построение отфильтрованной/отсортированной ленты (pages_get).
+теги, превью и построение отфильтрованной/отсортированной ленты (`feed_get`).
 """
 
 from . import article_feed, scheme, user
@@ -25,11 +25,6 @@ SerializedJson = NewType("SerializedJson", str)
 _JsonMap = Mapping[str, object]
 _FilterMap = Mapping[str, Sequence[str]]
 _StatusInt = tuple[request_status.Status, int | None]
-
-# Верхний предел аргументов LIMIT/OFFSET в MySQL 8 (BIGINT UNSIGNED).
-# Литерал больше 2**64 - 1 MySQL трактует как DECIMAL и отклоняет ошибкой 1064,
-# а страниц за пределами этого смещения физически не может существовать.
-_MYSQL_MAX_BIGINT_UNSIGNED = (1 << 64) - 1
 
 
 def is_article_not_exist(session: Session, article_id: int) -> bool:
@@ -703,63 +698,63 @@ def remove_dislike(
     return _remove_reaction(session, article_id, username, ReactionType.DISLIKE)
 
 
-def pages_get(
+def feed_get(
     session: Session,
     username: str | None,
-    indexes: Sequence[int],
-    page_size: int,
+    limit: int,
+    cursor: article_feed.FeedCursor | None,
     include_nonsub: bool,
-    sort_column: str,
-    sort_direction: str,
+    sort_column: article_feed.SortColumn,
+    sort_direction: article_feed.SortDirection,
     include: _FilterMap,
     exclude: _FilterMap,
-    bounds: Mapping[str, int | float | None],
-) -> dict[int, list[int]]:
-    """Возвращает id статей по запрошенным страницам ленты с SQL-пагинацией.
+    lower_date: int | None = None,
+    upper_date: int | None = None,
+    lower_rating: int | None = None,
+    upper_rating: int | None = None,
+) -> tuple[list[int], str | None, bool]:
+    """Возвращает порцию id статей ленты с keyset/cursor-пагинацией
+    (см. decisions/0028).
 
-    Смежные номера страниц объединяются в один SQL-запрос с общим `OFFSET` и
-    `LIMIT`, а разреженные выполняются отдельными запросами, чтобы не выгружать
-    промежуточные ID из БД в Python. Повторяющиеся индексы дедуплицируются с
-    сохранением порядка первого появления.
+    Читает `limit + 1` строк, чтобы без отдельного `COUNT(*)` определить признак
+    `has_more` и закодировать `next_cursor` по последней возвращённой статье.
 
     Args:
         session: сессия SQLAlchemy.
-        username: пользователь, для которого формируется лента (`None` для
-            неавторизованного).
-        indexes: номера запрашиваемых страниц (нумерация с 0).
-        page_size: максимальное число статей на одной странице (> 0).
-        include_nonsub: если `False`, оставляет только статьи по подпискам username.
+        username: пользователь, для которого формируется лента (`None` для гостя).
+        limit: максимальное число статей в ответе (> 0).
+        cursor: позиция keyset-пагинации или `None` для начала ленты.
+        include_nonsub: если `False`, оставляет только статьи по подпискам `username`
+            (требует авторизованного `username`).
         sort_column: "creation_date" или "rating".
         sort_direction: "ascending" или "descending".
         include: словарь с ключами "tags"/"authors" — статья должна им соответствовать.
         exclude: словарь с ключами "tags"/"authors" — статьи с ними исключаются.
-        bounds: словарь с ключами "upper"/"lower" — границы sort_column.
+        lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
+        upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
+        lower_rating: нижняя включительная граница `rating` или `None`.
+        upper_rating: верхняя включительная граница `rating` или `None`.
 
     Returns:
-        Словарь `{номер_страницы: [article_id, ...]}` в порядке первого
-        появления уникальных индексов из `indexes`.
+        Кортеж `(article_ids, next_cursor, has_more)`. Если `has_more` равен `False`,
+        `next_cursor` всегда `None`.
 
     Raises:
-        ValueError: если `page_size <= 0` или в `indexes` есть отрицательный номер.
+        ValueError: если `limit <= 0`, если `include_nonsub=False` при `username=None`,
+            либо если `lower_date > upper_date` или `lower_rating > upper_rating`.
     """
-    if page_size <= 0:
-        raise ValueError(f"page_size must be positive, got {page_size}")
-
-    ranges = article_feed.group_contiguous_indexes(indexes)
-    if not ranges:
-        return {}
-
-    pages_by_index: dict[int, list[int]] = {}
-    executable_ranges: list[tuple[int, int]] = []
-    for start_page, page_count in ranges:
-        if start_page * page_size > _MYSQL_MAX_BIGINT_UNSIGNED:
-            for offset_in_range in range(page_count):
-                pages_by_index[start_page + offset_in_range] = []
-        else:
-            executable_ranges.append((start_page, page_count))
-
-    if not executable_ranges:
-        return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}
+    if limit <= 0:
+        raise ValueError(f"limit must be positive, got {limit}")
+    if include_nonsub is False and username is None:
+        raise ValueError("include_nonsub=False requires authenticated username")
+    if lower_date is not None and upper_date is not None and lower_date > upper_date:
+        raise ValueError("lower_date must be less than or equal to upper_date")
+    if (
+        lower_rating is not None
+        and upper_rating is not None
+        and lower_rating > upper_rating
+    ):
+        raise ValueError("lower_rating must be less than or equal to upper_rating")
 
     # Используем `== false()`, а не `.is_(False)`: в диалекте MySQL 8
     # `.is_(False)` компилируется в `IS false`, из-за чего оптимизатор не может
@@ -774,20 +769,35 @@ def pages_get(
     query = article_feed.apply_include_filters(query, include)
     if include_nonsub is False and username is not None:
         query = article_feed.apply_subscription_filter(session, query, username)
-    query = article_feed.apply_sort_and_bounds(
-        query, sort_column, sort_direction, bounds
+    sorted_query = article_feed.apply_sort_and_bounds(
+        query,
+        sort_column=sort_column,
+        sort_direction=sort_direction,
+        lower_date=lower_date,
+        upper_date=upper_date,
+        lower_rating=lower_rating,
+        upper_rating=upper_rating,
+        cursor=cursor,
     )
 
-    for start_page, page_count in executable_ranges:
-        offset = start_page * page_size
-        limit = min(page_count * page_size, _MYSQL_MAX_BIGINT_UNSIGNED)
-        rows = [row[0] for row in query.offset(offset).limit(limit).all()]
-        for offset_in_range in range(page_count):
-            page_index = start_page + offset_in_range
-            slice_start = offset_in_range * page_size
-            pages_by_index[page_index] = rows[slice_start : slice_start + page_size]
+    rows = sorted_query.limit(limit + 1).all()
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+    article_ids = [int(row[0]) for row in page_rows]
 
-    return {index: pages_by_index[index] for index in dict.fromkeys(indexes)}
+    next_cursor: str | None = None
+    if has_more and page_rows:
+        last_id, last_sort_value = page_rows[-1]
+        next_cursor = article_feed.encode_cursor(
+            article_feed.FeedCursor(
+                sort_column=sort_column,
+                sort_direction=sort_direction,
+                sort_value=int(last_sort_value),
+                article_id=int(last_id),
+            )
+        )
+
+    return article_ids, next_cursor, has_more
 
 
 def previews_by_ids(

@@ -95,12 +95,14 @@ def test_pages_get_uses_constant_query_count_and_no_body(
     assert comment_id is not None
 
     with _capture_sql(session) as sql_one:
-        status_one, pages_one = backend.pages_get(
-            session, "viewer", [0], True, "creation_date", "descending", {}, {}, {}
+        status_one, feed_one = backend.feed_get(
+            session, "viewer", 5, None, True, "creation_date", "descending", {}, {}
         )
     assert not status_one.is_error
-    assert pages_one is not None
-    assert len(pages_one[0]) == 1
+    assert feed_one is not None
+    articles_one = feed_one["articles"]
+    assert isinstance(articles_one, list)
+    assert len(articles_one) == 1
 
     # Добавляем ещё 4 статьи (итого 5), в том числе от удалённого автора,
     # с дизлайком и удалённым комментарием.
@@ -116,18 +118,20 @@ def test_pages_get_uses_constant_query_count_and_no_body(
     create_article("author", "Fifth", "news")
 
     with _capture_sql(session) as sql_five:
-        status_five, pages_five = backend.pages_get(
-            session, "viewer", [0], True, "creation_date", "descending", {}, {}, {}
+        status_five, feed_five = backend.feed_get(
+            session, "viewer", 5, None, True, "creation_date", "descending", {}, {}
         )
     assert not status_five.is_error
-    assert pages_five is not None
-    assert len(pages_five[0]) == 5
+    assert feed_five is not None
+    articles_five = feed_five["articles"]
+    assert isinstance(articles_five, list)
+    assert len(articles_five) == 5
 
     # Число запросов O(1): для 5 статей не больше, чем для 1 статьи.
     assert len(sql_five) == len(sql_one)
     assert all("articles.body" not in stmt for stmt in sql_one + sql_five)
 
-    by_id = {item["id"]: item for item in pages_five[0]}
+    by_id = {item["id"]: item for item in articles_five}
     assert by_id[first_id]["likes"] == 1
     assert by_id[first_id]["dislikes"] == 0
     assert by_id[first_id]["rating"] == 1
@@ -146,7 +150,7 @@ def test_pages_get_uses_constant_query_count_and_no_body(
     assert by_id[second_id]["tags"] == ["reviews"]
 
 
-def test_pages_get_skips_article_soft_deleted_between_id_fetch_and_preview(
+def test_feed_get_skips_article_soft_deleted_between_id_fetch_and_preview(
     session: Session, db_engine: Engine, commit_rows: CommitRows
 ) -> None:
     commit_rows(user_row("author"), user_row("viewer"))
@@ -177,14 +181,14 @@ def test_pages_get_skips_article_soft_deleted_between_id_fetch_and_preview(
         bind = rc_session.get_bind()
         event.listen(bind, "after_cursor_execute", delete_a1_after_id_select)
         try:
-            status, pages = backend.pages_get(
+            status, feed = backend.feed_get(
                 rc_session,
                 "viewer",
-                [0],
+                5,
+                None,
                 True,
                 "creation_date",
                 "descending",
-                {},
                 {},
                 {},
             )
@@ -193,8 +197,10 @@ def test_pages_get_skips_article_soft_deleted_between_id_fetch_and_preview(
 
     assert deleted_once
     assert not status.is_error
-    assert pages is not None
-    assert [item["id"] for item in pages[0]] == [a2]
+    assert feed is not None
+    articles = feed["articles"]
+    assert isinstance(articles, list)
+    assert [item["id"] for item in articles] == [a2]
 
 
 def test_get_article_preview_and_data_avoid_body_and_redundant_checks(

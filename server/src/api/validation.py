@@ -196,6 +196,29 @@ def _map_single_error(model_cls: type[BaseModel], err: ErrorDetails) -> dict[str
     return {"pointer": pointer, "detail": detail}
 
 
+def _map_constraint_error(
+    err_type: str,
+    ctx: dict[str, object],
+    is_list_item: bool,
+) -> str | None:
+    """Формирует сообщение для ограничений длины и числовых границ."""
+    prefix = "items must" if is_list_item else "must"
+    if err_type == "string_too_short":
+        return f"{prefix} be at least {ctx.get('min_length')} characters"
+    if err_type == "string_too_long":
+        return f"{prefix} be at most {ctx.get('max_length')} characters"
+    if err_type == "too_long":
+        max_len = ctx.get("max_length")
+        if is_list_item:
+            return f"items must be at most {max_len} characters"
+        return f"must contain at most {max_len} items"
+    if err_type == "greater_than_equal":
+        return f"{prefix} be at least {ctx.get('ge')}"
+    if err_type == "less_than_equal":
+        return f"{prefix} be at most {ctx.get('le')}"
+    return None
+
+
 def _map_error_detail(
     model_cls: type[BaseModel],
     loc: tuple[int | str, ...],
@@ -213,23 +236,9 @@ def _map_error_detail(
     if err_type in _SCALAR_TYPE_ERROR_LABELS:
         label = _SCALAR_TYPE_ERROR_LABELS[err_type]
         return f"must contain {label}" if is_list_item else f"must be {label}"
-    if err_type == "string_too_short":
-        min_len = ctx.get("min_length")
-        prefix = "items must" if is_list_item else "must"
-        return f"{prefix} be at least {min_len} characters"
-    if err_type == "string_too_long":
-        max_len = ctx.get("max_length")
-        prefix = "items must" if is_list_item else "must"
-        return f"{prefix} be at most {max_len} characters"
-    if err_type == "too_long":
-        max_len = ctx.get("max_length")
-        if is_list_item:
-            return f"items must be at most {max_len} characters"
-        return f"must contain at most {max_len} items"
-    if err_type == "greater_than_equal":
-        ge = ctx.get("ge")
-        prefix = "items must" if is_list_item else "must"
-        return f"{prefix} be at least {ge}"
+    constraint_msg = _map_constraint_error(err_type, ctx, is_list_item)
+    if constraint_msg is not None:
+        return constraint_msg
     if err_type in ("literal_error", "enum"):
         allowed = _allowed_values_for_loc(model_cls, loc)
         if allowed is not None:

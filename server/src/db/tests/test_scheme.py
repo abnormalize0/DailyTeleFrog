@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from src.db import article as db_article
+from src.db import article_feed as db_article_feed
 from src.db import comment as db_comment
 from src.db import scheme
 from src.db import user as db_user
@@ -196,20 +197,19 @@ def test_explain_uses_composite_indexes(
     assert comments_plan["key"] == "ix_comments_article_id_creation_date_id"
     assert "Using filesort" not in str(comments_plan["Extra"] or "")
 
-    # 2. Лента статей по умолчанию (`article.pages_get`): покрывающий индекс
+    # 2. Лента статей по умолчанию (`article.feed_get`): покрывающий индекс
     # с `type == 'ref'` (префикс `is_deleted = false`) без `Using filesort`.
     with _capture_sql(db_engine) as captured:
-        db_article.pages_get(
+        _, next_cursor, _ = db_article.feed_get(
             session,
             username=None,
-            indexes=[0],
+            limit=5,
+            cursor=None,
             include_nonsub=True,
             sort_column="creation_date",
             sort_direction="descending",
             include={},
             exclude={},
-            bounds={},
-            page_size=10,
         )
     feed_queries = [
         item
@@ -221,6 +221,35 @@ def test_explain_uses_composite_indexes(
     assert feed_plan["type"] == "ref"
     assert feed_plan["key"] == "ix_articles_is_deleted_creation_date_id"
     assert "Using filesort" not in str(feed_plan["Extra"] or "")
+
+    # 2.1. Вторая порция ленты по keyset-курсору использует тот же составной
+    # индекс (`ref` или `range`) без `Using filesort`.
+    assert next_cursor is not None
+    parsed_cursor = db_article_feed.decode_cursor(
+        next_cursor, "creation_date", "descending"
+    )
+    with _capture_sql(db_engine) as captured:
+        db_article.feed_get(
+            session,
+            username=None,
+            limit=5,
+            cursor=parsed_cursor,
+            include_nonsub=True,
+            sort_column="creation_date",
+            sort_direction="descending",
+            include={},
+            exclude={},
+        )
+    cursor_queries = [
+        item
+        for item in captured
+        if "FROM articles" in item[0] and "ORDER BY" in item[0]
+    ]
+    assert len(cursor_queries) == 1
+    cursor_plan = _explain_captured(session, *cursor_queries[0])
+    assert cursor_plan["type"] in ("ref", "range")
+    assert cursor_plan["key"] == "ix_articles_is_deleted_creation_date_id"
+    assert "Using filesort" not in str(cursor_plan["Extra"] or "")
 
     # 3. Статьи автора для расчёта рейтинга (`user.get_rating`): покрывающий
     # составной индекс по обеим колонкам (`ref == 'const,const'`) в подзапросе

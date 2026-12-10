@@ -111,12 +111,12 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
     # тег "RPG" не просачивается.
     feed_resp = requests.get(
         LOCALHOST + "/articles",
-        params={"indexes": "0", "include_tags": "Action RPG"},
+        params={"include_tags": "Action RPG"},
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(feed_resp, 200)
-    ids = [item["id"] for item in feed_resp.json()["pages"]["0"]]
+    ids = [item["id"] for item in feed_resp.json()["articles"]]
     assert article_id in ids
     assert blocked_article_id not in ids
 
@@ -125,7 +125,7 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
         for bad_tag in EDGE_WHITESPACE_TAGS:
             resp = requests.get(
                 LOCALHOST + "/articles",
-                params={"indexes": "0", param_name: bad_tag},
+                params={param_name: bad_tag},
                 headers=headers,
                 timeout=REQUEST_TIMEOUT_S,
             )

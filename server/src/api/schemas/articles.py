@@ -7,8 +7,16 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field
+from pydantic import (
+    BeforeValidator,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import InitErrorDetails
 
+from ...db.article_feed import FeedCursor, decode_cursor
 from .base import (
     ARTICLE_BODY_MAX_BYTES,
     ARTICLE_TITLE_MAX_LENGTH,
@@ -105,10 +113,24 @@ class ArticleCreateResponse(ApiResponseModel):
 ARTICLE_FILTER_MAX_ITEMS = 30
 
 
+# Параметры keyset/cursor-пагинации GET /articles (см. decisions/0028).
+ARTICLES_DEFAULT_LIMIT = 20
+ARTICLES_MAX_LIMIT = 50
+ARTICLES_CURSOR_MAX_LENGTH = 256
+
+
 class ArticlesGetQuery(StrictQueryModel):
     """Query-параметры GET /articles."""
 
-    indexes: list[Annotated[int, Field(ge=0)]] = Field(..., max_length=10)
+    limit: int = Field(
+        default=ARTICLES_DEFAULT_LIMIT,
+        ge=1,
+        le=ARTICLES_MAX_LIMIT,
+    )
+    cursor: str | None = Field(
+        default=None,
+        max_length=ARTICLES_CURSOR_MAX_LENGTH,
+    )
     include_nonsub: bool = Field(default=True)
     sort_column: Literal["creation_date", "rating"] = Field(default="creation_date")
     sort_direction: Literal["descending", "ascending"] = Field(default="descending")
@@ -133,6 +155,68 @@ class ArticlesGetQuery(StrictQueryModel):
         max_length=ARTICLE_FILTER_MAX_ITEMS,
     )
 
+    _parsed_cursor: FeedCursor | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _validate_feed_params(self) -> ArticlesGetQuery:
+        """Проверяет согласованность диапазонов и декодирует keyset-курсор."""
+        line_errors: list[InitErrorDetails] = []
+        if (
+            self.lower_date is not None
+            and self.upper_date is not None
+            and self.lower_date > self.upper_date
+        ):
+            line_errors.append(
+                InitErrorDetails(
+                    type="value_error",
+                    loc=("lower_date",),
+                    input=self.lower_date,
+                    ctx={
+                        "error": ValueError("must be less than or equal to upper_date")
+                    },
+                )
+            )
+        if (
+            self.lower_rating is not None
+            and self.upper_rating is not None
+            and self.lower_rating > self.upper_rating
+        ):
+            line_errors.append(
+                InitErrorDetails(
+                    type="value_error",
+                    loc=("lower_rating",),
+                    input=self.lower_rating,
+                    ctx={
+                        "error": ValueError(
+                            "must be less than or equal to upper_rating"
+                        )
+                    },
+                )
+            )
+        if self.cursor is not None:
+            try:
+                self._parsed_cursor = decode_cursor(
+                    self.cursor, self.sort_column, self.sort_direction
+                )
+            except ValueError as exc:
+                line_errors.append(
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("cursor",),
+                        input=self.cursor,
+                        ctx={"error": exc},
+                    )
+                )
+        if line_errors:
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__, line_errors
+            )
+        return self
+
+    def parsed_cursor(self) -> FeedCursor | None:
+        """Возвращает уже провалидированный `FeedCursor` или `None`."""
+        return self._parsed_cursor
+
 
 class ArticlePreviewResponse(ApiResponseModel):
     """Элемент ленты статей в GET /articles."""
@@ -151,10 +235,12 @@ class ArticlePreviewResponse(ApiResponseModel):
     is_disliked: bool
 
 
-class ArticlesPagesResponse(ApiResponseModel):
-    """Ответ 200 GET /articles."""
+class ArticlesFeedResponse(ApiResponseModel):
+    """Ответ 200 GET /articles (см. decisions/0028)."""
 
-    pages: dict[str, list[ArticlePreviewResponse]]
+    articles: list[ArticlePreviewResponse]
+    next_cursor: str | None
+    has_more: bool
 
 
 class CommentTreeNodeResponse(ApiResponseModel):

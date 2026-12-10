@@ -1100,9 +1100,9 @@ def test_unknown_field_with_invalid_unicode_key() -> None:
 
 
 def test_schema_defaults_return_independent_collections() -> None:
-    with shared.app.test_request_context("/?indexes=0"):
+    with shared.app.test_request_context("/"):
         first, first_err = shared.parse_query(schemas.ArticlesGetQuery)
-    with shared.app.test_request_context("/?indexes=0"):
+    with shared.app.test_request_context("/"):
         second, second_err = shared.parse_query(schemas.ArticlesGetQuery)
 
     assert first_err is None and first is not None
@@ -1141,6 +1141,8 @@ def test_collect_field_errors_list_max_items_and_item_min() -> None:
     class _IndexesModel(StrictBodyModel):
         indexes: list[Annotated[int, Field(ge=0)]] = Field(..., max_length=10)
 
+    assert _IndexesModel(indexes=[0]).indexes == [0]
+
     assert (
         validation.collect_field_errors(
             _IndexesModel, {"indexes": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
@@ -1169,12 +1171,22 @@ def test_collect_field_errors_list_max_items_and_item_min() -> None:
     ]
 
 
-def test_parse_query_articles_indexes_validation() -> None:
-    eleven_zeros = "&".join(["indexes=0"] * 11)
-    for query, expected_detail in (
-        ("/?indexes=-1", "items must be at least 0"),
-        ("/?indexes=0&indexes=-2", "items must be at least 0"),
-        (f"/?{eleven_zeros}", "must contain at most 10 items"),
+def test_parse_query_articles_limit_and_cursor_validation() -> None:
+    for query, pointer, expected_detail in (
+        ("/?limit=0", "/limit", "must be at least 1"),
+        ("/?limit=-2", "/limit", "must be at least 1"),
+        ("/?limit=51", "/limit", "must be at most 50"),
+        ("/?cursor=not-valid!!!", "/cursor", "invalid cursor"),
+        (
+            "/?lower_date=200&upper_date=100",
+            "/lower_date",
+            "must be less than or equal to upper_date",
+        ),
+        (
+            "/?lower_rating=5&upper_rating=1",
+            "/lower_rating",
+            "must be less than or equal to upper_rating",
+        ),
     ):
         with shared.app.test_request_context(query):
             data, response = shared.parse_query(schemas.ArticlesGetQuery)
@@ -1183,7 +1195,7 @@ def test_parse_query_articles_indexes_validation() -> None:
         assert response is not None
         assert response.status_code == 422
         assert response.get_json(force=True)["errors"] == [
-            {"pointer": "/indexes", "detail": expected_detail}
+            {"pointer": pointer, "detail": expected_detail}
         ]
 
 
@@ -1200,12 +1212,12 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
     assert problem["errors"] == [{"pointer": "/page", "detail": "must not be repeated"}]
 
     for query, pointer in (
-        ("/?indexes=0&sort_column=rating&sort_column=creation_date", "/sort_column"),
-        ("/?indexes=0&sort_column=rating&sort_column=a%00b", "/sort_column"),
-        ("/?indexes=0&sort_column=a%00b&sort_column=rating", "/sort_column"),
-        ("/?indexes=0&upper_date=100&upper_date=bogus", "/upper_date"),
-        ("/?indexes=0&upper_date=bogus&upper_date=100", "/upper_date"),
-        ("/?indexes=0&include_nonsub=true&include_nonsub=false", "/include_nonsub"),
+        ("/?sort_column=rating&sort_column=creation_date", "/sort_column"),
+        ("/?sort_column=rating&sort_column=a%00b", "/sort_column"),
+        ("/?sort_column=a%00b&sort_column=rating", "/sort_column"),
+        ("/?upper_date=100&upper_date=bogus", "/upper_date"),
+        ("/?upper_date=bogus&upper_date=100", "/upper_date"),
+        ("/?include_nonsub=true&include_nonsub=false", "/include_nonsub"),
     ):
         with shared.app.test_request_context(query):
             parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
@@ -1248,7 +1260,7 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
 
     # Дублирование скаляра вместе с ошибкой значения другого присутствующего поля.
     with shared.app.test_request_context(
-        "/?indexes=0&sort_column=rating&sort_column=creation_date&upper_date=bogus"
+        "/?sort_column=rating&sort_column=creation_date&upper_date=bogus"
     ):
         parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
 
@@ -1278,12 +1290,14 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
     ]
 
     # Списочные параметры по-прежнему принимают несколько значений.
-    with shared.app.test_request_context("/?indexes=0&indexes=1&sort_column=rating"):
+    with shared.app.test_request_context(
+        "/?include_tags=rpg&include_tags=indie&sort_column=rating"
+    ):
         parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
 
     assert response is None
     assert parsed_art is not None
-    assert parsed_art.indexes == [0, 1]
+    assert parsed_art.include_tags == ["rpg", "indie"]
     assert parsed_art.sort_column == "rating"
 
 
@@ -1300,7 +1314,7 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
 
     for field in filter_fields:
         for values in ([f"v{i}" for i in range(31)], ["dup"] * 31):
-            query_str = "&".join(["indexes=0", *(f"{field}={v}" for v in values)])
+            query_str = "&".join(f"{field}={v}" for v in values)
             with shared.app.test_request_context(f"/?{query_str}"):
                 parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
             assert parsed is None
@@ -1310,7 +1324,7 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
                 {"pointer": f"/{field}", "detail": "must contain at most 30 items"}
             ]
 
-        ok_query_str = "&".join(["indexes=0", *(f"{field}=v{i}" for i in range(30))])
+        ok_query_str = "&".join(f"{field}=v{i}" for i in range(30))
         with shared.app.test_request_context(f"/?{ok_query_str}"):
             parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
         assert response is None

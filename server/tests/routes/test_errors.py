@@ -120,7 +120,7 @@ def test_optional_auth_malformed_authorization_header(
     endpoints: list[
         tuple[str, Mapping[str, str | int | Sequence[str | int]] | None]
     ] = [
-        ("/articles", {"indexes": 0}),
+        ("/articles", None),
         (f"/articles/{article_id}", None),
         (f"/articles/{article_id}/data", {"requested_data": ["likes"]}),
         (f"/comments/{comment_id}", {"requested_data": ["likes"]}),

@@ -27,3 +27,16 @@ date: 2026-12-08
 - Пагинация защищена от усиления запросов через произвольные глубокие `OFFSET`, а размер страницы / признак наличия следующей страницы явно отражены в контракте.
 - Обновлены схемы в `src/api/schemas/articles.py`, перегенерирован `server/openapi.json` (`make openapi`), добавлены unit- и e2e-тесты (включая негативные/граничные).
 - `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0083-articles-feed-filters-and-pagination`
+- **Что сделано:**
+  - Зафиксирован новый контракт в `decisions/0028-articles-feed-filters-and-cursor-pagination.md` (с перечнем изменений для клиента).
+  - В `src/db/article_feed.py` и `src/db/article.py` (`feed_get`) расцеплены фильтры `lower_date`/`upper_date` и `lower_rating`/`upper_rating` от `sort_column` с включительными границами (`>=`/`<=`); при `sort_column="rating"` фильтр дат применяется до подзапроса расчёта рейтинга, при `sort_column="creation_date"` подзапрос рейтинга строится только при наличии `lower_rating`/`upper_rating`.
+  - В `src/api/routes/articles.py` при `include_nonsub=false` используется `require_auth` (`401 /errors/invalid-token` для гостя); в `src/db/article.py::feed_get` добавлена защита в глубину (`ValueError` при `include_nonsub=False` и `username=None`).
+  - Заменена пагинация `indexes`/`pages` и скрытый `config.articles_per_page = 5` на keyset/cursor-пагинацию (`limit` 1..50, по умолчанию 20; `cursor` base64url-JSON с `sort_column`, `sort_direction`, значением сортировки и `article_id`; ответ `ArticlesFeedResponse`: `{articles, next_cursor, has_more}`).
+  - В `src/api/schemas/articles.py` добавлена валидация `lower_date <= upper_date`, `lower_rating <= upper_rating` и декодирование/проверка `cursor` (`422`); в `src/api/validation.py` добавлен маппинг `less_than_equal`; перегенерирован `openapi.json`.
+  - Добавлен e2e-набор `tests/routes/test_articles_feed.py`, обновлены 16 согласованных тестовых файлов и `[tool.vulture]` в `pyproject.toml` (`@model_validator`).
+- **Причины и решения:**
+  - Keyset-пагинация с `(order_expr, id_expr) < / > (v, id)` и `LIMIT limit + 1` полностью убирает вектор усиления нагрузки от глубоких/разреженных `OFFSET`, работает по составному индексу `ix_articles_is_deleted_creation_date_id` без `Using filesort` и исключает дубли/пропуски при скролле.
+  - При `sort_column="rating"` динамическое изменение рейтинга статьи между запросами может смещать её относительно курсора — принятый компромисс (зафиксирован в `decisions/0028`).
