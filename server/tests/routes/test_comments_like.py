@@ -66,7 +66,7 @@ def test_comments_like_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "likes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 1
 
     # Проверка, что лайк изменяет рейтинг автора.
     assert read_field("/users/me", "rating", access_token) == 1
@@ -80,7 +80,7 @@ def test_comments_like_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "likes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 1
 
     # Проверка, что лайк перезаписывает дизлайк.
     assert_ok(
@@ -99,8 +99,8 @@ def test_comments_like_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "likes") == 1
-    assert read_field(f"/comments/{comment_id}", "dislikes") == 0
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "dislikes") == 0
 
     # Проверка, что лайк на одном комментарии не задевает другой.
     other_comment_id = add_comment(access_token, article_id)
@@ -112,8 +112,8 @@ def test_comments_like_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "likes") == 1
-    assert read_field(f"/comments/{other_comment_id}", "likes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 1
+    assert read_field(f"/comments/{other_comment_id}/data", "likes") == 1
 
 
 def test_comments_like_delete(add_user, add_article, add_comment) -> None:
@@ -170,5 +170,5 @@ def test_comments_like_delete(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "likes") == 0
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 0
     assert read_field("/users/me", "rating", access_token) == 0

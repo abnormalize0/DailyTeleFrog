@@ -22,3 +22,17 @@ date: 2026-12-08
 - Обновлены схемы в `src/api/schemas/comments.py`, маршруты и `src/api/registry.py`, перегенерирован `server/openapi.json` (`make openapi`).
 - Добавлены/обновлены unit- и e2e-тесты (включая проверку перехода по `Location` из `POST /articles/{id}/comments`, удалённого комментария, комментария от удалённого автора и комментария удалённой статьи).
 - `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0088-comment-resource-get-contract`
+- **Что сделано:**
+  - Зафиксирован контракт в `decisions/0029-comment-resource-get-contract.md` и обновлена ссылка в `decisions/0005-soft-delete.md`.
+  - Добавлена функция `src/db/comment.py::get` (возвращает плоский ресурс комментария с `author_preview` и согласованными реакциями, структурную заглушку `{id, article_id, parent_id, is_deleted: True}` для мягко удалённого комментария или `NotFound` при отсутствии комментария / удалённой статье).
+  - Добавлена схема `CommentItemResponse`, переименована query-схема `CommentsItemGetQuery` → `CommentsDataGetQuery` в `src/api/schemas/comments.py` и `src/api/schemas/__init__.py`.
+  - `GET /comments/{id}` (`src/api/routes/comments_item.py`) переведён на отдачу полного ресурса комментария без query-параметров; выборка динамических полей (`?requested_data=...`) вынесена в `GET /comments/{id}/data` (`src/api/routes/comments_data.py`, подключён в `src/api/routes/__init__.py`).
+  - Перегенерирован `server/openapi.json` (`make openapi`).
+  - Добавлены unit-тесты `src/db/tests/test_comment_get.py`, e2e-тесты `tests/routes/test_comments_data.py` и обновлённый `test_comments_item_get` (включая переход по `Location`), а существующие тесты переведены на `/comments/{id}/data`.
+- **Причины и решения:**
+  - Разделение на `GET /comments/{id}` и `GET /comments/{id}/data` выбрано для полной симметрии со статьями (`/articles/{id}` и `/articles/{id}/data`) и строгой однозначности OpenAPI-схем.
+  - Выбран плоский объект без `answers` и структурная заглушка `{id, article_id, parent_id, is_deleted: true}` для удалённых комментариев, чтобы клиент при переходе по `Location` сразу получал контекст статьи и ветки без выгрузки поддерева.
+  - Изменение `GET /comments/{id}?requested_data=...` → `GET /comments/{id}/data?requested_data=...` ломающее для клиента — список правок для `client/` отражён в `decisions/0029`.

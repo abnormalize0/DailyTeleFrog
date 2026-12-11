@@ -1439,7 +1439,7 @@ def test_list_fields_max_items_limits() -> None:
     expected_limits = (
         (schemas.UsersMeGetQuery, "requested_data", 11),
         (schemas.ArticlesDataGetQuery, "requested_data", 8),
-        (schemas.CommentsItemGetQuery, "requested_data", 6),
+        (schemas.CommentsDataGetQuery, "requested_data", 6),
         (schemas.ArticlesPostRequest, "tags", 30),
     )
     for model_cls, field_name, expected_limit in expected_limits:
@@ -1451,7 +1451,7 @@ def test_list_fields_max_items_limits() -> None:
     query_cases = (
         (schemas.UsersMeGetQuery, "rating", 11),
         (schemas.ArticlesDataGetQuery, "rating", 8),
-        (schemas.CommentsItemGetQuery, "rating", 6),
+        (schemas.CommentsDataGetQuery, "rating", 6),
     )
     for model_cls, valid_item, limit in query_cases:
         too_many = "&".join(f"requested_data={valid_item}" for _ in range(limit + 1))

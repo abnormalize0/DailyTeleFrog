@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, articles, comments, users]
 files: [server/src/db/scheme/user.py, server/src/db/scheme/article.py, server/src/db/scheme/comment.py, server/src/db/user.py, server/src/db/article.py, server/src/db/comment.py, server/src/backend.py, server/src/api/routes/articles_item.py, server/src/api/routes/comments_item.py, server/src/api/routes/users_me.py]
 date: 2026-11-01
-updated: 2026-12-09
+updated: 2026-12-10
 superseded_by:
 supersedes:
 ---
@@ -26,7 +26,7 @@ supersedes:
 - Поле `is_deleted: bool` в `users`, `articles` и `comments`.
 - Методы `DELETE /articles/{id}`, `DELETE /comments/{id}` и `DELETE /users/me`. Статью удаляет автор, аккаунт — владелец с подтверждением паролем в теле запроса; для комментариев права изначально принадлежали автору комментария, но пересмотрены в [0016](0016-comments-inline-and-author-bans.md) — удалять может только автор статьи (позже также модератор сообщества и админ).
 - **Статья.** Все методы отвечают 404, её нет в ленте. Вместе с ней скрыто всё внутри: комментарии, реакции, теги и предпоказ. Её реакции не входят в рейтинг автора.
-- **Комментарий.** В дереве остаётся узел с `id`, `parent_id`, `is_deleted` и `answers`, `GET /comments/{id}` отдаёт только `{"is_deleted": true}`. Реакции и ответы запрещены. В `comments_count` и рейтинг автора он не входит.
+- **Комментарий.** В дереве остаётся узел с `id`, `parent_id`, `is_deleted` и `answers`; `GET /comments/{id}` отдаёт структурную заглушку `{id, article_id, parent_id, is_deleted: true}`, а `GET /comments/{id}/data` — только `{"is_deleted": true}` (см. [0029](0029-comment-resource-get-contract.md)). Реакции и ответы запрещены. В `comments_count` и рейтинг автора он не входит.
 - **Аккаунт.** Вход запрещён, токены отозваны, подписки и блокировки других пользователей на него сняты, новые оформить нельзя. Статьи и комментарии остаются, в `author_preview` статей и комментариев отдаётся только `{"is_deleted": true}` без раскрытия `username` и данных аккаунта.
 
 ## Почему

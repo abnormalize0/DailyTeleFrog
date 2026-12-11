@@ -17,69 +17,184 @@ from tests.helpers import (
 
 
 def test_comments_item_get(add_user, add_article, add_comment) -> None:
-    add_user()
-    _, _, _, _, access_token, _ = add_user()
-    article_id = add_article(access_token)
-    request_data = [
-        "likes",
-        "dislikes",
-        "rating",
-        "creation_date",
-        "is_liked",
-        "is_disliked",
-    ]
+    article_author_username, _, _, _, article_author_token, _ = add_user()
+    (
+        commenter_username,
+        commenter_password,
+        commenter_nickname,
+        _,
+        commenter_token,
+        _,
+    ) = add_user()
+    _, _, _, _, viewer_token, _ = add_user()
+    article_id = add_article(article_author_token)
 
-    comment_id = add_comment(access_token, article_id)
-    endpoint = f"/comments/{comment_id}"
+    # Проверка, что переход по заголовку Location из POST /articles/{id}/comments
+    # возвращает полный плоский ресурс корневого комментария без answers.
+    create_answer = requests.post(
+        f"{LOCALHOST}/articles/{article_id}/comments",
+        json={"text": "Root comment text", "parent": -1},
+        headers=auth_headers(commenter_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(create_answer, 201)
+    comment_id = create_answer.json()["id"]
+    location = create_answer.headers["Location"]
+    assert location == f"/comments/{comment_id}"
+    endpoint = location
     check_endpoint_structure(endpoint, "get")
 
-    answer = requests.get(
-        LOCALHOST + endpoint,
-        params={"requested_data": request_data},
-        headers=auth_headers(access_token),
-        timeout=REQUEST_TIMEOUT_S,
+    # Ставим лайк от читателя, чтобы проверить счётчики и флаги реакций.
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{comment_id}/like",
+            headers=auth_headers(viewer_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
-    assert_ok(answer)
-    data = answer.json()
-    for field in request_data:
-        assert field in data
 
-    # test unlogged users (запрос без заголовка Authorization)
+    # Проверка, что авторизованный читатель получает полный ресурс комментария.
     answer = requests.get(
-        LOCALHOST + endpoint,
-        params={"requested_data": request_data},
+        LOCALHOST + location,
+        headers=auth_headers(viewer_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     data = answer.json()
-    for field in request_data:
-        assert field in data
+    assert sorted(data) == [
+        "article_id",
+        "author_preview",
+        "creation_date",
+        "dislikes",
+        "id",
+        "is_deleted",
+        "is_disliked",
+        "is_liked",
+        "likes",
+        "parent_id",
+        "rating",
+        "text",
+    ]
+    assert data["id"] == comment_id
+    assert data["article_id"] == article_id
+    assert data["parent_id"] == -1
+    assert data["is_deleted"] is False
+    assert data["text"] == "Root comment text"
+    assert isinstance(data["creation_date"], int)
+    assert data["likes"] == 1
+    assert data["dislikes"] == 0
+    assert data["rating"] == 1
+    assert data["is_liked"] is True
+    assert data["is_disliked"] is False
+    assert data["author_preview"] == {
+        "avatar": "",
+        "nickname": commenter_nickname,
+        "description": "",
+        "username": commenter_username,
+        "is_deleted": False,
+    }
+
+    # Проверка, что гость получает комментарий с is_liked/is_disliked=False.
+    answer = requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
+    assert_ok(answer)
+    guest_data = answer.json()
+    assert guest_data["id"] == comment_id
+    assert guest_data["text"] == "Root comment text"
+    assert guest_data["likes"] == 1
+    assert guest_data["rating"] == 1
+    assert guest_data["is_liked"] is False
+    assert guest_data["is_disliked"] is False
+
+    # Проверка, что у ответа на комментарий parent_id указывает на родителя.
+    reply_answer = requests.post(
+        f"{LOCALHOST}/articles/{article_id}/comments",
+        json={"text": "Reply text", "parent": comment_id},
+        headers=auth_headers(article_author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(reply_answer, 201)
+    reply_id = reply_answer.json()["id"]
+    answer = requests.get(
+        LOCALHOST + reply_answer.headers["Location"],
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(answer)
+    reply_data = answer.json()
+    assert reply_data["id"] == reply_id
+    assert reply_data["article_id"] == article_id
+    assert reply_data["parent_id"] == comment_id
+    assert reply_data["author_preview"]["username"] == article_author_username
 
     # Проверка, что неверный токен не превращает запрос в анонимный.
     answer = requests.get(
         LOCALHOST + endpoint,
-        params={"requested_data": request_data},
         headers=auth_headers("bogus_token"),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
-    # trying to read a non-existent comment
+    # Проверка, что несуществующий комментарий отдаёт 404.
     answer = requests.get(
-        f"{LOCALHOST}/comments/{comment_id + 1}",
-        params={"requested_data": request_data},
+        f"{LOCALHOST}/comments/{reply_id + 1}",
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert_error(answer, "not-found", "Cannot find comment with id: 2")
+    assert_error(answer, "not-found", f"Cannot find comment with id: {reply_id + 1}")
 
-    # Проверка, что 404 не зависит от набора полей: is_liked сам по себе не
-    # проверяет существование комментария.
-    answer = requests.get(
-        f"{LOCALHOST}/comments/{comment_id + 1}",
-        params={"requested_data": "is_liked"},
-        timeout=REQUEST_TIMEOUT_S,
+    # Проверка, что у комментария удалённого автора скрыт author_preview,
+    # но сам текст и метаданные сохраняются.
+    assert_ok(
+        requests.delete(
+            f"{LOCALHOST}/users/me",
+            json={"password": commenter_password},
+            headers=auth_headers(commenter_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
     )
-    assert_error(answer, "not-found", "Cannot find comment with id: 2")
+    answer = requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
+    assert_ok(answer)
+    deleted_author_data = answer.json()
+    assert deleted_author_data["id"] == comment_id
+    assert deleted_author_data["is_deleted"] is False
+    assert deleted_author_data["text"] == "Root comment text"
+    assert deleted_author_data["author_preview"] == {"is_deleted": True}
+
+    # Проверка, что для удалённого комментария отдаётся обезличенная заглушка
+    # с id, article_id, parent_id и is_deleted=True.
+    assert_ok(
+        requests.delete(
+            LOCALHOST + endpoint,
+            headers=auth_headers(article_author_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    answer = requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
+    assert_ok(answer)
+    assert answer.json() == {
+        "id": comment_id,
+        "article_id": article_id,
+        "parent_id": -1,
+        "is_deleted": True,
+    }
+
+    # Проверка, что для комментария удалённой статьи отдаётся 404 (как для
+    # активного, так и для удалённого комментария).
+    assert_ok(
+        requests.delete(
+            f"{LOCALHOST}/articles/{article_id}",
+            headers=auth_headers(article_author_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    for cid in (comment_id, reply_id):
+        answer = requests.get(
+            f"{LOCALHOST}/comments/{cid}",
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_error(answer, "not-found", f"Cannot find comment with id: {cid}")
 
 
 def test_comments_item_delete(add_user, add_article, add_comment) -> None:
@@ -145,9 +260,18 @@ def test_comments_item_delete(add_user, add_article, add_comment) -> None:
     # Проверка, что заглушка не входит в число комментариев статьи.
     assert article["comments_count"] == 1
 
-    # Проверка, что по id отдаётся только статус удалённого комментария.
+    # Проверка, что по GET /comments/{id} отдаётся структурная заглушка,
+    # а по GET /comments/{id}/data — только {"is_deleted": True}.
+    answer = requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
+    assert_ok(answer)
+    assert answer.json() == {
+        "id": comment_id,
+        "article_id": article_id,
+        "parent_id": -1,
+        "is_deleted": True,
+    }
     answer = requests.get(
-        LOCALHOST + endpoint,
+        f"{LOCALHOST}{endpoint}/data",
         params={"requested_data": ["likes", "creation_date"]},
         timeout=REQUEST_TIMEOUT_S,
     )

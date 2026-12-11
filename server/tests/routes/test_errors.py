@@ -123,7 +123,8 @@ def test_optional_auth_malformed_authorization_header(
         ("/articles", None),
         (f"/articles/{article_id}", None),
         (f"/articles/{article_id}/data", {"requested_data": ["likes"]}),
-        (f"/comments/{comment_id}", {"requested_data": ["likes"]}),
+        (f"/comments/{comment_id}", None),
+        (f"/comments/{comment_id}/data", {"requested_data": ["likes"]}),
     ]
 
     # Без заголовка Authorization все эндпоинты с optional_auth доступны анонимно.

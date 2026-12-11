@@ -547,6 +547,102 @@ def from_article(
     )
 
 
+def get(
+    session: Session, comment_id: int, username: str | None = None
+) -> tuple[request_status.Status, dict[str, object] | None]:
+    """Возвращает полный ресурс комментария или структурную заглушку удалённого.
+
+    По симметрии с деревом комментариев (`get_tree`) и решением
+    `decisions/0029-comment-resource-get-contract.md`:
+    - для активного комментария возвращаются метаданные, `author_preview`
+      (с учётом мягкого удаления аккаунта автора), текст, дата и согласованные
+      счётчики/флаги реакций без поддерева `answers`;
+    - для мягко удалённого комментария при живой статье возвращается
+      обезличенная заглушка `{id, article_id, parent_id, is_deleted: True}`;
+    - для несуществующего комментария и комментария удалённой статьи — `NotFound`.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+        username: имя пользователя для расчёта `is_liked`/`is_disliked`
+            или `None` для гостя (см. decisions/0008-anonymous-user.md).
+
+    Returns:
+        Кортеж (`Status`, dict | None):
+            - OK и словарь с полями комментария (или заглушкой) — при успехе.
+            - NotFound и `None` — если комментарий не найден или удалена его статья.
+    """
+    row = (
+        session.query(
+            scheme.Comment.id,
+            scheme.Comment.article_id,
+            scheme.Comment.parent_id,
+            scheme.Comment.text,
+            scheme.Comment.is_deleted,
+            scheme.Comment.creation_date,
+            scheme.User.username,
+            scheme.User.nickname,
+            scheme.User.avatar,
+            scheme.User.description,
+            scheme.User.is_deleted.label("author_is_deleted"),
+        )
+        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
+        .join(scheme.User, scheme.Comment.author_username == scheme.User.username)
+        .where(
+            scheme.Comment.id == comment_id,
+            scheme.Article.is_deleted.is_(False),
+        )
+        .one_or_none()
+    )
+    if row is None:
+        return request_status.not_found("comment with id", comment_id), None
+
+    parent_id = -1 if row.parent_id is None else row.parent_id
+    if row.is_deleted:
+        return request_status.Status.ok(), {
+            "id": row.id,
+            "article_id": row.article_id,
+            "parent_id": parent_id,
+            "is_deleted": True,
+        }
+
+    likes_val, dislikes_val = _count_reactions(session, comment_id)
+    is_liked_val = False
+    is_disliked_val = False
+    if username is not None:
+        reaction_type = (
+            session.query(scheme.CommentReaction.reaction_type)
+            .where(
+                scheme.CommentReaction.comment_id == comment_id,
+                scheme.CommentReaction.username == username.lower(),
+            )
+            .scalar()
+        )
+        is_liked_val = reaction_type == ReactionType.LIKE.value
+        is_disliked_val = reaction_type == ReactionType.DISLIKE.value
+
+    return request_status.Status.ok(), {
+        "id": row.id,
+        "article_id": row.article_id,
+        "parent_id": parent_id,
+        "is_deleted": False,
+        "author_preview": user.author_preview(
+            username=row.username,
+            nickname=row.nickname,
+            avatar=row.avatar,
+            description=row.description,
+            is_deleted=row.author_is_deleted,
+        ),
+        "text": row.text,
+        "creation_date": row.creation_date,
+        "likes": likes_val,
+        "dislikes": dislikes_val,
+        "rating": likes_val - dislikes_val,
+        "is_liked": is_liked_val,
+        "is_disliked": is_disliked_val,
+    }
+
+
 def _count_likes(session: Session, comment_id: int) -> int:
     """Считает лайки комментария без проверки существования (для внутреннего вызова).
 

@@ -12,6 +12,7 @@ from . import articles_like
 from . import articles_dislike
 from . import articles_comments
 from . import comments_item
+from . import comments_data
 from . import comments_like
 from . import comments_dislike
 from . import users
@@ -40,6 +41,7 @@ __all__ = [
     "auth_logout",
     "auth_logout_all",
     "auth_refresh",
+    "comments_data",
     "comments_dislike",
     "comments_item",
     "comments_like",

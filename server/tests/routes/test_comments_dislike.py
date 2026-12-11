@@ -66,7 +66,7 @@ def test_comments_dislike_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "dislikes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "dislikes") == 1
 
     # Проверка, что дизлайк изменяет рейтинг автора.
     assert read_field("/users/me", "rating", access_token) == -1
@@ -80,7 +80,7 @@ def test_comments_dislike_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "dislikes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "dislikes") == 1
 
     # Проверка, что дизлайк перезаписывает лайк.
     assert_ok(
@@ -99,8 +99,8 @@ def test_comments_dislike_put(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "dislikes") == 1
-    assert read_field(f"/comments/{comment_id}", "likes") == 0
+    assert read_field(f"/comments/{comment_id}/data", "dislikes") == 1
+    assert read_field(f"/comments/{comment_id}/data", "likes") == 0
 
 
 def test_comments_dislike_delete(add_user, add_article, add_comment) -> None:
@@ -157,5 +157,5 @@ def test_comments_dislike_delete(add_user, add_article, add_comment) -> None:
         ),
         204,
     )
-    assert read_field(f"/comments/{comment_id}", "dislikes") == 0
+    assert read_field(f"/comments/{comment_id}/data", "dislikes") == 0
     assert read_field("/users/me", "rating", access_token) == 0

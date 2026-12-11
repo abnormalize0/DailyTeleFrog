@@ -163,6 +163,11 @@ def test_articles_item_delete(
     # Проверка, что вместе со статьёй скрыты и её комментарии.
     answer = requests.get(
         f"{LOCALHOST}/comments/{comment_id}",
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "not-found", "Cannot find comment with id: 1")
+    answer = requests.get(
+        f"{LOCALHOST}/comments/{comment_id}/data",
         params={"requested_data": "likes"},
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -366,8 +371,8 @@ def test_articles_item_get_comment_metadata_and_reactions(
         204,
     )
 
-    expected_root_date = read_field(f"/comments/{root_id}", "creation_date")
-    expected_reply_date = read_field(f"/comments/{reply_id}", "creation_date")
+    expected_root_date = read_field(f"/comments/{root_id}/data", "creation_date")
+    expected_reply_date = read_field(f"/comments/{reply_id}/data", "creation_date")
 
     # Проверка, что авторизованный пользователь получает метаданные
     # и свои флаги реакций.

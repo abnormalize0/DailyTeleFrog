@@ -330,7 +330,7 @@ def test_users_me_delete_keeps_user_comment(add_user, add_article, add_comment) 
     assert "text" in comment_node
 
     answer = requests.get(
-        f"{LOCALHOST}/comments/{comment_id}",
+        f"{LOCALHOST}/comments/{comment_id}/data",
         params={"requested_data": "likes"},
         timeout=REQUEST_TIMEOUT_S,
     )

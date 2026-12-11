@@ -28,7 +28,7 @@ def _get_reaction_state(
     endpoint = (
         f"/articles/{entity_id}/data"
         if resource == "article"
-        else f"/comments/{entity_id}"
+        else f"/comments/{entity_id}/data"
     )
     answer = requests.get(
         f"{LOCALHOST}{endpoint}",

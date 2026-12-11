@@ -34,7 +34,8 @@ from .base import (
 from .comments import (
     CommentCreateResponse,
     CommentDataResponse,
-    CommentsItemGetQuery,
+    CommentItemResponse,
+    CommentsDataGetQuery,
 )
 from .common import (
     AuthorPreview,
@@ -78,8 +79,9 @@ __all__ = [
     "AuthorPreview",
     "CommentCreateResponse",
     "CommentDataResponse",
+    "CommentItemResponse",
     "CommentTreeNodeResponse",
-    "CommentsItemGetQuery",
+    "CommentsDataGetQuery",
     "DeletedAuthorPreview",
     "HealthResponse",
     "JsonObject",

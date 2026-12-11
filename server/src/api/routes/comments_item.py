@@ -1,21 +1,20 @@
 """
-Этот файл служит для хранения API-методов пути /comments/{id}: выбранные поля
-данных о комментарии (GET) и его удаление автором статьи (DELETE).
+Этот файл служит для хранения API-методов пути /comments/{id}: полная информация
+о комментарии (GET) и его удаление автором статьи (DELETE).
 """
 
 from flask.typing import ResponseReturnValue
 
 from ..decorators import log_request, safe_api
-from ... import backend, config, log
+from ... import config, log
 from ...db import comment as comment_db
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
-from ..schemas import CommentDataResponse, CommentsItemGetQuery
+from ..schemas import CommentItemResponse
 from ..shared import (
     app,
     get_session,
     optional_auth,
-    parse_query,
     problem_response,
     require_auth,
     require_no_params,
@@ -26,11 +25,10 @@ register_contract(
         path="/comments/<int:comment_id>",
         method="get",
         operation_id="comments_item_get",
-        summary="Получить выбранные поля данных о комментарии",
+        summary="Получить полную информацию о комментарии",
         tag="comments",
         auth="optional",
-        query_model=CommentsItemGetQuery,
-        response_model=CommentDataResponse,
+        response_model=CommentItemResponse,
         success_status=200,
         error_types=(ErrorType.NotFound,),
     )
@@ -55,52 +53,48 @@ register_contract(
 @log.timer(config.log_server_api)
 @safe_api
 def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
-    """Возвращает выбранные поля данных о комментарии.
+    """Возвращает полную информацию о комментарии (ресурс по Location).
 
     Принимает:
         - comment_id (int, в пути) — id комментария.
-        - requested_data (list, query-строка, обязательно, см.
-          schemas.CommentsItemGetQuery) — запрашиваемые поля, параметр повторяется:
-          ?requested_data=likes&requested_data=rating. Допустимые значения: likes,
-          dislikes, rating, creation_date, is_liked, is_disliked.
 
         Заголовок Authorization: Bearer <access_token> (опционально) — если
         передан и валиден, используется для is_liked/is_disliked; если не
         передан, эти поля всегда False.
 
     Отдает:
-        200 и JSON с одним ключом на каждое поле из requested_data: likes (int),
-        dislikes (int), rating (int = likes - dislikes), creation_date (int, мс с
-        1970 года), is_liked (bool), is_disliked (bool). Если комментарий удалён,
-        вместо этих полей только is_deleted (True).
+        200 и плоский JSON-объект комментария (без поддерева answers; см.
+        decisions/0029-comment-resource-get-contract.md):
+        - id (int), article_id (int), parent_id (int, -1 для верхнего уровня),
+          is_deleted (bool).
+        - Для неудалённого комментария также: author_preview (avatar, nickname,
+          description, username, is_deleted=False, либо {"is_deleted": True} для
+          удалённого аккаунта), text (str), creation_date (int, мс с 1970 года),
+          likes (int), dislikes (int), rating (int = likes - dislikes),
+          is_liked (bool), is_disliked (bool).
+        - Для мягко удалённого комментария (при неудалённой статье) — только
+          структурная заглушка {id, article_id, parent_id, is_deleted: True}.
 
     Ошибки:
-        - 422 /errors/validation — если query-параметры нарушают схему
-          schemas.CommentsItemGetQuery.
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
         - 404 /errors/not-found — если комментария не существует или удалена его
           статья.
 
     Контракт:
-        Метод только читает данные, побочных эффектов не имеет. Поле возвращается в
-        ответе, только если оно явно запрошено в requested_data.
+        Метод только читает данные, побочных эффектов не имеет. Для точечного
+        запроса счётчиков используется GET /comments/{id}/data.
     """
-    query, error = parse_query(CommentsItemGetQuery)
-    if error is not None:
+    error = require_no_params()
+    if error:
         return error
-    if query is None:
-        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = optional_auth(session)
         if auth_error:
             return auth_error
-        status, data = backend.get_comment_data(
-            session,
-            comment_id,
-            username,
-            query.requested_data,
-        )
+        status, data = comment_db.get(session, comment_id, username)
         if status.is_error:
             session.rollback()
             return problem_response(status)
@@ -108,7 +102,7 @@ def api_comments_item_get(comment_id: int) -> ResponseReturnValue:
             raise RuntimeError("Unreachable")
 
         session.commit()
-        return CommentDataResponse.model_validate(data).model_dump(
+        return CommentItemResponse.model_validate(data).model_dump(
             mode="json", exclude_unset=True
         )
 
