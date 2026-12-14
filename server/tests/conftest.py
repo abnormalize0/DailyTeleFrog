@@ -58,6 +58,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             os.killpg(int(pid), signal.SIGKILL)
         with contextlib.suppress(OSError, ValueError):
             os.kill(int(pid), signal.SIGKILL)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(pid_path)
 
     if session.config.option.collectonly:
         return
@@ -165,7 +167,9 @@ def server(
     # вывод процесса в файл внутри WORKDIR для read_server_log() и test_logs/.
     # 1 воркер с 8 потоками (gthread) быстро стартует и обеспечивает параллельность
     # для tests/routes/test_concurrency.py (см. decisions/0023-gunicorn-wsgi-server.md).
+    # --no-control-socket отключает создание .gunicorn/gunicorn.ctl в рабочей папке.
     server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
+    pid_path = os.path.join(WORKDIR, "lastpid.txt")
     with open(log_path, "w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             [
@@ -182,6 +186,7 @@ def server(
                 "-",
                 "--timeout",
                 "30",
+                "--no-control-socket",
                 "src.api.wsgi:create_app(server_mode='test')",
             ],
             cwd=str(SERVER_ROOT),
@@ -193,7 +198,7 @@ def server(
         try:
             _wait_for_server(process, log_path)
 
-            with open(os.path.join(WORKDIR, "lastpid.txt"), "w+") as pid_file:
+            with open(pid_path, "w+") as pid_file:
                 pid_file.write(str(process.pid))
 
             yield process
@@ -207,6 +212,10 @@ def server(
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
+            # Удаляем lastpid.txt после штатной остановки, чтобы следующий прогон
+            # не отправил SIGKILL по устаревшему (и возможно переиспользованному) PID.
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(pid_path)
     _save_test_log(request.node.nodeid)
 
 

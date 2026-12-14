@@ -66,18 +66,19 @@ restart-server: ## Обновляет код сервера и перезапу�
 
 .PHONY: test-env
 test-env: ## Поднять чистые контейнеры с MySQL и кодом сервера для тестов.
-	docker rm db-test --force
-	docker rm server-test --force
-	docker network rm test-net --force
+	@docker rm -f db-test server-test >/dev/null 2>&1 || true
+	@docker network rm test-net >/dev/null 2>&1 || true
 	docker network create test-net
 	docker build -t mysql\:1.0 -f deployment/code_mysql.dockerfile .
 	docker build --target test -t code_server\:test -f deployment/code_server.dockerfile .
 	# Флаг разрешает пользователю без SUPER создавать триггеры: ими тесты атомарности
 	# вызывают настоящий сбой записи (см. decisions/0009-api-atomicity.md).
-	docker run --env-file .env -dp 127.0.0.1:3306:3306 --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1
+	# Порты на хост не публикуются: тесты запускаются внутри test-net через docker exec,
+	# поэтому make test не конфликтует с make run по 3306/5000.
+	docker run --env-file .env -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1
 	docker run \
 	--env-file .env \
-	-dp 127.0.0.1:5000:5000 \
+	-d \
 	--name=server-test \
 	--network=test-net \
 	code_server\:test
@@ -95,7 +96,7 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 
 .PHONY: test-unit
 test-unit: test-env ## Запуск только unit-тестов (без сервера, но с MySQL).
-	docker exec -w /app -t server-test python3 -m pytest src -v
+	docker exec -w /app server-test python3 -m pytest src -v
 
 .PHONY: test
 test: test-env ## Запуск unit- и end-to-end тестов.
@@ -103,10 +104,11 @@ test: test-env ## Запуск unit- и end-to-end тестов.
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.
-	docker exec -w /app -t server-test python3 -m pytest src -v; unit_code=$$?; \
-	docker exec -w /app -t server-test python3 -m pytest tests -v; e2e_code=$$?; \
+	docker exec -w /app server-test python3 -m pytest src -v; unit_code=$$?; \
+	docker exec -w /app server-test python3 -m pytest tests -v; e2e_code=$$?; \
 	rm -rf test_logs; \
-	docker cp server-test:/app/test_tmp test_logs; \
+	test_tmp_dir=$$(docker exec server-test sh -c 'printf %s "$${MVP_PATH:-/app}/test_tmp"'); \
+	docker cp "server-test:$$test_tmp_dir" test_logs; \
 	exit $$(( unit_code || e2e_code ))
 
 .PHONY: setup-dev

@@ -8,14 +8,17 @@ FROM os_server:1.0 AS prod
 RUN groupadd --system appuser && useradd --system --gid appuser --home-dir /app appuser
 
 WORKDIR /app
-COPY --chown=appuser:appuser src /app/src
-COPY --chown=appuser:appuser openapi.json /app/openapi.json
-COPY --chown=appuser:appuser start.py /app/start.py
+# Код принадлежит root:root и остаётся read-only для непривилегированного appuser.
+COPY src /app/src
+COPY openapi.json /app/openapi.json
+COPY start.py /app/start.py
 
 ENV PYTHONPATH=/app
 USER appuser
 
-CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "src.api.wsgi:create_app()"]
+# --no-control-socket: Gunicorn 27+ по умолчанию создаёт control socket в
+# /app/.gunicorn/gunicorn.ctl, что падает с PermissionError при read-only /app.
+CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--no-control-socket", "src.api.wsgi:create_app()"]
 
 # Тестовый образ: доустанавливает pytest/requests/python-dotenv до копирования
 # кода, чтобы кэш pip не сбрасывался при правках в src/.
