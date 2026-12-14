@@ -18,6 +18,7 @@ from sqlalchemy import Engine, text
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
+    assert_error,
     auth_headers,
 )
 
@@ -99,28 +100,6 @@ def test_users_me_email_put_same_email(add_user, read_all_rows) -> None:
 
     emails = [row.email for row in read_all_rows()["users"]]
     assert emails.count("racer@test.test") == 1
-
-
-def _delay_write(db_engine: Engine, operation: str, table: str, seconds: float) -> None:
-    """Создаёт MySQL-триггер, замедляющий запись в таблицу на заданное число секунд.
-
-    Args:
-        db_engine: engine тестовой БД.
-        operation: операция ("INSERT", "UPDATE" или "DELETE").
-        table: имя таблицы.
-        seconds: задержка в секундах.
-
-    Returns:
-        None
-    """
-    with db_engine.begin() as connection:
-        connection.execute(
-            text(
-                f"CREATE TRIGGER delay_{operation}_{table} "
-                f"BEFORE {operation} ON {table} FOR EACH ROW "
-                f"DO SLEEP({seconds})"
-            )
-        )
 
 
 def _send_revocation(
@@ -210,13 +189,15 @@ def _run_ordered_race(
     first_fn: Callable[[], requests.Response],
     second_fn: Callable[[], requests.Response],
     *,
+    timing: str = "BEFORE",
     second_info_pattern: str = "%FOR UPDATE%",
 ) -> tuple[requests.Response, requests.Response]:
     """Запускает два запроса в детерминированном порядке через MySQL GET_LOCK.
 
     Первый запрос входит в триггер записи на `table` и ждёт освобождения замка;
-    после этого запускается второй запрос и ожидается его вход в `FOR UPDATE`,
-    и лишь затем первый запрос отпускается до `COMMIT`.
+    после этого запускается второй запрос и ожидается его вход в `FOR UPDATE`
+    (или иной ожидаемый SQL-запрос из `second_info_pattern`), и лишь затем
+    первый запрос отпускается до `COMMIT`.
 
     Args:
         db_engine: engine тестовой БД.
@@ -224,6 +205,7 @@ def _run_ordered_race(
         table: имя таблицы для триггера.
         first_fn: функция первого HTTP-запроса.
         second_fn: функция второго HTTP-запроса.
+        timing: момент срабатывания триггера ("BEFORE" или "AFTER").
         second_info_pattern: LIKE-шаблон SQL второго запроса, ожидающего блокировку.
 
     Returns:
@@ -234,7 +216,7 @@ def _run_ordered_race(
         conn.execute(
             text(
                 f"CREATE TRIGGER gate_{operation}_{table} "
-                f"BEFORE {operation} ON {table} FOR EACH ROW "
+                f"{timing} {operation} ON {table} FOR EACH ROW "
                 f"DO IF(GET_LOCK('{gate_name}', 15), RELEASE_LOCK('{gate_name}'), 0)"
             )
         )
@@ -265,12 +247,17 @@ def _run_ordered_race(
             if not entered_gate:
                 pytest.fail("First request finished before reaching MySQL write gate")
             second_thread.start()
-            _wait_for_processlist(
+            second_waiting = _wait_for_processlist(
                 db_engine,
                 command="Query",
                 info_pattern=second_info_pattern,
                 stop_when=lambda: not second_thread.is_alive(),
             )
+            if not second_waiting:
+                pytest.fail(
+                    "Second request finished before waiting on MySQL lock "
+                    f"({second_info_pattern})"
+                )
         finally:
             gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
 
@@ -284,19 +271,28 @@ def _run_ordered_race(
 
 def test_auth_refresh_same_token(add_user, db_engine: Engine, read_all_rows) -> None:
     _, _, _, _, _, refresh_token = add_user()
-    _delay_write(db_engine, "DELETE", "refresh_tokens", 0.2)
 
-    def _refresh(_: int) -> requests.Response:
+    def _refresh() -> requests.Response:
         return requests.post(
             LOCALHOST + "/auth/refresh",
             json={"refresh_token": refresh_token},
             timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    assert _send_together(_refresh) == [200] + [401] * (PARALLEL_REQUESTS - 1)
+    first_resp, second_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _refresh, _refresh
+    )
+
+    assert first_resp.status_code == 200
+    assert_error(second_resp, "invalid-token", "Missing or invalid token")
+    new_refresh_token = first_resp.json()["refresh_token"]
+    assert new_refresh_token != refresh_token
     tokens = read_all_rows()["refresh_tokens"]
     assert len(tokens) == 1
-    assert tokens[0].token != refresh_token
+    # В БД хранятся SHA-256 хеши токенов (см. decisions/0012-account-security.md):
+    # сравниваем с хешами старого и нового токенов, а не с сырыми строками.
+    assert tokens[0].token != hashlib.sha256(refresh_token.encode()).hexdigest()
+    assert tokens[0].token == hashlib.sha256(new_refresh_token.encode()).hexdigest()
 
 
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
@@ -414,7 +410,7 @@ def test_revocation_blocks_auth_refresh(
     )
 
     assert revoke_resp.status_code == 204
-    assert refresh_resp.status_code == 401
+    assert_error(refresh_resp, "invalid-token", "Missing or invalid token")
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -452,7 +448,7 @@ def test_revocation_blocks_auth_login(
     )
 
     assert revoke_resp.status_code == 204
-    assert login_resp.status_code == 401
+    assert_error(login_resp, "invalid-credentials", "Incorrect login or password")
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -486,7 +482,7 @@ def test_auth_login_by_email_vs_change_email(add_user, db_engine: Engine) -> Non
     )
 
     assert put_resp.status_code == 204
-    assert login_resp.status_code == 401
+    assert_error(login_resp, "invalid-credentials", "Incorrect login or password")
 
 
 def test_logout_all_blocks_delete_user(
@@ -505,7 +501,7 @@ def test_logout_all_blocks_delete_user(
     )
 
     assert logout_resp.status_code == 204
-    assert delete_resp.status_code == 401
+    assert_error(delete_resp, "invalid-token", "Missing or invalid token")
     users = read_all_rows()["users"]
     assert len(users) == 1
     assert users[0].is_deleted is False
@@ -532,7 +528,7 @@ def test_logout_all_blocks_change_email(
     )
 
     assert logout_resp.status_code == 204
-    assert change_resp.status_code == 401
+    assert_error(change_resp, "invalid-token", "Missing or invalid token")
     users = read_all_rows()["users"]
     assert len(users) == 1
     assert users[0].email == initial_email
@@ -581,7 +577,7 @@ def test_auth_logout_blocks_refresh(add_user, db_engine: Engine, read_all_rows) 
     )
 
     assert logout_resp.status_code == 204
-    assert refresh_resp.status_code == 401
+    assert_error(refresh_resp, "invalid-token", "Missing or invalid token")
     rows = read_all_rows()
     assert rows["access_tokens"] == []
     assert rows["refresh_tokens"] == []
@@ -621,3 +617,150 @@ def test_auth_refresh_vs_logout(add_user, db_engine: Engine, read_all_rows) -> N
     ]
     assert new_tokens["access_token"] != access_token
     assert new_tokens["refresh_token"] != refresh_token
+
+
+@pytest.mark.parametrize("revocation", ["logout_all", "delete_user"])
+def test_revocation_blocks_change_password(
+    add_user, db_engine: Engine, read_all_rows, revocation: str
+) -> None:
+    username, password, _, _, access_token, _ = add_user()
+
+    def _revoke() -> requests.Response:
+        return _send_revocation(revocation, access_token, password)
+
+    def _change_password() -> requests.Response:
+        return _send_revocation("change_password", access_token, password)
+
+    revoke_resp, change_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _revoke, _change_password
+    )
+
+    assert revoke_resp.status_code == 204
+    assert_error(change_resp, "invalid-token", "Missing or invalid token")
+    rows = read_all_rows()
+    assert rows["access_tokens"] == []
+    assert rows["refresh_tokens"] == []
+    if revocation == "logout_all":
+        login_resp = requests.post(
+            LOCALHOST + "/auth/login",
+            json={"username": username, "password": password},
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+        assert login_resp.status_code == 200
+    else:
+        users = rows["users"]
+        assert len(users) == 1
+        assert users[0].is_deleted is True
+
+
+@pytest.mark.parametrize(
+    "operation", ["delete_user", "change_password", "change_email"]
+)
+def test_auth_logout_blocks_account_mutation(
+    add_user, db_engine: Engine, read_all_rows, operation: str
+) -> None:
+    username, password, _, initial_email, access_token, refresh_token = add_user()
+
+    def _logout() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/auth/logout",
+            json={"refresh_token": refresh_token},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _mutate() -> requests.Response:
+        if operation == "change_email":
+            return requests.put(
+                LOCALHOST + "/users/me/email",
+                json={"password": password, "email": "new@test.test"},
+                headers=auth_headers(access_token),
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            )
+        return _send_revocation(operation, access_token, password)
+
+    logout_resp, mutate_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _logout, _mutate
+    )
+
+    assert logout_resp.status_code == 204
+    assert_error(mutate_resp, "invalid-token", "Missing or invalid token")
+    rows = read_all_rows()
+    assert rows["access_tokens"] == []
+    assert rows["refresh_tokens"] == []
+    users = rows["users"]
+    assert len(users) == 1
+    assert users[0].is_deleted is False
+    assert users[0].email == initial_email
+    if operation == "change_password":
+        login_resp = requests.post(
+            LOCALHOST + "/auth/login",
+            json={"username": username, "password": password},
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+        assert login_resp.status_code == 200
+
+
+@pytest.mark.parametrize("first_op", ["register", "change_email"])
+def test_users_post_vs_change_email_same_email(
+    add_user, db_engine: Engine, read_all_rows, first_op: str
+) -> None:
+    _, password, _, initial_email, access_token, _ = add_user()
+    target_email = "racer@test.test"
+
+    def _register() -> requests.Response:
+        return requests.post(
+            LOCALHOST + "/users",
+            json={
+                "username": "racer_new",
+                "nickname": "racer_new",
+                "password": "tester_password",
+                "email": target_email,
+            },
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _change_email() -> requests.Response:
+        return requests.put(
+            LOCALHOST + "/users/me/email",
+            json={"password": password, "email": target_email},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    # Используем AFTER-триггер, чтобы первая транзакция уже взяла блокировку на
+    # уникальном индексе email, а вторая гарантированно упёрлась в неё в MySQL.
+    if first_op == "register":
+        first_resp, second_resp = _run_ordered_race(
+            db_engine,
+            "INSERT",
+            "users",
+            _register,
+            _change_email,
+            timing="AFTER",
+            second_info_pattern="%UPDATE users%",
+        )
+        assert first_resp.status_code == 201
+        assert_error(
+            second_resp, "conflict", f"User with email {target_email} already exists"
+        )
+    else:
+        first_resp, second_resp = _run_ordered_race(
+            db_engine,
+            "UPDATE",
+            "users",
+            _change_email,
+            _register,
+            timing="AFTER",
+            second_info_pattern="%INSERT INTO users%",
+        )
+        assert first_resp.status_code == 204
+        # Гонка доходит до IntegrityError на INSERT (см. db/user.py::add_user),
+        # поэтому возвращается общий текст конфликта уникальности.
+        assert_error(second_resp, "conflict", "Username or email is already taken")
+
+    users = read_all_rows()["users"]
+    emails = [row.email for row in users]
+    assert emails.count(target_email) == 1
+    if first_op == "register":
+        assert initial_email in emails
