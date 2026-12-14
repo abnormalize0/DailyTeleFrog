@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import BeforeValidator, Field
 
@@ -27,20 +27,6 @@ from .base import (
     make_not_blank_validator,
 )
 
-USER_DATA_FIELDS = [
-    "nickname",
-    "email",
-    "name_history",
-    "avatar",
-    "sub_tags",
-    "blocked_tags",
-    "sub_users",
-    "blocked_users",
-    "description",
-    "creation_date",
-    "rating",
-]
-
 UserDataField = Literal[
     "nickname",
     "email",
@@ -54,6 +40,8 @@ UserDataField = Literal[
     "creation_date",
     "rating",
 ]
+
+USER_DATA_FIELDS: tuple[str, ...] = get_args(UserDataField)
 
 _NicknameStr = Annotated[
     str,

@@ -9,17 +9,12 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 
 from sqlalchemy import Engine, create_engine
 
+from .. import config
 from . import scheme
-
-_MODE_ENV_VARS: dict[str, str] = {
-    "production": "MVP_DB_URL_PRODUCTION",
-    "test": "MVP_DB_URL_TEST",
-}
 
 
 def resolve_db_url(mode: str = "production") -> str:
@@ -35,14 +30,7 @@ def resolve_db_url(mode: str = "production") -> str:
         ValueError: если передан неизвестный режим.
         RuntimeError: если целевая переменная окружения не задана или пуста.
     """
-    env_name = _MODE_ENV_VARS.get(mode)
-    if env_name is None:
-        raise ValueError(f"Unsupported init_db mode: {mode!r}")
-
-    url = os.getenv(env_name)
-    if not url:
-        raise RuntimeError(f"{env_name} is not set")
-    return url
+    return config.resolve_db_url(mode, mode_label="init_db mode")
 
 
 def init_db_schema(engine: Engine) -> None:
@@ -90,7 +78,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=tuple(_MODE_ENV_VARS),
+        choices=tuple(config.DB_MODE_ENV_VARS),
         default="production",
         help=(
             "Режим окружения, определяющий переменную URL БД "

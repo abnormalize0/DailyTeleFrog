@@ -104,7 +104,10 @@ def serialize_valid_json(value: object) -> tuple[str, int] | None:
     `None`, если значение содержит NUL-байт, non-finite float, некорректный
     UTF-8 (суррогаты) или превышает лимит рекурсии.
     """
-    if _contains_nul(value) or contains_non_finite_float(value):
+    # `allow_nan=False` в `json.dumps` сам отвергает NaN/Infinity/-Infinity
+    # (включая float-ключи) через ValueError, поэтому повторный Python-обход
+    # `contains_non_finite_float` здесь не нужен.
+    if _contains_nul(value):
         return None
     try:
         serialized = json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -156,6 +159,11 @@ def has_edge_whitespace(value: str) -> bool:
     )
 
 
+def escape_pointer_segment(segment: str) -> str:
+    """Экранирует сегмент JSON Pointer согласно RFC 6901."""
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
 def unknown_field_error(key: str, *, prefix: str = "") -> dict[str, str]:
     """Строит ошибку валидации для неизвестного поля запроса."""
     if not is_valid_text(key):
@@ -163,7 +171,7 @@ def unknown_field_error(key: str, *, prefix: str = "") -> dict[str, str]:
             "pointer": "",
             "detail": "unknown field name must be valid Unicode text",
         }
-    escaped = key.replace("~", "~0").replace("/", "~1")
+    escaped = escape_pointer_segment(key)
     return {"pointer": f"{prefix}/{escaped}", "detail": "unknown field"}
 
 

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import (
     BeforeValidator,
@@ -35,17 +35,6 @@ from .base import (
 )
 from .common import AuthorPreview, DeletedAuthorPreview
 
-ARTICLE_DATA_FIELDS = [
-    "likes",
-    "dislikes",
-    "rating",
-    "comments_count",
-    "creation_date",
-    "tags",
-    "is_liked",
-    "is_disliked",
-]
-
 ArticleDataField = Literal[
     "likes",
     "dislikes",
@@ -56,6 +45,8 @@ ArticleDataField = Literal[
     "is_liked",
     "is_disliked",
 ]
+
+ARTICLE_DATA_FIELDS: tuple[str, ...] = get_args(ArticleDataField)
 
 # Максимальное число тегов у одной статьи при создании. Согласовано с
 # ARTICLE_FILTER_MAX_ITEMS в GET /articles и ограничивает число вставок

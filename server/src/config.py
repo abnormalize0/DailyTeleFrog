@@ -1,9 +1,38 @@
 """
-Этот файл служит для хранения конфигурации сервера: путей к логам и времени жизни
-токенов авторизации.
+Этот файл служит для хранения конфигурации сервера: путей к логам, времени жизни
+токенов авторизации и маппинга режимов окружения на переменные URL БД.
 """
 
 import os
+
+DB_MODE_ENV_VARS: dict[str, str] = {
+    "production": "MVP_DB_URL_PRODUCTION",
+    "test": "MVP_DB_URL_TEST",
+}
+
+
+def resolve_db_url(mode: str = "production", *, mode_label: str = "mode") -> str:
+    """Возвращает URL подключения к БД для выбранного режима окружения.
+
+    Args:
+        mode: режим окружения (`"production"` или `"test"`).
+        mode_label: подпись параметра режима для текста ошибки `ValueError`.
+
+    Returns:
+        Строка подключения SQLAlchemy из соответствующей переменной окружения.
+
+    Raises:
+        ValueError: если передан неизвестный режим.
+        RuntimeError: если целевая переменная окружения не задана или пуста.
+    """
+    env_name = DB_MODE_ENV_VARS.get(mode)
+    if env_name is None:
+        raise ValueError(f"Unsupported {mode_label}: {mode!r}")
+
+    url = os.getenv(env_name)
+    if not url:
+        raise RuntimeError(f"{env_name} is not set")
+    return url
 
 
 class DynamicPath:

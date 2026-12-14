@@ -5,21 +5,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import Field
 
 from .base import ApiResponseModel, StrictQueryModel
 from .common import AuthorPreview, DeletedAuthorPreview
-
-COMMENT_DATA_FIELDS = [
-    "likes",
-    "dislikes",
-    "rating",
-    "creation_date",
-    "is_liked",
-    "is_disliked",
-]
 
 CommentDataField = Literal[
     "likes",
@@ -29,6 +20,8 @@ CommentDataField = Literal[
     "is_liked",
     "is_disliked",
 ]
+
+COMMENT_DATA_FIELDS: tuple[str, ...] = get_args(CommentDataField)
 
 
 class CommentCreateResponse(ApiResponseModel):

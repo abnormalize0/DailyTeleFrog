@@ -175,19 +175,16 @@ def make_json_object_validator(
 ) -> BeforeValidator:
     """Создаёт `BeforeValidator` для `dict`-полей с однократной JSON-сериализацией.
 
-    Выполняется до рекурсивного разбора `JsonValue`, защищая `pydantic_core`
-    от `RecursionError`, проверяет `NaN`/`Infinity`, NUL/суррогаты, `not_blank`
-    и `max_bytes`, и при передаче `context={"serialized_json": ...}` сохраняет
+    Выполняется после `_StrictInputModel._validate_input_invariants` (где уже
+    проверены `exceeds_max_depth` и `contains_non_finite_float`) и до
+    рекурсивного разбора `JsonValue`, проверяет NUL/суррогаты, `not_blank` и
+    `max_bytes`, а при передаче `context={"serialized_json": ...}` сохраняет
     готовый `SerializedJson`, чтобы не повторять `json.dumps` при записи в БД.
     """
 
     def _validate(value: object, info: _ValidationInfo) -> object:
         if not isinstance(value, dict):
             return value
-        if exceeds_max_depth(value):
-            raise ValueError(f"must not exceed {MAX_JSON_DEPTH} nesting levels")
-        if contains_non_finite_float(value):
-            raise ValueError("must not contain NaN or Infinity")
         serialized_result = serialize_valid_json(value)
         if serialized_result is None:
             raise ValueError("must be valid Unicode text")
@@ -243,10 +240,14 @@ TagFilterItem = Annotated[
 ]
 
 
-def _unwrap_field_type(ann: object) -> object:
-    """Снимает обёртки `Optional` и `Annotated` для проверки `Enum` в strict-режиме."""
+def unwrap_annotation(ann: object) -> object:
+    """Снимает обёртки `Optional`, `Annotated` и `NewType` с аннотации типа."""
     current = ann
     while True:
+        supertype = getattr(current, "__supertype__", None)
+        if supertype is not None:
+            current = supertype
+            continue
         origin = get_origin(current)
         if origin is Annotated:
             args = get_args(current)
@@ -310,12 +311,12 @@ class _StrictInputModel(BaseModel):
         # только при точном совпадении примитивного типа (без неявных кастов).
         field_info = cls.model_fields.get(info.field_name or "")
         if field_info is not None:
-            target = _unwrap_field_type(field_info.annotation)
+            target = unwrap_annotation(field_info.annotation)
             if isinstance(target, type) and issubclass(target, Enum):
                 return _coerce_strict_enum(value, target)
             if get_origin(target) is list and isinstance(value, list):
                 item_args = get_args(target)
-                item_target = _unwrap_field_type(item_args[0]) if item_args else object
+                item_target = unwrap_annotation(item_args[0]) if item_args else object
                 if isinstance(item_target, type) and issubclass(item_target, Enum):
                     return [_coerce_strict_enum(item, item_target) for item in value]
         return value

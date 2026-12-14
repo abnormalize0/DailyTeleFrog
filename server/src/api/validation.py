@@ -7,8 +7,7 @@ Details. См. decisions/0025-native-pydantic-and-drop-options-schema.md.
 from __future__ import annotations
 
 from enum import Enum
-import types
-from typing import Annotated, Literal, TypeVar, Union, get_args, get_origin
+from typing import Literal, TypeVar, get_args, get_origin
 
 from flask import Response, request
 from pydantic import BaseModel, ValidationError
@@ -18,9 +17,10 @@ from pydantic_core import ErrorDetails
 from .. import request_status
 from ..db.article import SerializedJson
 from .errors import problem_response
-from .schemas.base import PATTERN_REASONS, StrictBodyModel
+from .schemas.base import PATTERN_REASONS, StrictBodyModel, unwrap_annotation
 from .text_rules import (
     MAX_JSON_DEPTH,
+    escape_pointer_segment,
     is_valid_text,
     unexpected_body_errors,
     unknown_field_error,
@@ -58,31 +58,9 @@ def error_response(
     return problem_response(request_status.Status.error(error_type, msg, errors=errors))
 
 
-def _unwrap_annotation(ann: object) -> object:
-    """Снимает обёртки `Optional`, `Annotated` и `NewType` с аннотации типа."""
-    current = ann
-    while True:
-        supertype = getattr(current, "__supertype__", None)
-        if supertype is not None:
-            current = supertype
-            continue
-        origin = get_origin(current)
-        if origin is Annotated:
-            args = get_args(current)
-            if args:
-                current = args[0]
-                continue
-        if origin in (Union, types.UnionType):
-            non_none = [arg for arg in get_args(current) if arg is not type(None)]
-            if len(non_none) == 1:
-                current = non_none[0]
-                continue
-        return current
-
-
 def _annotation_type_label(ann: object) -> str:
     """Возвращает короткое имя ожидаемого типа для сообщений об ошибках."""
-    unwrapped = _unwrap_annotation(ann)
+    unwrapped = unwrap_annotation(ann)
     if unwrapped in _TYPE_LABELS:
         return _TYPE_LABELS[unwrapped]
     origin = get_origin(unwrapped)
@@ -120,7 +98,7 @@ def _resolve_loc_annotation(
     """Находит аннотацию типа конечного поля/элемента по `loc` из Pydantic."""
     current: object = model_cls
     for part in loc:
-        unwrapped = _unwrap_annotation(current)
+        unwrapped = unwrap_annotation(current)
         if isinstance(part, int):
             if get_origin(unwrapped) is list:
                 args = get_args(unwrapped)
@@ -141,17 +119,12 @@ def _allowed_values_for_loc(
     model_cls: type[BaseModel], loc: tuple[int | str, ...]
 ) -> list[object] | None:
     """Извлекает список допустимых значений из `Literal` или `Enum` по `loc`."""
-    unwrapped = _unwrap_annotation(_resolve_loc_annotation(model_cls, loc))
+    unwrapped = unwrap_annotation(_resolve_loc_annotation(model_cls, loc))
     if get_origin(unwrapped) is Literal:
         return list(get_args(unwrapped))
     if isinstance(unwrapped, type) and issubclass(unwrapped, Enum):
         return [member.value for member in unwrapped]
     return None
-
-
-def _escape_pointer_segment(segment: str) -> str:
-    """Экранирует сегмент JSON Pointer согласно RFC 6901."""
-    return segment.replace("~", "~0").replace("/", "~1")
 
 
 def _format_loc_pointer(loc: tuple[int | str, ...]) -> tuple[str, bool]:
@@ -162,14 +135,14 @@ def _format_loc_pointer(loc: tuple[int | str, ...]) -> tuple[str, bool]:
         return "", False
     if len(loc) == 2 and isinstance(loc[0], str) and isinstance(loc[1], int):
         key = loc[0]
-        pointer = f"/{_escape_pointer_segment(key)}" if is_valid_text(key) else ""
+        pointer = f"/{escape_pointer_segment(key)}" if is_valid_text(key) else ""
         return pointer, True
     segments: list[str] = []
     for part in loc:
         text = str(part)
         if not is_valid_text(text):
             return "", False
-        segments.append(_escape_pointer_segment(text))
+        segments.append(escape_pointer_segment(text))
     return "/" + "/".join(segments), False
 
 
@@ -183,7 +156,7 @@ def _map_single_error(model_cls: type[BaseModel], err: ErrorDetails) -> dict[str
         key = str(loc[-1])
         prefix_parts = [str(part) for part in loc[:-1]]
         prefix = (
-            "/" + "/".join(_escape_pointer_segment(p) for p in prefix_parts)
+            "/" + "/".join(escape_pointer_segment(p) for p in prefix_parts)
             if prefix_parts and all(is_valid_text(p) for p in prefix_parts)
             else ""
         )
@@ -376,7 +349,7 @@ def _query_scalar_kind(ann: object) -> str:
 
 def _query_field_kind(field_info: FieldInfo) -> tuple[bool, str]:
     """Определяет, является ли query-поле списком, и тип его скалярных значений."""
-    unwrapped = _unwrap_annotation(field_info.annotation)
+    unwrapped = unwrap_annotation(field_info.annotation)
     if get_origin(unwrapped) is list:
         args = get_args(unwrapped)
         item_kind = _query_scalar_kind(args[0]) if args else "str"

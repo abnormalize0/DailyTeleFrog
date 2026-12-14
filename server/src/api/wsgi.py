@@ -8,17 +8,12 @@ import os
 
 from flask import Flask
 
-from .. import log
+from .. import config, log
 from . import api, shared
 
 # Явный реэкспорт `api` сохраняет side-effect импорт регистрации маршрутов
 # видимым для статических проверок без директив подавления.
 __all__ = ["api", "create_app"]
-
-_SERVER_MODE_ENV_VARS: dict[str, str] = {
-    "production": "MVP_DB_URL_PRODUCTION",
-    "test": "MVP_DB_URL_TEST",
-}
 
 
 def create_app(server_mode: str = "production") -> Flask:
@@ -33,13 +28,7 @@ def create_app(server_mode: str = "production") -> Flask:
     Returns:
         Настроенный экземпляр Flask-приложения.
     """
-    env_name = _SERVER_MODE_ENV_VARS.get(server_mode)
-    if env_name is None:
-        raise ValueError(f"Unsupported server_mode: {server_mode!r}")
-
-    url = os.getenv(env_name)
-    if not url:
-        raise RuntimeError(f"{env_name} is not set")
+    url = config.resolve_db_url(server_mode, mode_label="server_mode")
 
     log.setup_api_logger()
     shared.configure_cors(os.getenv("CORS_ORIGINS"))
