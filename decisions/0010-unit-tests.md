@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend]
 areas: [tests, db]
-files: [server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/tests/helpers.py, server/Makefile, server/AGENTS.md]
+files: [server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/tests/helpers.py, server/deployment/code_server.dockerfile, server/Makefile, server/AGENTS.md]
 date: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-14
 superseded_by:
 supersedes: 0006
 ---
@@ -49,8 +49,8 @@ supersedes: 0006
 
 ## Последствия
 - Имена тестовых файлов по-прежнему не должны повторяться: в папках `tests` нет `__init__.py`.
-- Unit-тесты попадают в образ `code_server` вместе с `src/`, в том числе в продакшн. На работу сервера они не влияют.
+- Unit-тесты (`src/**/tests/`) и `src/conftest.py` попадают только в тестовый образ `code_server:test`; в продакшн-образ `code_server:1.0` они не входят (отфильтровываются на промежуточном stage `prod-src` в `deployment/code_server.dockerfile`).
 - `AUTO_INCREMENT` при откате не возвращается, поэтому тесты не должны полагаться на конкретные id.
 
 ## Условия пересмотра
-Если образ разделится на тестовый и продакшн, или если полный прогон unit-тестов станет занимать больше минуты.
+Если полный прогон unit-тестов станет занимать больше минуты (условие разделения образов `prod` и `test` закрыто: тесты исключены из `code_server:1.0` с сохранением структуры `src/**/tests/`).

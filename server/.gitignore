@@ -16,6 +16,7 @@ build*
 !.agents/
 !.agents/**
 
-# Сам .gitignore и .dockerignore тоже не игнорировать
+# Сам .gitignore, .dockerignore и шаблон .env.example тоже не игнорировать
 !.gitignore
 !.dockerignore
+!.env.example

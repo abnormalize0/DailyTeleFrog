@@ -16,7 +16,7 @@ pip install -r deployment/requirements.txt
 
 ## Конфигурация
 
-Настройки задаются через переменные окружения (в Docker и при запуске `pytest` они подхватываются из файла `.env` в корне `server/`):
+Настройки задаются через переменные окружения (в Docker и при запуске `pytest` они подхватываются из файла `.env` в корне `server/`; шаблон — `.env.example`):
 
 - `MVP_DB_URL_PRODUCTION` — SQLAlchemy DB URL для продакшн-режима.
 - `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов.
@@ -46,8 +46,8 @@ python3 start.py -t --working-directory <dir>  # перейти в <dir> пер�
 
 ```bash
 make build-os       # базовый образ (Python 3.12.3 multi-stage + прод-зависимости из requirements.txt)
-make build-code     # продакшн-образ сервера (stage prod, non-root appuser, CMD Gunicorn, без тестовых пакетов и .env)
-make build-db       # образ MySQL (8.3.0)
+make build-code     # продакшн-образ сервера (stage prod, non-root appuser, CMD Gunicorn, без тестовых пакетов, unit-тестов, start.py и .env)
+make build-db       # образ MySQL (8.4.13 LTS)
 make run            # с нуля поднять сеть, MySQL с volume mvp-mysql-data, проинициализировать схему и запустить сервер
 make init-db        # идемпотентно создать таблицы БД с нуля (без pytest)
 make stop           # остановить и удалить контейнеры server и db (данные в volume сохраняются)

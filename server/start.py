@@ -11,11 +11,11 @@ import sys
 from src.api import wsgi
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Разбирает аргументы CLI и запускает локальный dev-сервер Flask.
 
     Args:
-        None
+        argv: список аргументов CLI (по умолчанию берётся `sys.argv[1:]`).
 
     Returns:
         None
@@ -27,12 +27,13 @@ def main() -> None:
     )
     parser.add_argument("--working-directory", help="Set work directory for server")
 
-    flags = vars(parser.parse_args(sys.argv[1:]))
+    raw_args = sys.argv[1:] if argv is None else argv
+    flags = vars(parser.parse_args(raw_args))
 
     path = flags["working_directory"]
     if path:
-        if not os.path.exists(os.path.join(os.getcwd(), path)):
-            os.mkdir(path)
+        # Создаём целевую директорию вместе с отсутствующими родительскими каталогами.
+        os.makedirs(path, exist_ok=True)
         os.chdir(path)
 
     server_mode = "test" if flags["test"] else "production"

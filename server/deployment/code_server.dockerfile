@@ -1,5 +1,15 @@
+# Промежуточный слой: очищает src/ от unit-тестов и conftest.py до копирования
+# в prod-образ, чтобы тестовые файлы не попадали даже в промежуточные слои prod
+# (см. decisions/0010-unit-tests.md).
+FROM os_server:1.0 AS prod-src
+
+COPY src /app/src
+RUN find /app/src -type d -name tests -prune -exec rm -rf {} + \
+    && rm -f /app/src/conftest.py
+
 # Продакшн-образ: только код сервера поверх базового os_server:1.0 без тестовых
-# зависимостей и файла .env (секреты передаются через --env-file при docker run).
+# зависимостей, unit-тестов, dev-скрипта start.py и файла .env
+# (секреты передаются через --env-file при docker run).
 # Процессы Gunicorn работают от непривилегированного пользователя appuser;
 # без --preload, чтобы каждый воркер создавал собственный пул SQLAlchemy после fork
 # (см. decisions/0023-gunicorn-wsgi-server.md).
@@ -9,9 +19,8 @@ RUN groupadd --system appuser && useradd --system --gid appuser --home-dir /app 
 
 WORKDIR /app
 # Код принадлежит root:root и остаётся read-only для непривилегированного appuser.
-COPY src /app/src
+COPY --from=prod-src /app/src /app/src
 COPY openapi.json /app/openapi.json
-COPY start.py /app/start.py
 
 ENV PYTHONPATH=/app
 USER appuser
@@ -23,7 +32,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # --no-control-socket: Gunicorn 27+ по умолчанию создаёт control socket в
 # /app/.gunicorn/gunicorn.ctl, что падает с PermissionError при read-only /app.
-CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--no-control-socket", "src.api.wsgi:create_app()"]
+# --worker-tmp-dir /dev/shm: heartbeat-файлы воркеров пишутся в RAM, а не на
+# overlayfs диска контейнера (избегает ложных таймаутов под I/O-нагрузкой).
+CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "src.api.wsgi:create_app()"]
 
 # Тестовый образ: доустанавливает pytest/requests/python-dotenv до копирования
 # кода, чтобы кэш pip не сбрасывался при правках в src/.

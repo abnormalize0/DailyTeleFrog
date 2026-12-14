@@ -16,6 +16,7 @@ RUN apt-get update \
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
+COPY deployment/requirements-base.txt /app/requirements-base.txt
 COPY deployment/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
@@ -28,4 +29,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+# PYTHONUNBUFFERED=1: мгновенный сброс stdout/stderr в docker logs.
+# PYTHONDONTWRITEBYTECODE=1: не пытаться писать .pyc в read-only /app.
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1

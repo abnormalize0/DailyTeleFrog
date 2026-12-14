@@ -1,0 +1,7 @@
+# Pure-Python runtime-зависимости сервера, общие для Docker (requirements.txt)
+# и локального Quality Gate (requirements-dev.txt) без системной зависимости mysqlclient.
+Flask==3.1.3
+Flask-Cors==6.0.5
+SQLAlchemy==2.1.9
+pydantic==2.14.4
+gunicorn==27.0.1
