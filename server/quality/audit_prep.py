@@ -27,6 +27,8 @@ from quality_checks import (
 CACHE_PATH = SERVER_ROOT / "quality" / ".cache" / "audit_snapshot.md"
 REQUIREMENTS_ALLOWLIST = frozenset(
     {
+        # WSGI-сервер запускается как CLI-процесс (CMD в Dockerfile) и не импортируется.
+        "gunicorn",
         "mysqlclient",
         "types-requests",
         "black",
@@ -120,7 +122,11 @@ def _collect_unused_requirements() -> list[str]:
             dist_to_mods[dist.lower()].add(mod_name.lower())
 
     findings: list[str] = []
-    for req_name in ("requirements.txt", "requirements-dev.txt"):
+    for req_name in (
+        "requirements.txt",
+        "requirements-test.txt",
+        "requirements-dev.txt",
+    ):
         req_path = SERVER_ROOT / "deployment" / req_name
         if not req_path.is_file():
             continue

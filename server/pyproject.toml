@@ -108,6 +108,8 @@ forbidden_modules = [
     "src.db.article_feed",
     "src.db.auth",
     "src.db.comment",
+    "src.db.health",
+    "src.db.init_db",
     "src.db.rows",
     "src.db.user",
     "src.backend",
@@ -143,7 +145,7 @@ forbidden_modules = [
 
 [tool.vulture]
 min_confidence = 60
-ignore_decorators = ["@app.route", "@info.route", "@app.errorhandler", "@model_validator"]
+ignore_decorators = ["@app.route", "@app.errorhandler", "@model_validator"]
 ignore_names = [
     "model_config",
     "author_preview",

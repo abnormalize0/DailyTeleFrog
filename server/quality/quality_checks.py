@@ -129,7 +129,11 @@ def collect_ruff_findings(python_bin: str) -> list[Finding]:
 
 
 def collect_mypy_findings(python_bin: str) -> list[Finding]:
-    """Запускает mypy в строгом режиме и парсит ошибки.
+    """Запускает mypy в строгом режиме для `src`/`start.py` и `quality/`.
+
+    `quality/` проверяется отдельным вызовом, потому что `mypy_path = "quality"` в
+    `pyproject.toml` делает её корнем поиска модулей и совместный прогон с `src/`
+    может приводить к конфликтам имён.
 
     Args:
         python_bin: путь к интерпретатору Python.
@@ -137,30 +141,33 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
     Returns:
         Список нарушений `Finding`.
     """
-    proc = run_tool([python_bin, "-m", "mypy", "src", "start.py"])
     findings: list[Finding] = []
-    unparsed_errors: list[str] = []
-    for raw_line in proc.stdout.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        match = MYPY_LINE_RE.match(line)
-        if match:
-            raw_file, line_no, _sev, msg, code = match.groups()
-            rel_file = normalize_path(raw_file)
-            findings.append(
-                Finding(rel_file, code, f"{rel_file}:{line_no} [{code}] {msg}")
-            )
-        elif ": error:" in line or line.startswith("error:"):
-            unparsed_errors.append(line)
+    for targets in (["src", "start.py"], ["quality"]):
+        proc = run_tool([python_bin, "-m", "mypy", *targets])
+        target_findings: list[Finding] = []
+        unparsed_errors: list[str] = []
+        for raw_line in proc.stdout.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            match = MYPY_LINE_RE.match(line)
+            if match:
+                raw_file, line_no, _sev, msg, code = match.groups()
+                rel_file = normalize_path(raw_file)
+                target_findings.append(
+                    Finding(rel_file, code, f"{rel_file}:{line_no} [{code}] {msg}")
+                )
+            elif ": error:" in line or line.startswith("error:"):
+                unparsed_errors.append(line)
 
-    # Код 2 или нераспарсенная ошибка означают фатальный сбой mypy (синтаксис/конфиг).
-    if proc.returncode not in (0, 1) or unparsed_errors:
-        detail = "\n".join(unparsed_errors) or (proc.stderr or proc.stdout).strip()
-        raise RuntimeError(f"mypy failed ({proc.returncode}): {detail}")
-    if proc.returncode != 0 and not findings:
-        err = (proc.stderr or proc.stdout).strip()
-        raise RuntimeError(f"mypy failed without diagnostics: {err}")
+        # Код 2 или нераспарсенная ошибка — фатальный сбой mypy (синтаксис/конфиг).
+        if proc.returncode not in (0, 1) or unparsed_errors:
+            detail = "\n".join(unparsed_errors) or (proc.stderr or proc.stdout).strip()
+            raise RuntimeError(f"mypy failed ({proc.returncode}): {detail}")
+        if proc.returncode != 0 and not target_findings:
+            err = (proc.stderr or proc.stdout).strip()
+            raise RuntimeError(f"mypy failed without diagnostics: {err}")
+        findings.extend(target_findings)
     return findings
 
 
@@ -173,6 +180,9 @@ def collect_vulture_findings(python_bin: str) -> list[Finding]:
     Returns:
         Список находок `Finding`.
     """
+    # `quality/vulture_whitelist.py` уже лежит внутри каталога `quality`,
+    # поэтому передавать его отдельным аргументом не нужно (иначе vulture
+    # сканирует whitelist дважды).
     proc = run_tool(
         [
             python_bin,
@@ -181,7 +191,6 @@ def collect_vulture_findings(python_bin: str) -> list[Finding]:
             "src",
             "start.py",
             "quality",
-            "quality/vulture_whitelist.py",
         ]
     )
     # У vulture: 0 — чисто, 3 — найден мёртвый код, 1 — синтаксическая/входная ошибка.

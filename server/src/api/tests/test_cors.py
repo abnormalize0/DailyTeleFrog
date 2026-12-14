@@ -4,16 +4,30 @@ fail-closed поведения по умолчанию при незаданно
 списка разрешённых origin из переменной окружения.
 """
 
+from collections.abc import Generator
 import importlib
 import re
 
 from flask import Flask
 from flask_cors import CORS
+import pytest
 
 from src.api import shared
 
 # Регистрируем все маршруты API на `shared.app`.
 importlib.import_module("src.api.api")
+
+
+@pytest.fixture
+def restore_cors() -> Generator[None, None, None]:
+    """Сохраняет и восстанавливает глобальное состояние CORS после теста."""
+    saved_after = shared._cors_after_request
+    saved_cors = shared.cors
+    try:
+        yield
+    finally:
+        shared._cors_after_request = saved_after
+        shared.cors = saved_cors
 
 
 def test_parse_cors_origins_empty_and_missing() -> None:
@@ -34,8 +48,10 @@ def test_parse_cors_origins_splits_and_strips() -> None:
     ]
 
 
-def test_default_app_cors_is_fail_closed() -> None:
+def test_default_app_cors_is_fail_closed(restore_cors: None) -> None:
     """Без `CORS_ORIGINS` приложение не отдаёт `Access-Control-Allow-Origin`."""
+    del restore_cors
+    shared.configure_cors(None)
     client = shared.app.test_client()
 
     get_response = client.get("/openapi.json", headers={"Origin": "http://evil.test"})
@@ -74,8 +90,11 @@ def test_cors_allows_only_configured_origins() -> None:
     assert "Access-Control-Allow-Origin" not in dot_bypass.headers
 
 
-def test_options_preflight_works_for_all_routes_without_custom_json() -> None:
+def test_options_preflight_works_for_all_routes_without_custom_json(
+    restore_cors: None,
+) -> None:
     """`OPTIONS` на всех маршрутах отдаёт пустое тело (без legacy JSON) и CORS."""
+    del restore_cors
     route_methods: dict[str, set[str]] = {}
     for rule in shared.app.url_map.iter_rules():
         if rule.endpoint == "static":
@@ -89,24 +108,23 @@ def test_options_preflight_works_for_all_routes_without_custom_json() -> None:
 
     origin = "http://client.test"
     shared.configure_cors(origin)
-    try:
-        client = shared.app.test_client()
-        for rule_path, expected_methods in sorted(route_methods.items()):
-            url = re.sub(r"<[^>]+>", "1", rule_path)
-            for method in sorted(expected_methods):
-                response = client.options(
-                    url,
-                    headers={
-                        "Origin": origin,
-                        "Access-Control-Request-Method": method,
-                        "Access-Control-Request-Headers": "Authorization",
-                    },
-                )
-                assert response.status_code in (200, 204), (rule_path, method)
-                assert response.data == b"", (rule_path, method)
-                assert response.headers.get("Access-Control-Allow-Origin") == origin
-                assert method in response.headers.get(
-                    "Access-Control-Allow-Methods", ""
-                ), (rule_path, method, response.headers)
-    finally:
-        shared.configure_cors(None)
+    client = shared.app.test_client()
+    for rule_path, expected_methods in sorted(route_methods.items()):
+        url = re.sub(r"<[^>]+>", "1", rule_path)
+        for method in sorted(expected_methods):
+            response = client.options(
+                url,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": method,
+                    "Access-Control-Request-Headers": "Authorization",
+                },
+            )
+            assert response.status_code in (200, 204), (rule_path, method)
+            assert response.data == b"", (rule_path, method)
+            assert response.headers.get("Access-Control-Allow-Origin") == origin
+            assert method in response.headers.get("Access-Control-Allow-Methods", ""), (
+                rule_path,
+                method,
+                response.headers,
+            )

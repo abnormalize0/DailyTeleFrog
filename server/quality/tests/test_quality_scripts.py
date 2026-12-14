@@ -1020,3 +1020,80 @@ def test_src_conftest_excluded_from_prod_checks_and_cycles(
 
     suppressions = collect_suppression_findings()
     assert any(f.file == "src/conftest.py" for f in suppressions), suppressions
+
+
+def test_collect_mypy_checks_quality_dir_separately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`collect_mypy_findings` гоняет `mypy quality` отдельно и ловит ошибки."""
+    calls: list[list[str]] = []
+
+    def fake_run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        if args[-1] == "quality":
+            return subprocess.CompletedProcess(
+                args=args,
+                returncode=1,
+                stdout=(
+                    "quality/audit_prep.py:10: error: Incompatible types [assignment]\n"
+                    "Found 1 error in 1 file (checked 5 source files)\n"
+                ),
+                stderr="",
+            )
+        return subprocess.CompletedProcess(
+            args=args, returncode=0, stdout="", stderr=""
+        )
+
+    monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
+
+    findings = quality_checks.collect_mypy_findings(sys.executable)
+    assert [call[3:] for call in calls] == [["src", "start.py"], ["quality"]]
+    assert findings == [
+        Finding(
+            "quality/audit_prep.py",
+            "assignment",
+            "quality/audit_prep.py:10 [assignment] Incompatible types",
+        )
+    ]
+
+
+def test_collect_vulture_does_not_duplicate_whitelist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`collect_vulture_findings` не передаёт `vulture_whitelist.py` повторно."""
+    captured: list[list[str]] = []
+
+    def fake_run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
+        captured.append(args)
+        return subprocess.CompletedProcess(
+            args=args, returncode=0, stdout="", stderr=""
+        )
+
+    monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
+
+    assert quality_checks.collect_vulture_findings(sys.executable) == []
+    assert captured == [[sys.executable, "-m", "vulture", "src", "start.py", "quality"]]
+
+
+def test_audit_prep_checks_requirements_test_and_allows_gunicorn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`audit_prep` допускает `gunicorn` и проверяет `requirements-test.txt`."""
+    deployment = tmp_path / "deployment"
+    deployment.mkdir(parents=True)
+    (deployment / "requirements.txt").write_text("gunicorn==25.3.0\n", encoding="utf-8")
+    (deployment / "requirements-test.txt").write_text(
+        "pytest==9.2.0\nunused-test-pkg==1.0.0\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements-dev.txt").write_text("ruff==0.15.9\n", encoding="utf-8")
+
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(audit_prep, "_collect_imported_roots", lambda: set())
+
+    findings = audit_prep._collect_unused_requirements()
+    assert not any("gunicorn" in item for item in findings), findings
+    assert findings == [
+        "- `deployment/requirements-test.txt`: `unused-test-pkg` не найден в импортах"
+    ]

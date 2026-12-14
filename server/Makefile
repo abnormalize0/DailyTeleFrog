@@ -127,7 +127,7 @@ setup-dev: ## Создать локальное .venv и установить de
 	.venv/bin/pip install -r deployment/requirements-dev.txt
 
 .PHONY: verify
-verify: ## Запустить детерминированный Quality Gate (guard, black, ruff, mypy, import-linter, vulture, лимиты).
+verify: ## Запустить детерминированный Quality Gate (guard, black, ruff, mypy, import-linter, vulture, циклы, тесты маршрутов).
 	./quality/verify.sh
 
 .PHONY: openapi

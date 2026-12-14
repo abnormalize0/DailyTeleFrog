@@ -9,6 +9,7 @@ from collections.abc import Generator
 from types import ModuleType
 
 import pytest
+from sqlalchemy import Engine
 from sqlalchemy.exc import ArgumentError
 
 from src.api import shared
@@ -16,11 +17,16 @@ from src.api import shared
 
 @pytest.fixture
 def api_shared() -> Generator[ModuleType, None, None]:
-    """Изолирует тесты от глобального Engine, созданного другими тестами."""
+    """Изолирует тесты от глобального Engine и освобождает созданный тестом пул."""
     saved = shared._engine
     shared._engine = None
-    yield shared
-    shared._engine = saved
+    try:
+        yield shared
+    finally:
+        created: Engine | None = shared._engine
+        shared._engine = saved
+        if created is not None and created is not saved:
+            created.dispose()
 
 
 def test_get_session_without_init_db_fails(api_shared: ModuleType) -> None:
@@ -29,7 +35,8 @@ def test_get_session_without_init_db_fails(api_shared: ModuleType) -> None:
     assert api_shared._engine is None
 
 
-def test_init_db_sets_pool_options(api_shared: ModuleType) -> None:
+def test_init_db_sets_pool_options(api_shared: ModuleType, db_engine: Engine) -> None:
+    del db_engine
     api_shared.init_db(os.environ["MVP_DB_URL_TEST"])
 
     engine = api_shared._engine
@@ -39,7 +46,10 @@ def test_init_db_sets_pool_options(api_shared: ModuleType) -> None:
     assert engine.dialect._on_connect_isolation_level == "READ COMMITTED"
 
 
-def test_get_session_reuses_engine_from_init_db(api_shared: ModuleType) -> None:
+def test_get_session_reuses_engine_from_init_db(
+    api_shared: ModuleType, db_engine: Engine
+) -> None:
+    del db_engine
     api_shared.init_db(os.environ["MVP_DB_URL_TEST"])
     engine = api_shared._engine
 
@@ -54,9 +64,12 @@ def test_init_db_rejects_invalid_url(api_shared: ModuleType) -> None:
     assert api_shared._engine is None
 
 
-def test_init_db_sets_connect_timeout(api_shared: ModuleType) -> None:
+def test_init_db_sets_connect_timeout(
+    api_shared: ModuleType, db_engine: Engine
+) -> None:
     import inspect
 
+    del db_engine
     api_shared.init_db(os.environ["MVP_DB_URL_TEST"])
 
     engine = api_shared._engine

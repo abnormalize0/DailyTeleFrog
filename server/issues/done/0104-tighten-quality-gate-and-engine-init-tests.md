@@ -24,3 +24,18 @@ date: 2026-12-11
 - В `pyproject.toml` обновлены `import-linter` (`src.db.health`, `src.db.init_db`) и убран `@info.route`; в `audit_prep.py` добавлен `gunicorn` в allowlist и включён `requirements-test.txt`; убрано двойное сканирование whitelist и устаревшее упоминание «лимитов» в `Makefile`.
 - В `test_engine_init.py` исправлена утечка `Engine` и зависимость от `.env`; поправлены таймауты в `test_health.py`/`test_openapi.py` и восстановление CORS в `test_cors.py`.
 - `make verify` (с согласованными белыми списками) и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0104-tighten-quality-gate-and-engine-init-tests`
+- **Что сделано:**
+  - В `quality/quality_checks.py` добавлен отдельный прогон `mypy quality` в `collect_mypy_findings` и убран дублирующий аргумент `quality/vulture_whitelist.py` в `collect_vulture_findings`.
+  - В `pyproject.toml` добавлены `src.db.health` и `src.db.init_db` в `forbidden_modules` контракта `import-linter` для `src.db.scheme` и удалён `@info.route` из `[tool.vulture].ignore_decorators`.
+  - В `quality/audit_prep.py` добавлен `gunicorn` в `REQUIREMENTS_ALLOWLIST` и включён `deployment/requirements-test.txt` в `_collect_unused_requirements`; в `Makefile` обновлено описание цели `verify` (убрано устаревшее упоминание «лимиты»).
+  - В `quality/tests/test_quality_scripts.py` добавлены 3 юнит-теста на новый прогон `mypy quality`, отсутствие дубля whitelist в `vulture` и проверку `requirements-test.txt` / `gunicorn`.
+  - В `src/api/tests/test_engine_init.py` фикстура `api_shared` освобождает созданный тестом `Engine` через `.dispose()` в `finally`, а тесты с `MVP_DB_URL_TEST` запрашивают фикстуру `db_engine`.
+  - В `src/api/tests/test_cors.py` добавлена фикстура `restore_cors` для восстановления прежнего состояния CORS (`_cors_after_request` и `cors`), а `test_default_app_cors_is_fail_closed` явно выставляет `configure_cors(None)` на время теста.
+  - В `tests/routes/test_health.py` и `tests/routes/test_openapi.py` хардкод `timeout=5` заменён на `REQUEST_TIMEOUT_S`.
+- **Причины и решения:**
+  - `mypy quality` запускается отдельным вызовом, так как `mypy_path = "quality"` в `pyproject.toml` делает `quality/` корнем поиска модулей и совместный прогон с `src/` может конфликтовать по именам.
+  - В `test_engine_init.py` аннотация `created: Engine | None = shared._engine` в `finally` нужна, чтобы `mypy` с `warn_unreachable = true` не считал ветку `.dispose()` недостижимой после предварительного присваивания `shared._engine = None` до `yield`.
+  - Фикстура `db_engine` подключена только к тестам, которым нужен `MVP_DB_URL_TEST`, чтобы тесты без БД (`test_get_session_without_init_db_fails`, `test_init_db_rejects_invalid_url`) не инициировали подключение к MySQL.
