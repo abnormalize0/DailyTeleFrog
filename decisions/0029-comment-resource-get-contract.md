@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, comments]
 files: [server/src/api/routes/comments_item.py, server/src/api/routes/comments_data.py, server/src/api/routes/__init__.py, server/src/api/schemas/comments.py, server/src/api/schemas/__init__.py, server/src/db/comment.py, server/openapi.json]
 date: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -34,7 +34,7 @@ supersedes:
 ## Почему
 - Восстанавливает REST-инвариант ([0004](0004-rest-api.md)): URL из `Location: /comments/{id}` напрямую читает созданный ресурс.
 - Выравнивает структуру API со статьями (`/{resource}/{id}` и `/{resource}/{id}/data`).
-- Сохраняет чистую, однозначную схему ответа каждого эндпоинта в OpenAPI ([0020](0020-contract-first-openapi.md)) без полиморфного поведения одного URL в зависимости от наличия query-параметра.
+- Сохраняет чистую, однозначную схему ответа каждого эндпоинта в OpenAPI ([0025](0025-native-pydantic-and-drop-options-schema.md)) без полиморфного поведения одного URL в зависимости от наличия query-параметра.
 
 ## Варианты
 

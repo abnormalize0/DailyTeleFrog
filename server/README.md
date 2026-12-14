@@ -79,7 +79,7 @@ make verify                # запустить полный Quality Gate (guard
 
 ## Контракт API и OpenAPI
 
-API-методы используют подход Contract-First на базе Pydantic v2 ([decisions/0020-contract-first-openapi.md](decisions/0020-contract-first-openapi.md)):
+API-методы используют подход Contract-First на базе Pydantic v2 ([decisions/0025-native-pydantic-and-drop-options-schema.md](decisions/0025-native-pydantic-and-drop-options-schema.md)):
 
 - Типизированные схемы запросов и ответов описаны в `src/api/schemas/`, контракты маршрутов — в `src/api/registry.py`.
 - Машиночитаемая спецификация OpenAPI 3.1.0 хранится в `openapi.json` и отдаётся по `GET /openapi.json`.

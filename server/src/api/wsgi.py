@@ -11,8 +11,8 @@ from flask import Flask
 from .. import log
 from . import api, shared
 
-# Явный реэкспорт `api` сохраняет side-effect импорт регистрации маршрутов и
-# `OPTIONS` видимым для статических проверок без директив подавления.
+# Явный реэкспорт `api` сохраняет side-effect импорт регистрации маршрутов
+# видимым для статических проверок без директив подавления.
 __all__ = ["api", "create_app"]
 
 _SERVER_MODE_ENV_VARS: dict[str, str] = {

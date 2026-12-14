@@ -32,3 +32,12 @@ date: 2026-12-11
 - Скиллы `.agents/skills/` и корневые `.md` (`AGENTS.md`, `ARCH_INVARIANTS.md`, `README.md`, `docs/dev-commands.md`) полностью соответствуют текущему коду и `pyproject.toml`.
 - Устаревшие комментарии в `src/` и `issues/0005-article-drafts.md` синхронизированы.
 - `make verify` (с согласованным `ALLOW_PROTECTED_PATHS`) проходит.
+
+## Итог
+- **Ветка:** `issue-0098-sync-adrs-docs-and-skills-after-audit`
+- **Что сделано:**
+  - Заменены все активные ссылки на `superseded 0020` на `0025` (`ARCH_INVARIANTS.md`, `README.md`, `decisions/0003`, `0004`, `0007`, `0011`, `0029`).
+  - Устранены противоречия в ADR `0002`, `0004`, `0007`, `0008`, `0011`, `0023`–`0025`, `0029` (убраны ссылки на удалённые `api_info.py`, `field_meta`, `_validate_single_field`, кастомные `OPTIONS`, `Makefile::RUN_SERVER`, устаревшее объяснение `IS NULL`, добавлены `503 ServiceUnavailable`, `x-no-edge-whitespace` и ссылки на `0005`/`0027`/`0028`/`0029`).
+  - Синхронизированы `AGENTS.md`, `ARCH_INVARIANTS.md`, `README.md`, `docs/dev-commands.md`, `issues/0005-article-drafts.md` и 5 скиллов `.agents/skills/` (`dailytelefrog-backend`, `dailytelefrog-db-schema`, `dailytelefrog-decisions`, `dailytelefrog-new-api-method`, `dailytelefrog-self-review`).
+  - Обновлены устаревшие комментарии в `src/db/scheme/{article,article_tag,base}.py`, `src/db/article.py`, `src/api/{api,registry,wsgi}.py`, `src/api/routes/articles_item.py` и `tests/helpers.py`.
+- **Причины и решения:** документация, ADR и скиллы отстали от кода после серии рефакторингов `0082`–`0097` (переход на нативный Pydantic v2 и отказ от legacy `OPTIONS`, `feed_get`, единые таблицы реакций, `CMD` Gunicorn, `x-no-edge-whitespace`). Все правки ADR выполнены с сохранением истории решений по правилам `dailytelefrog-decisions`. Исполняемый код и контракты не менялись.

@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend]
 areas: [api, auth]
-files: [server/src/api/shared.py, server/src/backend.py, server/src/db/article.py, server/src/db/comment.py]
+files: [server/src/api/shared.py, server/src/backend.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/comment.py]
 date: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -21,10 +21,10 @@ supersedes:
 Анонимный вызывающий обозначался строкой `"unlogged_user"` (упомянута в решении 0003). Эта строка была обычным допустимым username: такой аккаунт регистрировался, но войти в него было нельзя, а личные фильтры ленты для него не сработали бы.
 
 ## Решение
-`shared.optional_auth` возвращает `(None, None)`, если заголовка `Authorization` нет. `article.pages_get` проверяет `username is not None`. Функции, которые принимают анонимного вызывающего, объявляют `username: str | None`. `shared.check_not_unlogged` удалена, имя `unlogged_user` стало обычным.
+`shared.optional_auth` возвращает `(None, None)`, если заголовка `Authorization` нет. `article.feed_get` *(ранее `article.pages_get`)* проверяет `username is not None`. Функции, которые принимают анонимного вызывающего, объявляют `username: str | None`. `shared.check_not_unlogged` удалена, имя `unlogged_user` стало обычным.
 
 ## Почему
-`None` нельзя получить из тела запроса как username, поэтому конфликт с именем пользователя невозможен в принципе, и отдельных запретов не нужно. Запросы `username == None` дают `IS NULL` и не находят строк, поэтому `is_liked` и `is_disliked` для анонима возвращают `False` без отдельной ветки.
+`None` нельзя получить из тела запроса как username, поэтому конфликт с именем пользователя невозможен в принципе, и отдельных запретов не нужно. Функции вроде `is_liked` и `is_disliked` при `username is None` сразу возвращают `False` без обращения к БД.
 
 ## Варианты
 

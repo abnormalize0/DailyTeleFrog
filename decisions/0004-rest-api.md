@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend, frontend]
 areas: [api, tests]
-files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/schemas/, server/src/api/decorators.py, server/src/api/routes/, server/src/api/api_info.py, server/openapi.json, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
+files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/schemas/, server/src/api/decorators.py, server/src/api/routes/, server/openapi.json, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes: 0001
 ---
@@ -17,12 +17,12 @@ supersedes: 0001
 Единственная действующая запись про базовое устройство API-методов. Заменяет [0001](0001-api-method-conventions.md) целиком: правила структуры из неё перенесены сюда, чтобы всё про API лежало в одном месте.
 
 > [!NOTE]
-> Коды валидации `400` vs `422` и формат `errors` (`pointer`/`detail`) уточнены в [0011](0011-validation-422-and-pointer-detail.md). Валидация, схемы и автогенерация `OPTIONS`/`openapi.json` переведены на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`, `src/api/registry.py`) в [0020](0020-contract-first-openapi.md). Подписки и блокировки вынесены из `PATCH /users/me` в отдельные REST-эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md).
+> Коды валидации `400` vs `422` и формат `errors` (`pointer`/`detail`) уточнены в [0011](0011-validation-422-and-pointer-detail.md). Валидация, нативные схемы и автогенерация `openapi.json` переведены на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`, `src/api/registry.py`), а кастомные схемы в `OPTIONS` удалены в [0025](0025-native-pydantic-and-drop-options-schema.md). Подписки и блокировки вынесены из `PATCH /users/me` в отдельные REST-эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md), `GET /health` и `503 ServiceUnavailable` добавлены в [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md), курсорная пагинация `GET /articles` — в [0028](0028-articles-feed-filters-and-cursor-pagination.md), а разделение `GET /comments/{id}` и `GET /comments/{id}/data` — в [0029](0029-comment-resource-get-contract.md).
 
 ## Правило для агента
 
 ### Структура и инварианты метода
-1. Один файл на путь в `server/src/api/routes/`. Общие хелперы и `app` лежат в `server/src/api/shared.py`, `api.py` собирает маршруты и регистрирует `OPTIONS`, а точка входа WSGI/запуска вынесена в `server/src/api/wsgi.py` (`create_app`) и `server/start.py` (см. [0023](0023-gunicorn-wsgi-server.md)).
+1. Один файл на путь в `server/src/api/routes/`. Общие хелперы и `app` лежат в `server/src/api/shared.py`, `api.py` собирает маршруты (а `OPTIONS` обслуживается стандартным CORS preflight Flask + `flask-cors`, см. [0025](0025-native-pydantic-and-drop-options-schema.md)), а точка входа WSGI/запуска вынесена в `server/src/api/wsgi.py` (`create_app`) и `server/start.py` (см. [0023](0023-gunicorn-wsgi-server.md)).
 2. На каждый `api_<путь>_<глагол>` есть отдельный e2e-тест `test_<путь>_<глагол>` в `server/tests/routes/test_<путь>.py`.
 3. У метода есть подробный докстринг: Принимает, Отдает, Ошибки, Контракт.
 4. Метод атомарен: `session.rollback()` при ошибке и `session.commit()` при успехе внутри `with get_session() as session:`.
@@ -42,14 +42,14 @@ supersedes: 0001
 
 | Было | Стало | Успешный ответ |
 |---|---|---|
-| `GET /pages` | `GET /articles?indexes=0&...` | 200 |
+| `GET /pages` | `GET /articles?indexes=0&...` *(переведено на `limit`/`cursor` в [0028](0028-articles-feed-filters-and-cursor-pagination.md))* | 200 |
 | `POST /article` | `POST /articles` | 201, `Location` |
 | `GET /article` | `GET /articles/{id}` | 200 |
 | `GET /article/data` | `GET /articles/{id}/data?requested_data=...` | 200 |
 | `POST /article/like` | `PUT` и `DELETE /articles/{id}/like` | 204 |
 | `POST /article/dislike` | `PUT` и `DELETE /articles/{id}/dislike` | 204 |
 | `POST /article/comment` | `POST /articles/{id}/comments` | 201, `Location` |
-| `GET /article/comment/data` | `GET /comments/{id}?requested_data=...` | 200 |
+| `GET /article/comment/data` | `GET /comments/{id}?requested_data=...` *(разделено на `GET /comments/{id}` и `GET /comments/{id}/data?requested_data=...` в [0029](0029-comment-resource-get-contract.md))* | 200 |
 | `POST /article/comment/like` | `PUT` и `DELETE /comments/{id}/like` | 204 |
 | `POST /article/comment/dislike` | `PUT` и `DELETE /comments/{id}/dislike` | 204 |
 | `POST /users` | `POST /users` | 201 |
@@ -75,6 +75,7 @@ supersedes: 0001
 | `Forbidden` | `/errors/forbidden` | 403 | Реакция на свой объект, подписка на себя или блокировка себя, неверный текущий пароль при смене |
 | `NotFound` | `/errors/not-found` | 404 | Нет объекта из URL |
 | `Conflict` | `/errors/conflict` | 409 | Занят username или email |
+| `ServiceUnavailable` | `/errors/service-unavailable` | 503 | Недоступность БД на `GET /health` *(добавлено в [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md))* |
 | `UnexpectedError` | `/errors/internal-error` | 500 | Необработанное исключение |
 
 Ошибки самого Flask (нет такого пути, метод не разрешён) отдаются тем же форматом с `type: about:blank`.
@@ -85,8 +86,8 @@ supersedes: 0001
 - **Один `ErrorType` на код и `type`:** два разных источника разошлись бы.
 - **Два вида 401:** на `invalid-token` клиент обновляет токены через `/auth/refresh`, а неверный пароль так не исправить. По той же причине неверный текущий пароль при смене даёт 403: токен в этом случае валиден.
 - **`/errors/not-found` один на все сущности:** какая именно сущность не найдена, ясно из URL запроса. Отдельные виды не дали бы клиенту новой информации.
-- **400 на ссылку внутри тела** (неверный `root` у комментария, несуществующий пользователь в подписках): URL при этом существует, ошибочно только содержимое запроса.
-- **Пределы длины живут в схеме параметров** (`Field(max_length=...)` и `field_meta(...)` в Pydantic-схемах `src/api/schemas/`, см. [0020](0020-contract-first-openapi.md)): значение длиннее колонки иначе дошло бы до MySQL и вернулось как 500. Предел `String(n)` берётся прямо из колонки, а не дублируется числом. Клиент видит пределы в `openapi.json` и автогенерируемых ответах `OPTIONS`.
+- **422 на ссылку внутри тела** *(изначально 400 до [0011](0011-validation-422-and-pointer-detail.md))* (неверный `parent` у комментария; подписки и блокировки вынесены в отдельные эндпоинты с `404` в [0024](0024-subscriptions-and-blacklists-rest-api.md)): URL при этом существует, ошибочно только содержимое запроса.
+- **Пределы длины живут в схеме параметров** (`Field(max_length=...)` в нативных Pydantic-схемах `src/api/schemas/`, см. [0025](0025-native-pydantic-and-drop-options-schema.md)): значение длиннее колонки иначе дошло бы до MySQL и вернулось как 500. Предел `String(n)` берётся прямо из колонки, а не дублируется числом. Клиент видит пределы в `openapi.json` (`GET /openapi.json`).
 - **Одинаковые теги статьи запрещены и дают 422** (изначально 400 до [0011](0011-validation-422-and-pointer-detail.md)): их определяет первичный ключ `article_tags`, а не сравнение в Python, потому что правило сравнения (например, без учёта регистра) задаёт БД.
 - **Повторное применение того же состояния не считается ошибкой:** `PATCH /users/me` и идемпотентные `PUT`/`DELETE` подписок и блокировок ([0024](0024-subscriptions-and-blacklists-rest-api.md)) описывают нужное состояние, и оно уже достигнуто.
 

@@ -7,20 +7,20 @@ scope: [backend, frontend]
 areas: [api, articles, comments, users, tests]
 files: [server/src/request_status.py, server/src/api/errors.py, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/schemas/, server/src/api/routes/, server/src/db/, server/tests/helpers.py]
 date: 2026-11-24
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
 
 # 0011. Разделение 400 и 422, единый формат errors (pointer/detail) и декларативные перечисления
 
-Уточняет и обновляет таблицу ошибок и формат поля `errors` из [0004](0004-rest-api.md). В [0020](0020-contract-first-openapi.md) сама валидация перенесена на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`) с полным сохранением контракта `400`/`422` и `pointer`/`detail`.
+Уточняет и обновляет таблицу ошибок и формат поля `errors` из [0004](0004-rest-api.md). В [0025](0025-native-pydantic-and-drop-options-schema.md) сама валидация переведена на нативный Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`) с полным сохранением контракта `400`/`422` и `pointer`/`detail`.
 
 ## Правило для агента
 - Синтаксически некорректное JSON-тело (битый JSON, не-объект, пустое тело, неверный `Content-Type`) возвращает `400 /errors/bad-request` (`ErrorType.BadRequest`) **без** `errors`.
 - Любая семантическая ошибка валидации параметров или значений (включая императивные проверки в роутах и `src/db/`) возвращает `422 /errors/validation` (`ErrorType.InvalidParameters`) с непустым массивом `errors: [{"pointer", "detail"}]`.
 - Формат `pointer`: `"/<имя>"` для параметров body и query; `""` для ошибки уровня всего запроса.
-- Список допустимых значений скалярного поля задаётся через `field_meta(allowed=[...])` в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не ручной проверкой в роуте.
+- Список допустимых значений скалярного поля задаётся через `Literal[...]` или `Enum` в Pydantic-схеме `src/api/schemas/` (см. [0025](0025-native-pydantic-and-drop-options-schema.md)), а не ручной проверкой в роуте.
 
 ## Контекст
 После перехода на Problem Details ([0004](0004-rest-api.md)) в API оставались три расхождения:
@@ -48,7 +48,7 @@ supersedes:
 - Изначально `shared.check_structure` поддерживала `"allowed": [...]` для скалярных полей (`detail`: `"must be one of {allowed}"`), а `sort_column` и `sort_direction` были перенесены в `api_info.articles_get`.
 
 > [!NOTE]
-> **Актуализация после [0020](0020-contract-first-openapi.md) и задачи `server/issues/done/0076-remove-legacy-api-validation-layer.md`:** функции `shared.read_body`, `shared.check_structure` и ручной `api_info.articles_get` удалены. Проверка JSON-объекта (`400`) и скалярного перечисления `allowed` (`422`) выполняется в `src/api/validation.py` (`parse_body`, `parse_query`, `_validate_single_field`) поверх Pydantic-схем в `src/api/schemas/` (например, `ArticlesGetQuery` в `src/api/schemas/articles.py`), а `OPTIONS` и `openapi.json` генерируются автоматически.
+> **Актуализация после [0025](0025-native-pydantic-and-drop-options-schema.md) и задачи `server/issues/done/0076-remove-legacy-api-validation-layer.md`:** функции `shared.read_body`, `shared.check_structure`, `api_info.py` и `field_meta` удалены. Проверка JSON-объекта (`400`) и скалярных перечислений `Literal`/`Enum` (`422`) выполняется нативно через Pydantic v2 в `src/api/validation.py` (`parse_body`, `parse_query`) поверх схем в `src/api/schemas/` (например, `ArticlesGetQuery` в `src/api/schemas/articles.py`), а `openapi.json` генерируется автоматически (кастомные схемы в `OPTIONS` удалены).
 
 ## Почему
 - **400 vs 422 по RFC 9110:** клиент отличает синтаксически битый запрос от ошибок заполнения полей по HTTP-коду, не разбирая текст `detail`.
@@ -59,5 +59,5 @@ supersedes:
 Изменения, которые нужно учесть на стороне клиента:
 - Ошибки валидации теперь приходят с HTTP-кодом **422** (а не 400); код **400** (`/errors/bad-request`) означает битый JSON / не-объект / неверный `Content-Type`.
 - В массиве `errors` ключи заменены с `name`/`reason` на **`pointer`/`detail`** (например `{"pointer": "/title", "detail": "is required"}`); массив `errors` теперь присутствует в **каждом** ответе `422 /errors/validation`.
-- `OPTIONS /articles` теперь содержит поле `allowed` для `sort_column` и `sort_direction`.
+- Допустимые значения `sort_column` и `sort_direction` отражены в схеме `GET /articles` *(изначально в `OPTIONS /articles`, после [0025](0025-native-pydantic-and-drop-options-schema.md) — в `openapi.json` как `enum`)*.
 - `PATCH /users/me` с невалидным JSON-телом или неверным `Content-Type` возвращает `400` вместо прежнего молчаливого `204`/`401`.

@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/schemas/, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/openapi.py, server/src/api/api.py, server/openapi.json, server/src/api/tests/test_native_pydantic_validation.py, server/src/api/tests/test_openapi.py, server/src/api/tests/test_cors.py, server/src/api/tests/test_shared.py, server/tests/helpers.py, server/tests/routes/test_cors.py]
 date: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes: 0020
 ---
@@ -18,7 +18,7 @@ supersedes: 0020
 
 ## Правило для агента
 - Каждый API-метод описывает входные параметры и ответы нативными моделями Pydantic v2 (`src/api/schemas/`): ограничения задаются через `Field(min_length=..., max_length=..., pattern=..., ge=...)`, `Literal`/`Enum`, `Annotated` + `BeforeValidator`/`AfterValidator`, без `field_meta` и параллельного валидатора.
-- Доменные правила без прямого аналога в JSON Schema 2020-12 (`max_bytes`, `not_blank`) документируются в OpenAPI стандартными расширениями `x-max-bytes` и `x-not-blank`; legacy-ключи (`allowed`, `structure`, `item_*`, `pattern_reason`, `max_items`) в `openapi.json` запрещены.
+- Доменные правила без прямого аналога в JSON Schema 2020-12 (`max_bytes`, `not_blank`, `no_edge_whitespace`) документируются в OpenAPI стандартными расширениями `x-max-bytes`, `x-not-blank` и `x-no-edge-whitespace`; legacy-ключи (`allowed`, `structure`, `item_*`, `pattern_reason`, `max_items`) в `openapi.json` запрещены.
 - JSON-тело и query-строка парсятся нативно (`strict=True`, `extra="forbid"`, запрет явного `null`, NUL/суррогатов, `NaN`/`Infinity` и глубины > `MAX_JSON_DEPTH`); `ValidationError` переводится в RFC 9457 (`400 /errors/bad-request`, `422 /errors/validation` с `errors: [{"pointer", "detail"}]`).
 - Единственный машиночитаемый источник контрактов — `server/openapi.json` (`make openapi`) и `GET /openapi.json`. HTTP `OPTIONS` используется только для стандартного CORS preflight (Flask + `flask-cors`, пустое тело, без кастомного JSON).
 
@@ -34,13 +34,13 @@ supersedes: 0020
    - удалена утилита `field_meta`;
    - перечисления выражены через `Literal` / `Enum`, лимиты списков — через `Field(max_length=...)` и `list[Annotated[int, Field(ge=0)]]`, паттерны — через `Field(pattern=...)` с якорями `^...$`;
    - общие инварианты (запрет явного `null`, NUL/суррогатов, `NaN`/`Infinity`, глубины > `MAX_JSON_DEPTH`, строгое приведение `Enum` в `strict=True`) вынесены в базовый `_StrictInputModel`;
-   - `not_blank`, `max_bytes` и однократная JSON-сериализация `dict`-полей (`body`/`preview` → `SerializedJson`) реализованы через `BeforeValidator`/`AfterValidator` + `ValidationInfo.context`, поэтому прямой `Model.model_validate(...)` применяет все правила.
+   - `not_blank`, `no_edge_whitespace`, `max_bytes` и однократная JSON-сериализация `dict`-полей (`body`/`preview` → `SerializedJson`) реализованы через `BeforeValidator`/`AfterValidator` + `ValidationInfo.context`, поэтому прямой `Model.model_validate(...)` применяет все правила.
 3. **Тонкий маппер ошибок (`src/api/validation.py`):**
    - `validation.py` вызывает `model_cls.model_validate(...)` и переводит `pydantic.ValidationError` в RFC 9457 `[{"pointer", "detail"}]` с сохранением прежних человекочитаемых текстов (включая `PATTERN_REASONS`) и поддержкой вложенных моделей (RFC 6901 JSON Pointer `/block/text`, `/blocks/1/text`), `Enum` и `Literal`;
    - для элементов плоских списков примитивов (`tags`, `indexes`, `requested_data`) сохранён совместимый `pointer` уровня поля (`/tags`, `/indexes`, `/requested_data`).
 4. **Чистый OpenAPI 3.1 (`server/openapi.json`):**
    - legacy-ключи `OPTIONS` полностью удалены;
-   - `max_bytes` и `not_blank` отражены стандартными OpenAPI-расширениями `x-max-bytes` и `x-not-blank`;
+   - `max_bytes`, `not_blank` и `no_edge_whitespace` отражены стандартными OpenAPI-расширениями `x-max-bytes`, `x-not-blank` и `x-no-edge-whitespace`;
    - e2e-хелпер `tests/helpers.py::check_endpoint_structure` переведён с `OPTIONS` на `GET /openapi.json`.
 
 ## Почему

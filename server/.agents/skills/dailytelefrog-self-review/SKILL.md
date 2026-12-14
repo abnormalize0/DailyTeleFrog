@@ -43,7 +43,7 @@ git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/*
 - `Model: "pro"`;
 - `Role: "Pragmatic Diff Reviewer"`.
 
-**Изоляция входа:** передавай **только** (а) исходную постановку задачи, (б) полный `git status --short` + сырой diff с исключениями и список новых кодовых файлов, (в) пути к `server/ARCH_INVARIANTS.md` и `server/src/db/scheme/base.py`. Запрещено передавать рассуждения/саммари автора или подсказки по ADR.
+**Изоляция входа:** передавай **только** (а) исходную постановку задачи, (б) полный `git status --short` + сырой diff с исключениями и список новых кодовых файлов, (в) пути к `server/ARCH_INVARIANTS.md`, `server/decisions/0019-accepted-risks-and-open-backlog.md` и `server/src/db/scheme/base.py`. Запрещено передавать рассуждения/саммари автора или подсказки по ADR.
 
 ### Шаблон промпта для субагента-ревьюера
 

@@ -63,10 +63,10 @@ def api_articles_like_put(article_id: int):
 
 Метод следует классическому REST (см. `dailytelefrog-backend`, раздел «Формат API»):
 - идентификатор ресурса в пути, параметры GET в query-строке, данные POST/PUT/PATCH в JSON-теле;
-- HTTP-код задаётся `ErrorType`: 400 `BadRequest`, 422 `InvalidParameters` (с обязательным `errors: [{"pointer", "detail"}]`), 401 `InvalidToken` и `InvalidCredentials`, 403 `Forbidden`, 404 `NotFound`, 409 `Conflict`, 500 `UnexpectedError`;
+- HTTP-код задаётся `ErrorType`: 400 `BadRequest`, 422 `InvalidParameters` (с обязательным `errors: [{"pointer", "detail"}]`), 401 `InvalidToken` и `InvalidCredentials`, 403 `Forbidden`, 404 `NotFound`, 409 `Conflict`, 500 `UnexpectedError`, 503 `ServiceUnavailable`;
 - PUT и DELETE идемпотентны: повторный вызов даёт тот же результат и ту же успешную реакцию;
-- каждое значение, которое попадает в БД, имеет предел в Pydantic-схеме (`src/api/schemas/`): `max_length` для `String(n)` (берётся из колонки `db/scheme`), `max_bytes` для `Text`, `item_type` и `item_max_length` для списков. Иначе длинное значение вернётся как 500;
-- содержимое, которое не может быть пустым, помечается `not_blank` или `item_not_blank`, а поля с форматом получают `min_length` и `pattern` с `pattern_reason` (см. `decisions/0007-input-rules.md`). Новые поля учётной записи используют общие константы правил из `src/api/schemas/base.py`, чтобы PATCH и регистрация проверяли одно и то же.
+- каждое значение, которое попадает в БД, имеет предел в нативной Pydantic-схеме (`src/api/schemas/`, см. `decisions/0025-native-pydantic-and-drop-options-schema.md`): `Field(max_length=...)` для `String(n)` (берётся из колонки `db/scheme`) и списков, `Annotated[..., Field(max_length=...)]` для элементов списков, `x-max-bytes` (`TEXT_MAX_BYTES` / `ARTICLE_BODY_MAX_BYTES`) для `Text`/`MediumText`. Иначе длинное значение вернётся как 500;
+- содержимое, которое не может быть пустым или содержать крайние пробелы, проверяется валидаторами из `src/api/schemas/base.py` (`x-not-blank`, `x-no-edge-whitespace`, например `make_not_blank_validator`, `TagItem`, `TagScalar`, `TagFilterItem`), а поля с форматом получают `Field(min_length=..., pattern=...)` (человекочитаемые причины паттернов регистрируются в `PATTERN_REASONS` в `src/api/schemas/base.py`, см. `decisions/0007-input-rules.md`). Новые поля учётной записи используют общие константы правил из `src/api/schemas/base.py`, чтобы PATCH и регистрация проверяли одно и то же.
 
 ## 7. Докстринг метода
 

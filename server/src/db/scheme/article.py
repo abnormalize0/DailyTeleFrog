@@ -23,7 +23,7 @@ class Article(Base):
     title: Mapped[str] = mapped_column(String(512))
 
     # Мс с 1970 года — единый формат времени по проекту; используется для
-    # сортировки и границ дат ленты (article.py::pages_get). Отдельный
+    # сортировки и границ дат ленты (article.py::feed_get). Отдельный
     # одиночный индекс на колонку не нужен: все запросы ленты фильтруют по
     # is_deleted = FALSE и обслуживаются составным индексом
     # ix_articles_is_deleted_creation_date_id (см. __table_args__ и
@@ -57,7 +57,7 @@ class Article(Base):
 
     __table_args__ = (
         # Покрывает ленту по умолчанию (`WHERE is_deleted = FALSE ORDER BY
-        # creation_date DESC, id DESC` и диапазон дат в `article.pages_get`)
+        # creation_date DESC, id DESC` и диапазон дат в `article.feed_get`)
         # без filesort (см. decisions/0002-db-write-pattern-and-indexes.md).
         Index(
             "ix_articles_is_deleted_creation_date_id",

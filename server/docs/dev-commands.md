@@ -8,7 +8,7 @@ source venv/bin/activate
 pip install -r deployment/requirements.txt
 ```
 
-Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). Схема БД через `start.py` не создаётся — для первичной инициализации используйте `python3 -m src.db.init_db` (`make init-db` / `make run` в Docker; тестовый набор пересоздаёт её сам).
+Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL), `CORS_ORIGINS` (список разрешённых origin через запятую; если не задан, CORS закрыт fail-closed) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). При локальном запуске вне Docker переменные из `.env` нужно предварительно экспортировать в shell (например, `set -a; source .env; set +a`). Схема БД через `start.py` не создаётся — для первичной инициализации используйте `python3 -m src.db.init_db` (`make init-db` / `make run` в Docker; тестовый набор пересоздаёт её сам).
 
 ```bash
 # Продакшн-запуск через Gunicorn (без --preload; см. decisions/0023-gunicorn-wsgi-server.md)

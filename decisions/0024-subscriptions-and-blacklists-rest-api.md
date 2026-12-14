@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, users, subscriptions]
 files: [server/src/db/scheme/article_tag.py, server/src/db/scheme/tag_relation.py, server/src/db/user.py, server/src/backend.py, server/src/api/schemas/users.py, server/src/api/schemas/tags.py, server/src/api/routes/users_me.py, server/src/api/routes/users_subscription.py, server/src/api/routes/users_blacklist.py, server/src/api/routes/tags_subscription.py, server/src/api/routes/tags_blacklist.py, server/openapi.json]
 date: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -16,7 +16,7 @@ supersedes:
 
 ## Правило для агента
 - Управление подписками и блокировками пользователей выполняется через `PUT`/`DELETE /users/<username>/subscription` и `PUT`/`DELETE /users/<username>/blacklist`.
-- Управление подписками и блокировками тегов выполняется через `PUT`/`DELETE /tags/subscription?tag=<tag>` и `PUT`/`DELETE /tags/blacklist?tag=<tag>` (`tag` — непустая строка до 64 символов без управляющих символов).
+- Управление подписками и блокировками тегов выполняется через `PUT`/`DELETE /tags/subscription?tag=<tag>` и `PUT`/`DELETE /tags/blacklist?tag=<tag>` (`tag` — непустая строка до 64 символов без управляющих символов и без ведущих/хвостовых пробельных или невидимых символов, см. [0007](0007-input-rules.md)).
 - `PATCH /users/me` отвечает исключительно за поля профиля (`nickname`, `avatar`, `description`); поля `sub-tags`, `blocked-tags`, `sub-users`, `blocked-users` удалены.
 - `PUT` идемпотентно устанавливает связь (снимая противоположную, если она была) и возвращает `204`; `DELETE` идемпотентно удаляет только указанный тип связи (не затрагивая противоположный) и возвращает `204`.
 
@@ -35,7 +35,7 @@ supersedes:
    - `DELETE /tags/subscription?tag=<tag>` — отписаться от тега (не трогает блокировку), ответ `204`.
    - `PUT /tags/blacklist?tag=<tag>` — заблокировать тег (снимает подписку, если была), ответ `204`.
    - `DELETE /tags/blacklist?tag=<tag>` — снять блокировку тега (не трогает подписку), ответ `204`.
-   - Ошибки: `401` без валидного токена; `422 InvalidParameters`, если query-параметр `tag` отсутствует, пустой/невидимый, длиннее 64 символов, содержит управляющие символы или переданы лишние параметры/тело.
+   - Ошибки: `401` без валидного токена; `422 InvalidParameters`, если query-параметр `tag` отсутствует, пустой/невидимый, длиннее 64 символов, содержит управляющие символы или ведущие/хвостовые пробельные/невидимые символы (`x-no-edge-whitespace`, см. [0007](0007-input-rules.md)), либо переданы лишние параметры/тело.
 3. **Уменьшение максимальной длины тега до 64 символов:**
    - Колонки `article_tags.tag_name` и `tag_relations.tag_name` сужены с `String(512)` до `String(64)`. Предел `TAG_MAX_LENGTH` в `src/api/schemas/base.py` берётся из колонки автоматически и действует на все эндпоинты, принимающие теги (`POST /articles`, `PUT`/`DELETE /tags/*`).
 4. **Очистка `PATCH /users/me`:**

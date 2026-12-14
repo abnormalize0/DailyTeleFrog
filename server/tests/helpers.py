@@ -209,7 +209,7 @@ def _valid_value(field: dict[str, object]) -> object:
     """Строит корректное значение для параметра.
 
     Args:
-        field: описание параметра из `OPTIONS <endpoint>`.
+        field: описание параметра, извлечённое из `GET /openapi.json`.
 
     Returns:
         Значение, проходящее проверку структуры.
@@ -238,7 +238,7 @@ def _wrong_query_value(field: dict[str, object]) -> object:
     """Строит значение query-параметра, которое сервер обязан отвергнуть.
 
     Args:
-        field: описание параметра из `OPTIONS <endpoint>`.
+        field: описание параметра, извлечённое из `GET /openapi.json`.
 
     Returns:
         Неверное значение; `None`, если для этого параметра в query-строке
@@ -255,7 +255,7 @@ def _too_long_value(field: dict[str, object]) -> object:
     """Строит значение, превышающее ограничение из описания параметра.
 
     Args:
-        field: описание параметра из `OPTIONS <endpoint>`.
+        field: описание параметра, извлечённое из `GET /openapi.json`.
 
     Returns:
         Слишком длинное значение; `None`, если ограничения размера у параметра нет.
@@ -321,7 +321,7 @@ def _wrong_value_reason(field: dict[str, object], is_query: bool) -> str:
     """Определяет, как сервер объясняет значение, неверное по типу.
 
     Args:
-        field: описание параметра из `OPTIONS <endpoint>`.
+        field: описание параметра, извлечённое из `GET /openapi.json`.
         is_query: параметр передаётся в query-строке.
 
     Returns:
@@ -383,7 +383,7 @@ def _check_field_rules(
         method: HTTP-метод.
         key: аргумент requests ("params" или "json").
         valid: словарь валидных значений всех полей.
-        field: описание проверяемого параметра из `OPTIONS`.
+        field: описание проверяемого параметра, извлечённое из `GET /openapi.json`.
         is_query: признак query-параметра.
 
     Returns:

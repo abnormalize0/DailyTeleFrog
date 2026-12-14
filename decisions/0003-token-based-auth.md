@@ -7,12 +7,12 @@ scope: [backend, frontend]
 areas: [api, auth, db]
 files: [server/src/db/scheme/, server/src/db/auth.py, server/src/backend.py, server/src/api/routes/, server/src/api/shared.py, server/src/api/schemas/, server/tests/conftest.py, server/tests/routes/]
 date: 2026-09-27
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
 
-> Пути, модули и формат ошибок в тексте ниже указаны на момент решения. Актуальные — в [0004](0004-rest-api.md), [0012](0012-account-security.md) и [0020](0020-contract-first-openapi.md): `POST /login` → `POST /auth/login`, `/users/data` → `/users/me`, `require_auth`/`optional_auth` лежат в `src/api/shared.py`, ошибка токена — `401 /errors/invalid-token` (`ErrorType.InvalidToken`), схемы описываются в `src/api/schemas/`, а `POST /auth/logout-all` уже реализован. Смысл решения не изменился.
+> Пути, модули и формат ошибок в тексте ниже указаны на момент решения. Актуальные — в [0004](0004-rest-api.md), [0012](0012-account-security.md) и [0025](0025-native-pydantic-and-drop-options-schema.md): `POST /login` → `POST /auth/login`, `/users/data` → `/users/me`, `require_auth`/`optional_auth` лежат в `src/api/shared.py`, ошибка токена — `401 /errors/invalid-token` (`ErrorType.InvalidToken`), схемы описываются в `src/api/schemas/`, а `POST /auth/logout-all` уже реализован. Смысл решения не изменился.
 
 # 0003. Авторизация через access/refresh токены вместо username в запросе
 

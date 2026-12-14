@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-09
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -15,7 +15,7 @@ supersedes:
 # 0007. Минимальные правила ввода для аккаунта и контента
 
 ## Правило для агента
-Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0020](0020-contract-first-openapi.md)), а не в коде метода. Для данных аккаунта, комментариев и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `DESCRIPTION_MAX_LENGTH`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `COMMENT_TEXT_MAX_LENGTH`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
+Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0025](0025-native-pydantic-and-drop-options-schema.md)), а не в коде метода. Для данных аккаунта, комментариев и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `DESCRIPTION_MAX_LENGTH`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `COMMENT_TEXT_MAX_LENGTH`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
 
 ## Контекст
 Проверка всех методов некорректными запросами показала, что регистрация принимала пустые строки, NUL-символы и невалидный email, а API принимал статью с пустым заголовком и пустой комментарий. Пользователь попросил добавить минимальные проверки по принятым в индустрии нормам.
@@ -40,14 +40,14 @@ supersedes:
 
 Видимым не считается всё, что выглядит как пустота: пробелы любой ширины, табы, переносы строк, управляющие и форматирующие символы (например U+200B) и символы-заполнители (например U+3164). Символ определяется по категории Unicode из `unicodedata`, заполнители перечислены в `src/api/text_rules.py` (`_INVISIBLE_CHARS`).
 
-В Pydantic-схемах (`Field` и валидаторы в `src/api/schemas/base.py`) задаются ограничения длины (`min_length`, `max_length`), `pattern` и кастомные доменные проверки (`x-not-blank`, `x-no-edge-whitespace`, `x-max-bytes`). Клиент получает их через `openapi.json` ([0020](0020-contract-first-openapi.md), [0025](0025-native-pydantic-and-drop-options-schema.md)).
+В Pydantic-схемах (`Field` и валидаторы в `src/api/schemas/base.py`) задаются ограничения длины (`min_length`, `max_length`), `pattern` и кастомные доменные проверки (`x-not-blank`, `x-no-edge-whitespace`, `x-max-bytes`). Клиент получает их через `openapi.json` ([0025](0025-native-pydantic-and-drop-options-schema.md)).
 
 ## Почему
 Схема уже хранит пределы длины и отдаёт их клиенту, поэтому новые правила ложатся туда же и действуют на всех методах. Длина пароля и отказ от требований к составу следуют NIST SP 800-63B: обязательные классы символов приводят к предсказуемым паролям. Email проверяется грубо, потому что существование адреса подтверждает только письмо.
 
 ## Варианты
 
-### Правила в схеме параметров (выбран; изначально `api_info.py`, перенесены в `src/api/schemas/` по [0020](0020-contract-first-openapi.md))
+### Правила в схеме параметров (выбран; изначально `api_info.py`, перенесены в `src/api/schemas/` по [0025](0025-native-pydantic-and-drop-options-schema.md))
 - Плюсы: один источник правил для сервера и клиента, проверка работает автоматически в `check_endpoint_structure`.
 - Минусы: `pattern` должен быть совместим с регулярными выражениями JavaScript.
 
@@ -57,7 +57,7 @@ supersedes:
 
 ## Последствия
 - Клиенту нужно показывать новые причины отказа из `errors` и не отправлять пустые статьи и комментарии.
-- `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "[a-z0-9_-]+"` в `OPTIONS /users` и `openapi.json`).
+- `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "^[a-z0-9_-]+$"` в `openapi.json`).
 - Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 20 MB`) отсекает многомегабайтные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
 - `preview` статьи на пустоту не проверяется.
 - Теги с ведущими или хвостовыми пробельными/невидимыми символами (`" RPG"`, `"RPG "`, `"RPG\u200b"` и т.п.) явно отклоняются с `422` (`x-no-edge-whitespace: true` в `openapi.json`) без молчаливого тримминга, чтобы в MySQL (`utf8mb4_0900_ai_ci`, `NO PAD`) не плодились визуальные дубликаты и не обходились подписки/чёрный список; клиент должен сам обрезать крайние пробелы перед отправкой.

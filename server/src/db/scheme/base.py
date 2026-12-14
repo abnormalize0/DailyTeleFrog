@@ -25,8 +25,8 @@ class RelationType(str, Enum):
     `tag_relations`), чтобы составной первичный ключ гарантировал их
     взаимоисключение на уровне БД (см.
     decisions/0021-unified-subscription-blacklist-tables.md).
-    Используется `(str, Enum)`, а не `StrEnum`, для совместимости с Python 3.10
-    в тестовом и продакшн-контейнере.
+    Используется `(str, Enum)`, чтобы значения напрямую сериализовались как
+    строки (`str`) при передаче в SQLAlchemy и JSON.
     """
 
     SUBSCRIPTION = "subscription"
@@ -40,8 +40,8 @@ class ReactionType(str, Enum):
     `comment_reactions`), чтобы составной первичный ключ гарантировал их
     взаимоисключение на уровне БД (см.
     decisions/0026-unified-reaction-tables.md).
-    Используется `(str, Enum)`, а не `StrEnum`, для совместимости с Python 3.10
-    в тестовом и продакшн-контейнере.
+    Используется `(str, Enum)`, чтобы значения напрямую сериализовались как
+    строки (`str`) при передаче в SQLAlchemy и JSON.
     """
 
     LIKE = "like"

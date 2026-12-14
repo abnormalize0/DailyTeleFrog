@@ -7,7 +7,7 @@ scope: [backend]
 areas: [db]
 files: [server/src/db/scheme/, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/comment.py, server/src/db/user.py]
 date: 2026-09-27
-updated: 2026-12-08
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -17,7 +17,7 @@ supersedes:
 ## Правило для агента
 - Для «реакций»/связей многие-ко-многим (лайки, дизлайки, подписки, блок-листы, теги) — отдельная строка на каждую связь с составным `primary_key` из обеих сторон (как `ArticleReaction`, `CommentReaction`, `UserRelation`, `TagRelation` — см. [0021](0021-unified-subscription-blacklist-tables.md) и [0026](0026-unified-reaction-tables.md)), а не общий столбец-счётчик на родительской сущности. Счётчики (`likes`, `dislikes`, `rating`) вычисляются на лету через агрегацию, отдельно не хранятся.
 - Ядро сущностей (`User`, `Article`) обновляется обычным `UPDATE` — это осознанно и не противоречит первому пункту (см. «Почему»).
-- Любая новая часто используемая для поиска/сортировки колонка получает `index=True`, если не покрыта уже существующим составным ключом (см. «Что осталось сделать» — сейчас в схеме есть непокрытые колонки).
+- Любая новая часто используемая для поиска/сортировки колонка получает `index=True`, если не покрыта уже существующим составным ключом (все ранее выявленные непокрытые колонки уже индексированы — см. «Что осталось сделать»).
 - Кэш агрегатов (`likes_count`/`rating` без пересчёта на каждый запрос) — осознанно отложен, **не в ближайшее время**. Не начинать без отдельной задачи и явной просьбы.
 
 ## Контекст
@@ -52,17 +52,17 @@ supersedes:
 - Статус: не отклонён, а сознательно отложен — см. «Что осталось сделать».
 
 ## Что осталось сделать
-- [x] Добавить `index=True` на `Article.author_username` (фильтр по автору в `pages_get`: include/exclude authors).
-- [x] Добавить `index=True` на `Article.creation_date` (сортировка и `upper_date`/`lower_date` в `pages_get`).
+- [x] Добавить `index=True` на `Article.author_username` (фильтр по автору в `article.feed_get`, ранее `pages_get`: include/exclude authors).
+- [x] Добавить `index=True` на `Article.creation_date` (сортировка и `upper_date`/`lower_date` в `article.feed_get`).
 - [x] Добавить `index=True` на `Comment.article_id` (`comment.from_article()` — все комментарии статьи; у `Comment` был только PK `id`, `article_id` ничем не был покрыт).
-- [x] Добавить `index=True` на `TagSubscription.username` и `TagBlacklist.username` — составной PK там `(tag_name, username)`, `username` не лидирующая колонка, поэтому «теги, на которые подписан/которые заблокировал пользователь» (`get_sub_tag`, `get_blacklist_tag`, `pages_get`) не были покрыты индексом, хотя именно этот запрос — основной для этих таблиц.
+- [x] Добавить `index=True` на `TagSubscription.username` и `TagBlacklist.username` — составной PK там `(tag_name, username)`, `username` не лидирующая колонка, поэтому «теги, на которые подписан/которые заблокировал пользователь» (`get_sub_tag`, `get_blacklist_tag`, `article.feed_get`) не были покрыты индексом, хотя именно этот запрос — основной для этих таблиц.
 - [x] Добавить `index=True` на `ArticleTag.article_id` — составной PK там `(tag_name, article_id)`, а `article.tags()` ищет по `article_id` (не лидирующая колонка).
 - [x] Добавить составной индекс `Comment(article_id, creation_date, id)` (`ix_comments_article_id_creation_date_id`) вместо одиночного `Comment.article_id` — убирает `Using filesort` в `comment.from_article()` и покрывает FK.
-- [x] Добавить составные индексы `Article(is_deleted, creation_date, id)` (`ix_articles_is_deleted_creation_date_id`) и `Article(author_username, is_deleted)` (`ix_articles_author_username_is_deleted`) вместо одиночных `Article.creation_date` и `Article.author_username` — покрывают ленту по умолчанию (`article.pages_get`) без `filesort`, `user.get_rating()` и FK на `users.username`.
+- [x] Добавить составные индексы `Article(is_deleted, creation_date, id)` (`ix_articles_is_deleted_creation_date_id`) и `Article(author_username, is_deleted)` (`ix_articles_author_username_is_deleted`) вместо одиночных `Article.creation_date` и `Article.author_username` — покрывают ленту по умолчанию (`article.feed_get`) без `filesort`, `user.get_rating()` и FK на `users.username`.
 - [x] Добавить `server_default=false()` к `is_deleted` в `User`, `Article` и `Comment`, чтобы прямые SQL-вставки в строгом `sql_mode` не падали без явного `is_deleted`.
 - [ ] Денормализованный кэш `likes`/`dislikes`/`rating` (вариант C) — отложено, не в ближайшее время. Не начинать без отдельной задачи.
 
-Индексы добавлены при разбиении `scheme.py` на файлы по таблицам (`server/src/db/scheme/`) — заодно с ними у каждого `ForeignKey` появился явный `ondelete` (`CASCADE` для реакций/связей-фанаута, по умолчанию/`RESTRICT` для авторства статей и комментариев — это отдельный, ещё не решённый продуктовый вопрос, см. комментарии в `scheme/article.py`/`scheme/comment.py`). Это уже относится к `dailytelefrog-db-schema`, п.6, а не к этой записи впрямую, но упомянуто здесь, так как решалось в одном заходе с индексами.
+Индексы добавлены при разбиении `scheme.py` на файлы по таблицам (`server/src/db/scheme/`) — заодно с ними у каждого `ForeignKey` появился явный `ondelete` (`CASCADE` для реакций/связей-фанаута, по умолчанию/`RESTRICT` для авторства статей и комментариев — аккаунты удаляются мягко, см. [0005](0005-soft-delete.md) и комментарии в `scheme/article.py`/`scheme/comment.py`). Это уже относится к `dailytelefrog-db-schema`, п.6, а не к этой записи впрямую, но упомянуто здесь, так как решалось в одном заходе с индексами.
 
 ## Условия пересмотра
 - Индексы — сделать при первой же задаче, которая трогает соответствующую таблицу, не откладывать вместе с кэшем: это дешёвое исправление без изменения формы данных.

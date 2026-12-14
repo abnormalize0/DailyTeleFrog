@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend]
 areas: [api, deploy, tests]
-files: [server/deployment/requirements.txt, server/src/api/wsgi.py, server/src/api/api.py, server/src/api/shared.py, server/src/log.py, server/start.py, server/Makefile, server/tests/conftest.py, server/pyproject.toml]
+files: [server/deployment/requirements.txt, server/deployment/code_server.dockerfile, server/src/api/wsgi.py, server/src/api/api.py, server/src/api/shared.py, server/src/log.py, server/start.py, server/Makefile, server/tests/conftest.py, server/pyproject.toml]
 date: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-14
 superseded_by:
 supersedes:
 ---
@@ -15,7 +15,7 @@ supersedes:
 # 0023. WSGI-сервер Gunicorn для продакшна и e2e-тестов
 
 ## Правило для агента
-Запускай сервер в продакшне (`Makefile::RUN_SERVER`) и e2e-тестах (`tests/conftest.py`) через Gunicorn и фабрику `src.api.wsgi:create_app`. Не добавляй флаг `--preload` без `post_fork`-хука с `engine.dispose()`, иначе пул соединений SQLAlchemy разделится между форкнутыми воркерами. Для локальной отладки `start.py` слушает только `127.0.0.1:5000`.
+Запускай сервер в продакшне (`CMD` образа `prod` в `deployment/code_server.dockerfile`, см. [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md)) и e2e-тестах (`tests/conftest.py`) через Gunicorn и фабрику `src.api.wsgi:create_app`. Не добавляй флаг `--preload` без `post_fork`-хука с `engine.dispose()`, иначе пул соединений SQLAlchemy разделится между форкнутыми воркерами. Для локальной отладки `start.py` слушает только `127.0.0.1:5000`.
 
 ## Контекст
 До этого изменения `Makefile` (`RUN_SERVER`) и `tests/conftest.py` запускали Flask через `start.py` → `app.run(host="0.0.0.0", port=5000)` (встроенный dev-сервер Werkzeug). Dev-сервер не предназначен для продакшна: он не управляет пулом процессов-воркеров и таймаутами, а при параллельных запросах `POST /auth/login` (PBKDF2-HMAC-SHA256 на 600 000 итераций) один Python-процесс с потоками упирается в GIL.
@@ -26,8 +26,8 @@ supersedes:
    - настраивает потоковый логгер API (`stdout`) через общую функцию `src/log.py::setup_api_logger()`;
    - перечитывает `CORS_ORIGINS` и применяет fail-closed конфигурацию CORS через `shared.configure_cors(...)`;
    - читает `MVP_DB_URL_PRODUCTION` или `MVP_DB_URL_TEST` и явно инициализирует пул соединений через `shared.init_db(url)`;
-   - регистрирует маршруты и `OPTIONS`-обработчики через импорт `src.api.api` и возвращает `shared.app`.
-3. **Продакшн-запуск (`Makefile::RUN_SERVER`):**
+   - регистрирует маршруты через импорт `src.api.api` и возвращает `shared.app`.
+3. **Продакшн-запуск *(изначально `Makefile::RUN_SERVER`, перенесено в `CMD` образа `prod` в `deployment/code_server.dockerfile` по [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md), с `--no-control-socket`)*:**
    - `gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"` (без `--preload`).
    - 4 sync-воркера снимают упор в GIL на CPU-ёмких запросах `POST /auth/login`; при дефолтном пуле SQLAlchemy (`pool_size=5`, `max_overflow=10`) максимум соединений составляет `4 × 15 = 60`, что укладывается в дефолтный лимит MySQL (`max_connections = 151`).
 4. **E2E-тесты (`tests/conftest.py`):**
