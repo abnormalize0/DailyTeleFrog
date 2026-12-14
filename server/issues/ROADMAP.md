@@ -52,7 +52,7 @@
 ### P1 (архитектура, контракты и документация)
 
 26. ~~[0098](done/0098-sync-adrs-docs-and-skills-after-audit.md) — синхронизировать ADR (`0004`, `0007`, `0011`, `0023`–`0025`, `0029`), корневые `.md` и скиллы (убрать ссылки на `superseded 0020`, `field_meta`, `OPTIONS`, `ArticleLike`).~~
-27. [0099](0099-narrow-user-integrity-error-and-login-validator.md) — фильтровать только MySQL `1062` в `user.add_user`/`update_email` и перенести XOR-валидацию логина в `AuthLoginPostRequest`.
+27. ~~[0099](done/0099-narrow-user-integrity-error-and-login-validator.md) — фильтровать только MySQL `1062` в `user.add_user`/`update_email` и перенести XOR-валидацию логина в `AuthLoginPostRequest`.~~
 28. [0100](0100-optimize-comment-data-and-article-delete-queries.md) — убрать лишние SQL-запросы и полные вычитки в `db/comment.py` (`is_liked`/`is_disliked`, `add`) и `db/article.py` (`delete`, `_remove_reaction`).
 29. [0101](0101-strengthen-openapi-tests-and-db-connect-timeout.md) — усилить контрактные тесты OpenAPI (`url_map` ↔ `registry`, уникальность `operationId`, убрать 5 висячих query-схем) и добавить `connect_timeout` / `HEALTHCHECK`.
 

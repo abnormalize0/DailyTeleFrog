@@ -337,9 +337,14 @@ def parse_body(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]
     str_body = {str(key): value for key, value in body.items()}
     parsed, errors = validate_model(model_cls, str_body, unknown_query_errors())
     if errors:
+        detail = (
+            model_cls.validation_detail(errors)
+            if issubclass(model_cls, StrictBodyModel)
+            else None
+        ) or "Wrong request parameters structure"
         return None, error_response(
             request_status.ErrorType.InvalidParameters,
-            "Wrong request parameters structure",
+            detail,
             errors=errors,
         )
     return parsed, None

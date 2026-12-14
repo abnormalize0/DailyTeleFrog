@@ -11,7 +11,6 @@ from ..registry import RouteContract, register_contract
 from ..schemas import AuthLoginPostRequest, AuthTokensResponse
 from ..shared import (
     app,
-    error_response,
     get_session,
     parse_body,
     problem_response,
@@ -82,30 +81,6 @@ def api_auth_login_post() -> ResponseReturnValue:
         return error
     if payload is None:
         raise RuntimeError("Unreachable")
-    if "username" in payload.model_fields_set and "email" in payload.model_fields_set:
-        return error_response(
-            request_status.ErrorType.InvalidParameters,
-            "User cannot log in with both username and email",
-            errors=[
-                {
-                    "pointer": "/username",
-                    "detail": "cannot be used together with email",
-                },
-                {
-                    "pointer": "/email",
-                    "detail": "cannot be used together with username",
-                },
-            ],
-        )
-    if not payload.username and not payload.email:
-        return error_response(
-            request_status.ErrorType.InvalidParameters,
-            "User must log in with username or email",
-            errors=[
-                {"pointer": "/username", "detail": "username or email is required"},
-                {"pointer": "/email", "detail": "username or email is required"},
-            ],
-        )
     with get_session() as session:
         status, tokens = backend.login(session, payload.model_dump())
         if status.is_error:

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import pytest
 from sqlalchemy import Engine
 from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -756,3 +757,34 @@ def test_get_rating_single_query_without_in_clause(
     )
     assert rating_del is None
     assert len(sql_deleted) == 1
+
+
+def test_add_user_reraises_non_duplicate_integrity_error(session: Session) -> None:
+    """Нарушение FK (MySQL 1452) при flush в add_user не маскируется под 409."""
+    # no_autoflush откладывает сбой FK до явного session.flush() внутри add_user.
+    with session.no_autoflush:
+        session.add(scheme.UserNameHistory(username="missing_user", old_name="old"))
+        with pytest.raises(IntegrityError) as exc_info:
+            user.add_user(
+                session,
+                username="fresh_user",
+                nickname="Fresh",
+                email="fresh@test.test",
+                password="password123",
+            )
+    assert exc_info.value.orig is not None
+    assert exc_info.value.orig.args[0] == 1452
+
+
+def test_update_email_reraises_non_duplicate_integrity_error(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """Нарушение FK (MySQL 1452) при flush в update_email не маскируется под 409."""
+    add_user("frog")
+
+    with session.no_autoflush:
+        session.add(scheme.UserNameHistory(username="missing_user", old_name="old"))
+        with pytest.raises(IntegrityError) as exc_info:
+            user.update_email(session, "frog", "fresh@test.test")
+    assert exc_info.value.orig is not None
+    assert exc_info.value.orig.args[0] == 1452

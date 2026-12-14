@@ -365,6 +365,16 @@ class StrictBodyModel(_StrictInputModel):
         """Возвращает JSON-строку `dict`-поля, сериализованную при валидации."""
         return self._serialized_json_fields.get(field_name)
 
+    @classmethod
+    def validation_detail(cls, errors: list[dict[str, str]]) -> str | None:
+        """Возвращает доменный `detail` Problem Details для ошибок модели или `None`.
+
+        Позволяет кросс-полевым `@model_validator` сохранять точный заголовок
+        ответа 422 вместо общего `"Wrong request parameters structure"`.
+        """
+        _ = errors
+        return None
+
 
 class StrictQueryModel(_StrictInputModel):
     """Базовая модель query-параметров: строгие типы и запрет лишних полей."""

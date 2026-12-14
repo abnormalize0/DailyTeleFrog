@@ -4,7 +4,7 @@
 """
 
 from . import scheme
-from .rows import add_if_missing
+from .rows import add_if_missing, is_duplicate_entry_error
 from .scheme.base import ReactionType, RelationType
 from collections.abc import Sequence
 from sqlalchemy import case, false, func, select
@@ -179,9 +179,13 @@ def add_user(
     # Проверки выше не защищают от параллельной регистрации: она может занять значения
     # между проверкой и записью. Какое из двух значений занято, ошибка MySQL сообщает
     # только именем ключа, а повторить чтение нельзя: транзакция уже откачена.
+    # Перехватываем только MySQL 1062 (ER_DUP_ENTRY): прочие сбои целостности
+    # (FK 1452, CHECK 3819 и т.д.) пробрасываются наверх, не маскируясь под 409.
     try:
         session.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
+        if not is_duplicate_entry_error(exc):
+            raise
         return request_status.Status.error(
             request_status.ErrorType.Conflict,
             "Username or email is already taken",
@@ -436,9 +440,13 @@ def update_email(session: Session, username: str, email: str) -> request_status.
         return email_taken
     user.email = email
     # Проверка выше не защищает от параллельного запроса с тем же email.
+    # Перехватываем только MySQL 1062 (ER_DUP_ENTRY), чтобы не маскировать
+    # прочие нарушения целостности БД под 409 Conflict.
     try:
         session.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
+        if not is_duplicate_entry_error(exc):
+            raise
         return email_taken
     return request_status.Status.ok()
 

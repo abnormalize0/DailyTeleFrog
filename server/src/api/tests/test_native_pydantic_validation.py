@@ -210,3 +210,55 @@ def test_openapi_has_no_legacy_options_keys() -> None:
     assert articles_post["body"].get("x-max-bytes") == schemas.ARTICLE_BODY_MAX_BYTES
     assert articles_post["tags"].get("maxItems") == ARTICLE_TAGS_MAX_ITEMS
     assert articles_post["tags"]["items"].get("x-not-blank") is True
+
+
+def test_auth_login_request_enforces_username_email_xor() -> None:
+    """`AuthLoginPostRequest.model_validate` отклоняет оба ключа и пустой логин."""
+    both_cases: tuple[dict[str, object], ...] = (
+        {"username": "frog", "email": "", "password": "secret"},
+        {"username": "", "email": "frog@test.test", "password": "secret"},
+        {"username": "", "email": "", "password": "secret"},
+        {"username": "frog", "email": "frog@test.test", "password": "secret"},
+    )
+    expected_both = [
+        {"pointer": "/username", "detail": "cannot be used together with email"},
+        {"pointer": "/email", "detail": "cannot be used together with username"},
+    ]
+    for payload in both_cases:
+        with pytest.raises(ValidationError):
+            schemas.AuthLoginPostRequest.model_validate(payload)
+        parsed, errors = validation.validate_model(
+            schemas.AuthLoginPostRequest, payload
+        )
+        assert parsed is None
+        assert errors == expected_both
+
+    missing_cases: tuple[dict[str, object], ...] = (
+        {"password": "secret"},
+        {"username": "", "password": "secret"},
+        {"email": "", "password": "secret"},
+    )
+    expected_missing = [
+        {"pointer": "/username", "detail": "username or email is required"},
+        {"pointer": "/email", "detail": "username or email is required"},
+    ]
+    for payload in missing_cases:
+        with pytest.raises(ValidationError):
+            schemas.AuthLoginPostRequest.model_validate(payload)
+        parsed, errors = validation.validate_model(
+            schemas.AuthLoginPostRequest, payload
+        )
+        assert parsed is None
+        assert errors == expected_missing
+
+    by_username = schemas.AuthLoginPostRequest.model_validate(
+        {"username": "frog", "password": "secret"}
+    )
+    assert by_username.username == "frog"
+    assert by_username.email == ""
+
+    by_email = schemas.AuthLoginPostRequest.model_validate(
+        {"email": "frog@test.test", "password": "secret"}
+    )
+    assert by_email.username == ""
+    assert by_email.email == "frog@test.test"
