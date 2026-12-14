@@ -442,12 +442,15 @@ def get_comment_data(
               отдаётся только статус, как заглушка в дереве комментариев.
             - NotFound и `None` — если комментария нет или удалена его статья.
     """
-    if comment.is_deleted(session, comment_id):
+    # Один SELECT к comments JOIN articles проверяет существование комментария и
+    # его статьи, отличает мягко удалённую заглушку и сразу приносит creation_date.
+    status, header = comment.get_status_and_creation_date(session, comment_id)
+    if status.is_error or header is None:
+        return status, None
+    is_deleted, cached_creation_date = header
+    if is_deleted:
         return request_status.Status.ok(), {"is_deleted": True}
-    # Проверка сразу: is_liked/is_disliked для несуществующего объекта отдают
-    # False, и без неё GET только этих полей вернул бы 200 вместо 404.
-    if comment.is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id), None
+
     unique_keys = list(dict.fromkeys(requested_data))
     status, reaction_map = _reaction_accessors(
         unique_keys,
@@ -459,9 +462,13 @@ def get_comment_data(
         return status, None
     accessors: dict[str, _Accessor] = {
         **reaction_map,
-        "creation_date": lambda: comment.creation_date(session, comment_id),
-        "is_liked": lambda: comment.is_liked(session, comment_id, username),
-        "is_disliked": lambda: comment.is_disliked(session, comment_id, username),
+        "creation_date": lambda: (request_status.Status.ok(), cached_creation_date),
+        "is_liked": lambda: comment.is_liked(
+            session, comment_id, username, check_exists=False
+        ),
+        "is_disliked": lambda: comment.is_disliked(
+            session, comment_id, username, check_exists=False
+        ),
     }
     data: dict[str, object] = {}
     return _collect_fields(accessors, unique_keys, data)

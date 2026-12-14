@@ -533,3 +533,155 @@ def test_get_article_computes_comments_count_without_count_query(
         not ("count(" in stmt.lower() and "from comments" in stmt.lower())
         for stmt in sql
     )
+
+
+def test_article_delete_avoids_body_and_updates_without_full_load(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("other")
+    article_id = article.post(
+        session, "Title", {"blocks": ["huge-body-payload"]}, "author", {"lead": "ok"}
+    )
+
+    # Негативный случай: чужую статью удалить нельзя, body при проверке не читается.
+    with _capture_sql(session) as forbidden_sql:
+        forbidden_status = article.delete(session, article_id, "other")
+    assert_error_status(
+        forbidden_status,
+        ErrorType.Forbidden,
+        "User cannot delete someone else's article",
+    )
+    assert len(_selects_from(forbidden_sql, "articles")) == 1
+    assert all("articles.body" not in stmt for stmt in forbidden_sql)
+
+    # Успешное удаление: 1 SELECT без body + UPDATE без загрузки ORM-объекта.
+    with _capture_sql(session) as delete_sql:
+        assert not article.delete(session, article_id, "author").is_error
+    assert len(_selects_from(delete_sql, "articles")) == 1
+    assert all("articles.body" not in stmt for stmt in delete_sql)
+    assert any(
+        stmt.lstrip().upper().startswith("UPDATE ARTICLES") for stmt in delete_sql
+    )
+
+    # Идемпотентный повтор автором: OK, без загрузки body и без лишнего UPDATE.
+    with _capture_sql(session) as repeat_sql:
+        assert not article.delete(session, article_id, "author").is_error
+    assert len(_selects_from(repeat_sql, "articles")) == 1
+    assert all("articles.body" not in stmt for stmt in repeat_sql)
+    assert not any(
+        stmt.lstrip().upper().startswith("UPDATE ARTICLES") for stmt in repeat_sql
+    )
+
+    # Посторонний на удалённой статье получает 404 без чтения body.
+    with _capture_sql(session) as hidden_sql:
+        hidden_status = article.delete(session, article_id, "other")
+    assert_error_status(
+        hidden_status, ErrorType.NotFound, f"Cannot find article with id: {article_id}"
+    )
+    assert all("articles.body" not in stmt for stmt in hidden_sql)
+
+
+def test_comment_add_parent_check_fetches_only_id(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("reader")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    _, root_id = comment.add(session, article_id, -1, "root text", "author")
+    assert root_id is not None
+
+    with _capture_sql(session) as reply_sql:
+        status, reply_id = comment.add(
+            session, article_id, root_id, "reply text", "reader"
+        )
+    assert not status.is_error
+    assert reply_id is not None
+    comment_selects = _selects_from(reply_sql, "comments")
+    assert len(comment_selects) == 1
+    assert "comments.text" not in comment_selects[0]
+    assert "comments.id" in comment_selects[0]
+
+    # Негативный случай: несуществующий parent_id -> 422, и тоже без чтения text.
+    with _capture_sql(session) as missing_sql:
+        missing_status, missing_id = comment.add(
+            session, article_id, 999_999, "orphan", "reader"
+        )
+    assert_error_status(
+        missing_status,
+        ErrorType.InvalidParameters,
+        "Cannot find comment with id: 999999",
+    )
+    assert missing_id is None
+    missing_selects = _selects_from(missing_sql, "comments")
+    assert len(missing_selects) == 1
+    assert "comments.text" not in missing_selects[0]
+
+
+def test_get_comment_data_single_existence_check_and_negative_cases(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("commenter")
+    add_user("viewer")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
+    assert comment_id is not None
+    assert not comment.like(session, comment_id, "viewer").is_error
+
+    all_comment_fields = [
+        "likes",
+        "dislikes",
+        "rating",
+        "creation_date",
+        "is_liked",
+        "is_disliked",
+    ]
+    with _capture_sql(session) as data_sql:
+        status, data = backend.get_comment_data(
+            session, comment_id, "viewer", all_comment_fields
+        )
+    assert not status.is_error
+    assert data is not None
+    assert list(data.keys()) == all_comment_fields
+    assert data["likes"] == 1
+    assert data["dislikes"] == 0
+    assert data["rating"] == 1
+    assert isinstance(data["creation_date"], int)
+    assert data["is_liked"] is True
+    assert data["is_disliked"] is False
+    # Проверка существования, статуса удаления и creation_date — за один SELECT.
+    assert len(_selects_from(data_sql, "comments")) == 1
+
+    # Негативный случай 1: мягко удалённый комментарий -> заглушка за 1 SELECT.
+    assert not comment.delete(session, comment_id, "author").is_error
+    with _capture_sql(session) as deleted_sql:
+        del_status, del_data = backend.get_comment_data(
+            session, comment_id, "viewer", all_comment_fields
+        )
+    assert not del_status.is_error
+    assert del_data == {"is_deleted": True}
+    assert len(_selects_from(deleted_sql, "comments")) == 1
+
+    # Негативный случай 2: несуществующий комментарий -> 404 за 1 SELECT.
+    with _capture_sql(session) as missing_sql:
+        miss_status, miss_data = backend.get_comment_data(
+            session, 999_999, "viewer", all_comment_fields
+        )
+    assert_error_status(
+        miss_status, ErrorType.NotFound, "Cannot find comment with id: 999999"
+    )
+    assert miss_data is None
+    assert len(_selects_from(missing_sql, "comments")) == 1
+
+    # Негативный случай 3: комментарий удалённой статьи -> 404 за 1 SELECT.
+    assert not article.delete(session, article_id, "author").is_error
+    with _capture_sql(session) as hidden_sql:
+        hidden_status, hidden_data = backend.get_comment_data(
+            session, comment_id, "viewer", all_comment_fields
+        )
+    assert_error_status(
+        hidden_status, ErrorType.NotFound, f"Cannot find comment with id: {comment_id}"
+    )
+    assert hidden_data is None
+    assert len(_selects_from(hidden_sql, "comments")) == 1

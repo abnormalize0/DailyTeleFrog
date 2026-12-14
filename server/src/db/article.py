@@ -121,23 +121,27 @@ def delete(session: Session, article_id: int, username: str) -> request_status.S
             - Forbidden — статья не удалена и вызывающий не её автор.
     """
     username = username.lower()
-    article = (
-        session.query(scheme.Article).where(scheme.Article.id == article_id).scalar()
+    # Читаем только (author_username, is_deleted), не выгружая articles.body
+    # (MEDIUMTEXT до 16 МБ).
+    row = (
+        session.query(scheme.Article.author_username, scheme.Article.is_deleted)
+        .where(scheme.Article.id == article_id)
+        .one_or_none()
     )
-    is_author = (
-        article is not None
-        and article.author_username is not None
-        and article.author_username.lower() == username
-    )
-    if article is None or (article.is_deleted and not is_author):
+    author_username, is_deleted = row if row is not None else (None, False)
+    is_author = author_username is not None and author_username.lower() == username
+    if row is None or (is_deleted and not is_author):
         return request_status.not_found("article with id", article_id)
     if not is_author:
         return request_status.Status.error(
             request_status.ErrorType.Forbidden,
             "User cannot delete someone else's article",
         )
-    article.is_deleted = True
-    session.flush()
+    if not is_deleted:
+        session.query(scheme.Article).where(scheme.Article.id == article_id).update(
+            {scheme.Article.is_deleted: True}
+        )
+        session.flush()
     return request_status.Status.ok()
 
 
@@ -620,6 +624,7 @@ def _remove_reaction(
         scheme.ArticleReaction.username == username,
         scheme.ArticleReaction.reaction_type == reaction_type.value,
     ).delete()
+    session.flush()
     return request_status.Status.ok()
 
 

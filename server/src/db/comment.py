@@ -72,6 +72,40 @@ def is_deleted(session: Session, comment_id: int) -> bool:
     return comment is not None
 
 
+def get_status_and_creation_date(
+    session: Session, comment_id: int
+) -> tuple[request_status.Status, tuple[bool, int] | None]:
+    """Читает статус удаления и дату создания комментария за один SELECT.
+
+    Используется в `backend.get_comment_data`, чтобы за одно обращение к
+    `comments`/`articles` отличить отсутствующий комментарий (или комментарий
+    удалённой статьи — NotFound) от мягко удалённого (заглушка `is_deleted: True`)
+    и сразу получить `creation_date` без повторного запроса.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+
+    Returns:
+        Кортеж (`Status`, `(is_deleted, creation_date)`):
+            - OK и `(is_deleted, creation_date)` — если комментарий существует
+              и его статья не удалена.
+            - NotFound и `None` — если комментария нет или удалена его статья.
+    """
+    row = (
+        session.query(scheme.Comment.is_deleted, scheme.Comment.creation_date)
+        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
+        .where(
+            scheme.Comment.id == comment_id,
+            scheme.Article.is_deleted.is_(False),
+        )
+        .one_or_none()
+    )
+    if row is None:
+        return request_status.not_found("comment with id", comment_id), None
+    return request_status.Status.ok(), (bool(row[0]), int(row[1]))
+
+
 def add(
     session: Session, article_id: int, parent_id: int, comment_text: str, username: str
 ) -> tuple[request_status.Status, int | None]:
@@ -96,7 +130,7 @@ def add(
     stored_parent_id = None if parent_id == -1 else parent_id
     if stored_parent_id is not None:
         parent_exists = (
-            session.query(scheme.Comment)
+            session.query(scheme.Comment.id)
             .where(
                 scheme.Comment.id == stored_parent_id,
                 scheme.Comment.article_id == article_id,
@@ -251,6 +285,7 @@ def _remove_reaction(
         scheme.CommentReaction.username == username,
         scheme.CommentReaction.reaction_type == reaction_type.value,
     ).delete()
+    session.flush()
     return request_status.Status.ok()
 
 
@@ -833,7 +868,11 @@ def creation_date(
 
 
 def is_liked(
-    session: Session, comment_id: int, username: str | None
+    session: Session,
+    comment_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
 ) -> tuple[request_status.Status, bool]:
     """Проверяет, лайкнул ли username комментарий.
 
@@ -841,13 +880,15 @@ def is_liked(
         session: сессия SQLAlchemy.
         comment_id: id комментария.
         username: имя пользователя.
+        check_exists: проверять ли существование комментария (можно отключить,
+            если вызывающий уже проверил его в текущей транзакции).
 
     Returns:
         Кортеж (`Status`, bool):
             - OK и `True`/`False` — лайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if username is None or is_comment_not_exist(session, comment_id):
+    if username is None or (check_exists and is_comment_not_exist(session, comment_id)):
         return request_status.Status.ok(), False
     username = username.lower()
     return (
@@ -864,7 +905,11 @@ def is_liked(
 
 
 def is_disliked(
-    session: Session, comment_id: int, username: str | None
+    session: Session,
+    comment_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
 ) -> tuple[request_status.Status, bool]:
     """Проверяет, дизлайкнул ли username комментарий.
 
@@ -872,13 +917,15 @@ def is_disliked(
         session: сессия SQLAlchemy.
         comment_id: id комментария.
         username: имя пользователя.
+        check_exists: проверять ли существование комментария (можно отключить,
+            если вызывающий уже проверил его в текущей транзакции).
 
     Returns:
         Кортеж (`Status`, bool):
             - OK и `True`/`False` — дизлайкнул ли username комментарий.
             - OK и `False` — если комментарий не существует.
     """
-    if username is None or is_comment_not_exist(session, comment_id):
+    if username is None or (check_exists and is_comment_not_exist(session, comment_id)):
         return request_status.Status.ok(), False
     username = username.lower()
     return (

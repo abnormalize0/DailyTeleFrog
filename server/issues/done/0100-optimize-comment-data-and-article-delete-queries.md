@@ -22,3 +22,14 @@ date: 2026-12-11
 - В `_remove_reaction` (`article.py` и `comment.py`) добавлен `session.flush()`.
 - В `src/tests/test_query_efficiency.py` добавлены проверки на отсутствие `articles.body` в `article.delete` и на одиночную проверку существования в `backend.get_comment_data` (включая негативный кейс удалённого/несуществующего комментария).
 - `make verify` и полный `make test` проходят.
+
+## Итог
+
+- **Ветка:** `issue-0100-optimize-comment-data-and-article-delete-queries`
+- **Что сделано:**
+  - В `src/db/comment.py` добавлен keyword-only флаг `check_exists: bool = True` в `is_liked` и `is_disliked` (симметрично `src/db/article.py`), добавлена функция `get_status_and_creation_date` для одиночного `SELECT (Comment.is_deleted, Comment.creation_date) JOIN articles`, а в `comment.add` проверка родителя переведена с `scheme.Comment` на `scheme.Comment.id`.
+  - В `src/backend.py::get_comment_data` 5 последовательных обращений к `comments`/`articles` (`is_deleted`, `is_comment_not_exist`, `creation_date`, `is_liked`, `is_disliked`) сведены к одному `SELECT` через `comment.get_status_and_creation_date` и передачу `check_exists=False` в `comment.is_liked`/`is_disliked`.
+  - В `src/db/article.py::delete` полная вычитка `scheme.Article` (включая `MEDIUMTEXT body` до 16 МБ) заменена на выборку `(author_username, is_deleted)` и точечный `UPDATE` при `not is_deleted` (повторный идемпотентный вызов автором не делает лишний `UPDATE`).
+  - В `src/db/article.py::_remove_reaction` и `src/db/comment.py::_remove_reaction` добавлен `session.flush()` после `.delete()`.
+  - В `src/tests/test_query_efficiency.py` добавлены тесты `test_article_delete_avoids_body_and_updates_without_full_load`, `test_comment_add_parent_check_fetches_only_id` и `test_get_comment_data_single_existence_check_and_negative_cases`.
+- **Причины и решения:** `get_status_and_creation_date` всегда читает два лёгких скалярных поля (`BOOLEAN` + `BIGINT`) за один `JOIN` с `articles`, что проще ветвления по наличию `creation_date` в `requested_data` и сразу закрывает все 3 исхода (нет комментария/удалена статья → `NotFound`, мягко удалён → заглушка, активен → данные). `comment.is_deleted` оставлена нетронутой, т.к. используется в существующих unit-тестах (очистка продакшн-мёртвого кода — в тикете `0103`).
