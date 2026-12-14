@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from ..db.scheme.base import INT32_MAX
 from ..request_status import ErrorType
 from .errors import ERROR_HTTP_MAP
 from .registry import RouteContract, get_contracts
@@ -34,13 +35,17 @@ def _flask_path_to_openapi(flask_path: str) -> tuple[str, list[dict[str, object]
     def _replace(match: re.Match[str]) -> str:
         conv = match.group("conv") or "string"
         name = match.group("name")
-        schema_type = "integer" if conv == "int" else "string"
+        schema: dict[str, object] = (
+            {"type": "integer", "minimum": 0, "maximum": INT32_MAX}
+            if conv == "int"
+            else {"type": "string"}
+        )
         params.append(
             {
                 "name": name,
                 "in": "path",
                 "required": True,
-                "schema": {"type": schema_type},
+                "schema": schema,
             }
         )
         return "{" + name + "}"

@@ -11,7 +11,14 @@ from ... import config, log
 from ...db import user
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
-from ..shared import app, get_session, problem_response, require_auth, require_no_params
+from ..shared import (
+    app,
+    get_session,
+    problem_response,
+    require_auth,
+    require_no_params,
+    validate_path_text,
+)
 
 register_contract(
     RouteContract(
@@ -58,8 +65,8 @@ def api_users_subscription_put(username: str) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело
-          запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры, тело
+          запроса или `username` содержит NUL-байт / некорректный Unicode.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 403 /errors/forbidden — если вызывающий пытается подписаться на себя.
@@ -71,7 +78,7 @@ def api_users_subscription_put(username: str) -> ResponseReturnValue:
         Существующая блокировка этого же пользователя снимается автоматически
         (подписка и блокировка взаимоисключающие).
     """
-    error = require_no_params()
+    error = require_no_params() or validate_path_text("username", username)
     if error:
         return error
     with get_session() as session:
@@ -107,8 +114,8 @@ def api_users_subscription_delete(username: str) -> ResponseReturnValue:
         204 без тела.
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело
-          запроса.
+        - 422 /errors/validation — если переданы лишние query-параметры, тело
+          запроса или `username` содержит NUL-байт / некорректный Unicode.
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
         - 404 /errors/not-found — если целевой пользователь не существует или
@@ -119,7 +126,7 @@ def api_users_subscription_delete(username: str) -> ResponseReturnValue:
         ошибка, ответ тоже 204. Активная блокировка этого пользователя не
         затрагивается.
     """
-    error = require_no_params()
+    error = require_no_params() or validate_path_text("username", username)
     if error:
         return error
     with get_session() as session:

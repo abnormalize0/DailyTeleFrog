@@ -45,7 +45,7 @@
 
 ### P0 (до продуктовых фич)
 
-23. [0095](0095-int-bounds-and-username-path-nul-validation.md) — ограничить целочисленные границы в API и `decode_cursor` (защита от MySQL `ERROR 1367` → `500`) и запретить `\x00` в path `<username>`.
+23. ~~[0095](done/0095-int-bounds-and-username-path-nul-validation.md) — ограничить целочисленные границы в API и `decode_cursor` (защита от MySQL `ERROR 1367` → `500`) и запретить `\x00` в path `<username>`.~~
 24. [0096](0096-fix-auth-concurrency-tests-and-cover-gaps.md) — починить проверки в `tests/routes/test_concurrency.py` (тавтология SHA-256, `_wait_for_processlist`, `GET_LOCK`, `assert_error`) и дозакрыть Auth-гонки.
 25. [0097](0097-fix-makefile-test-env-and-gunicorn-prod-image.md) — починить `Makefile` (`test-env`/`test`), `prod`-образ Gunicorn (`--no-control-socket`, read-only код) и очистку `lastpid.txt`.
 

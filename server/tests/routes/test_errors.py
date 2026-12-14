@@ -60,14 +60,16 @@ def test_path_with_wrong_id_type() -> None:
 
 
 def test_id_larger_than_column() -> None:
-    # Значение не помещается в колонку INT, но не должно доходить до ошибки MySQL.
-    article_id = 10**30
-
-    assert_error(
-        requests.get(f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S),
-        "not-found",
-        f"Cannot find article with id: {article_id}",
-    )
+    # Значения больше 32-bit INT (включая >= 10**309, вызывающие MySQL 1367)
+    # отсекаются URL-конвертером Flask до входа в обработчик и обращения к БД.
+    for article_id in (2**31, 10**30, 10**310):
+        _assert_flask_problem(
+            requests.get(
+                f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
+            ),
+            404,
+            FLASK_NOT_FOUND,
+        )
 
 
 def test_wrong_method_lists_allowed_ones() -> None:

@@ -8,6 +8,15 @@ from enum import Enum
 
 from sqlalchemy.orm import DeclarativeBase
 
+# Границы знаковых целочисленных типов MySQL (`INT` и `BIGINT`).
+# Используются как единый источник правды на границе API (Pydantic-схемы,
+# URL-конвертер `<int:*>`, OpenAPI) и при декодировании keyset-курсора, чтобы
+# числа >= 10**309 не доходили до MySQL 8 с ошибкой `ER_ILLEGAL_VALUE_FOR_TYPE (1367)`
+# и не приводили к потере точности через неявное приведение к `DOUBLE`.
+INT32_MAX = 2**31 - 1
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
+
 
 class RelationType(str, Enum):
     """Тип связи пользователя с другим пользователем или тегом.

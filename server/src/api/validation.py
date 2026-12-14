@@ -444,3 +444,19 @@ def require_no_params() -> Response | None:
             errors=errors,
         )
     return None
+
+
+def validate_path_text(name: str, value: str) -> Response | None:
+    """Проверяет строковый path-параметр на отсутствие NUL-байта и валидный UTF-8.
+
+    Path-параметры передаются из Werkzeug напрямую в обработчик, минуя
+    Pydantic-модели; проверка закрывает обход глобального запрета `\\x00`
+    (см. decisions/0007-input-rules.md).
+    """
+    if not is_valid_text(value):
+        return error_response(
+            request_status.ErrorType.InvalidParameters,
+            "Wrong request parameters structure",
+            errors=[{"pointer": f"/{name}", "detail": "must be valid Unicode text"}],
+        )
+    return None

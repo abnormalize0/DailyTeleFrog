@@ -17,9 +17,15 @@ from flask_cors import CORS
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import (
+    IntegerConverter,
+    Map,
+    ValidationError as RoutingValidationError,
+)
 from werkzeug.wrappers import Response as WerkzeugResponse
 
 from ..db import auth, rows
+from ..db.scheme.base import INT32_MAX
 from ..request_status import ErrorType
 from .errors import problem_response
 from .validation import (
@@ -27,7 +33,42 @@ from .validation import (
     parse_body,
     parse_query,
     require_no_params,
+    validate_path_text,
 )
+
+
+class _Int32Converter(IntegerConverter):
+    """Ограничивает `<int:...>` в URL диапазоном MySQL 32-bit `INT` (`0..INT32_MAX`).
+
+    Стандартный `IntegerConverter` в Werkzeug не задаёт `max` и пропускает до
+    4300 цифр, которые через `mysqlclient` уходят в SQL как числовой литерал
+    (`>= 10**309` → MySQL `ER_ILLEGAL_VALUE_FOR_TYPE (1367)` → `500`).
+    """
+
+    def __init__(
+        self,
+        map: Map,
+        fixed_digits: int = 0,
+        min: int | None = None,
+        max: int | None = None,
+        signed: bool = False,
+    ) -> None:
+        if not signed and max is None:
+            max = INT32_MAX
+        super().__init__(
+            map,
+            fixed_digits=fixed_digits,
+            min=min,
+            max=max,
+            signed=signed,
+        )
+
+    def to_python(self, value: str) -> int:
+        try:
+            result = super().to_python(value)
+        except ValueError:
+            raise RoutingValidationError() from None
+        return int(result)
 
 
 class _StrictJSONProvider(DefaultJSONProvider):
@@ -99,6 +140,7 @@ def configure_cors(raw: str | None) -> CORS:
 MAX_CONTENT_LENGTH = 20 * 1024 * 1024
 
 app = Flask(__name__)
+app.url_map.converters["int"] = _Int32Converter
 app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
 app.json = _StrictJSONProvider(app)
 app.after_request(_apply_cors)
@@ -222,4 +264,5 @@ __all__ = [
     "problem_response",
     "require_auth",
     "require_no_params",
+    "validate_path_text",
 ]

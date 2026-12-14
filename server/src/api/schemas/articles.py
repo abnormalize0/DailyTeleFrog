@@ -17,6 +17,7 @@ from pydantic import (
 from pydantic_core import InitErrorDetails
 
 from ...db.article_feed import FeedCursor, decode_cursor
+from ...db.scheme.base import INT32_MAX, INT64_MAX, INT64_MIN
 from .base import (
     ARTICLE_BODY_MAX_BYTES,
     ARTICLE_TITLE_MAX_LENGTH,
@@ -134,10 +135,10 @@ class ArticlesGetQuery(StrictQueryModel):
     include_nonsub: bool = Field(default=True)
     sort_column: Literal["creation_date", "rating"] = Field(default="creation_date")
     sort_direction: Literal["descending", "ascending"] = Field(default="descending")
-    upper_date: int | None = Field(default=None)
-    lower_date: int | None = Field(default=None)
-    upper_rating: int | None = Field(default=None)
-    lower_rating: int | None = Field(default=None)
+    upper_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
+    lower_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
+    upper_rating: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
+    lower_rating: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     include_tags: list[TagFilterItem] = Field(
         default_factory=list,
         max_length=ARTICLE_FILTER_MAX_ITEMS,
@@ -317,4 +318,6 @@ class ArticlesCommentsPostRequest(StrictBodyModel):
         max_length=COMMENT_TEXT_MAX_LENGTH,
         json_schema_extra={"x-not-blank": True},
     )
-    parent: int
+    # -1 обозначает комментарий верхнего уровня (в БД хранится как NULL),
+    # положительные значения — id родительского комментария (32-bit INT).
+    parent: int = Field(..., ge=-1, le=INT32_MAX)

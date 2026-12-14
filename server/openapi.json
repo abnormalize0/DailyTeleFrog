@@ -255,6 +255,8 @@
         "description": "Тело запроса POST /articles/{id}/comments.",
         "properties": {
           "parent": {
+            "maximum": 2147483647,
+            "minimum": -1,
             "title": "Parent",
             "type": "integer"
           },
@@ -392,10 +394,14 @@
             "type": "integer"
           },
           "lower_date": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
             "title": "Lower Date",
             "type": "integer"
           },
           "lower_rating": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
             "title": "Lower Rating",
             "type": "integer"
           },
@@ -418,10 +424,14 @@
             "type": "string"
           },
           "upper_date": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
             "title": "Upper Date",
             "type": "integer"
           },
           "upper_rating": {
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
             "title": "Upper Rating",
             "type": "integer"
           }
@@ -1367,6 +1377,8 @@
             "name": "upper_date",
             "required": false,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
               "title": "Upper Date",
               "type": "integer"
             }
@@ -1376,6 +1388,8 @@
             "name": "lower_date",
             "required": false,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
               "title": "Lower Date",
               "type": "integer"
             }
@@ -1385,6 +1399,8 @@
             "name": "upper_rating",
             "required": false,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
               "title": "Upper Rating",
               "type": "integer"
             }
@@ -1394,6 +1410,8 @@
             "name": "lower_rating",
             "required": false,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
               "title": "Lower Rating",
               "type": "integer"
             }
@@ -1586,6 +1604,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -1653,6 +1673,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -1720,6 +1742,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -1814,6 +1838,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -1906,6 +1932,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -1963,6 +1991,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2032,6 +2062,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2089,6 +2121,8 @@
             "name": "article_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2388,6 +2422,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2455,6 +2491,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2522,6 +2560,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -2612,6 +2652,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2669,6 +2711,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2738,6 +2782,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2795,6 +2841,8 @@
             "name": "comment_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "type": "integer"
             }
           }

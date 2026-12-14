@@ -25,3 +25,16 @@ date: 2026-12-11
 - Path-параметр `<username>` в `/users/<username>/subscription` и `/users/<username>/blacklist` отклоняет `\x00` (и невалидный Unicode) без проброса в SQL/ответ.
 - Перегенерирован `server/openapi.json` (`make openapi`), добавлены негативные unit- и e2e-тесты (включая `10**310` и `%00` в `<username>`).
 - `make verify` и полный `make test` проходят.
+
+## Итог
+- **Ветка:** `issue-0095-int-bounds-and-username-path-nul-validation`
+- **Что сделано:**
+  - В `src/db/scheme/base.py` вынесены единые константы границ MySQL `INT32_MAX`, `INT64_MIN`, `INT64_MAX`.
+  - В `src/api/schemas/articles.py` добавлены ограничения `ge`/`le`: `INT64_MIN..INT64_MAX` для `lower_date`, `upper_date`, `lower_rating`, `upper_rating` в `ArticlesGetQuery` и `-1..INT32_MAX` для `parent` в `ArticlesCommentsPostRequest`.
+  - В `src/db/article_feed.py::decode_cursor` добавлена проверка границ `1 <= raw_id <= INT32_MAX` и `INT64_MIN <= raw_val <= INT64_MAX` (а также перехват `ValueError` из `json.loads` для чисел длиннее 4300 цифр).
+  - В `src/api/shared.py` зарегистрирован URL-конвертер `_Int32Converter` для `<int:*>` (`max=INT32_MAX` и перехват `ValueError` → `RoutingValidationError`), защищающий все 14 `<int:*>`-ручек на границе Flask (`404` до БД); в `src/api/openapi.py` для `<int:*>` path-параметров добавлены `minimum: 0` и `maximum: INT32_MAX`.
+  - В `src/api/validation.py` добавлен `validate_path_text` и подключён во всех 4 ручках `src/api/routes/users_subscription.py` и `src/api/routes/users_blacklist.py` (`422 /errors/validation` до обращения к БД без эха `\x00`).
+  - Перегенерирован `openapi.json`, добавлены unit- и e2e-тесты (`src/api/tests/test_int_bounds_and_path_validation.py`, `tests/routes/test_int_bounds_and_path_validation.py`) и по согласованию с пользователем обновлён `tests/routes/test_errors.py::test_id_larger_than_column`.
+- **Причины и решения:**
+  - Ограничение `IntegerConverter` на уровне `app.url_map.converters["int"]` закрывает все существующие и будущие `<int:*>`-маршруты в одной точке до сессии БД, логов и эха 4300-значного числа в `detail` (по аналогии с `/articles/abc` → Flask `404 about:blank`).
+  - При добавлении новых маршрутов со строковыми path-параметрами (например, `GET /users/{username}` в задаче `0086`) следует переиспользовать `validate_path_text`.

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
 
 from . import scheme
-from .scheme.base import ReactionType, RelationType
+from .scheme.base import INT32_MAX, INT64_MAX, INT64_MIN, ReactionType, RelationType
 
 SortColumn = Literal["creation_date", "rating"]
 SortDirection = Literal["ascending", "descending"]
@@ -82,7 +82,7 @@ def decode_cursor(
     try:
         decoded_bytes = base64.b64decode(padded, altchars=b"-_", validate=True)
         parsed: object = json.loads(decoded_bytes.decode("utf-8"))
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
         raise ValueError("invalid cursor") from exc
 
     if not isinstance(parsed, dict) or set(parsed.keys()) != {"s", "d", "v", "id"}:
@@ -95,7 +95,15 @@ def decode_cursor(
 
     if raw_col != sort_column or raw_dir != sort_direction:
         raise ValueError("cursor does not match current sort parameters")
-    if type(raw_val) is not int or type(raw_id) is not int or raw_id <= 0:
+    # Ограничиваем id диапазоном INT32 (articles.id), а v — INT64 (creation_date
+    # и агрегат rating), чтобы сверхбольшие числа не приводились в MySQL к DOUBLE
+    # и не вызывали ER_ILLEGAL_VALUE_FOR_TYPE (1367).
+    if (
+        type(raw_val) is not int
+        or type(raw_id) is not int
+        or not (1 <= raw_id <= INT32_MAX)
+        or not (INT64_MIN <= raw_val <= INT64_MAX)
+    ):
         raise ValueError("invalid cursor")
 
     return FeedCursor(
