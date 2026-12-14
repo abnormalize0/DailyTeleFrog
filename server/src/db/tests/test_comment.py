@@ -214,10 +214,10 @@ def test_like_replaces_dislike(
     assert comment_id is not None
 
     comment.dislike(session, comment_id, "reader")
-    assert comment.rating(session, comment_id)[1] == -1
+    assert comment.reaction_counts(session, comment_id)[1] == (0, 1)
 
     comment.like(session, comment_id, "reader")
-    assert comment.rating(session, comment_id)[1] == 1
+    assert comment.reaction_counts(session, comment_id)[1] == (1, 0)
 
 
 def test_is_liked_of_unknown_comment_is_false(session: Session) -> None:
@@ -239,7 +239,7 @@ def test_own_comment_reactions_are_forbidden(
             ErrorType.Forbidden,
             "User cannot like or dislike their own comment",
         )
-    assert comment.rating(session, comment_id)[1] == 0
+    assert comment.reaction_counts(session, comment_id)[1] == (0, 0)
 
 
 @pytest.mark.parametrize(
@@ -261,7 +261,7 @@ def test_reactions_on_unknown_comment(
     [
         comment.likes_count,
         comment.dislikes_count,
-        comment.rating,
+        comment.reaction_counts,
         comment.creation_date,
     ],
 )

@@ -217,13 +217,15 @@ def test_article_and_comment_rating_single_query(
     assert not comment.dislike(session, comment_id, "reader").is_error
 
     with _capture_sql(session) as art_sql:
-        st_a, rating_a = article.rating(session, article_id, check_exists=False)
-    assert not st_a.is_error and rating_a == 1
+        st_a, counts_a = article.reaction_counts(
+            session, article_id, check_exists=False
+        )
+    assert not st_a.is_error and counts_a == (1, 0)
     assert len(_reaction_count_queries(art_sql, "article_reactions")) == 1
 
     with _capture_sql(session) as cmt_sql:
-        st_c, rating_c = comment.rating(session, comment_id)
-    assert not st_c.is_error and rating_c == -1
+        st_c, counts_c = comment.reaction_counts(session, comment_id)
+    assert not st_c.is_error and counts_c == (0, 1)
     assert len(_reaction_count_queries(cmt_sql, "comment_reactions")) == 1
 
     st_art_missing, val_art_missing = article.reaction_counts(session, 0)
@@ -250,8 +252,9 @@ def test_get_article_preview_and_pages_get_single_reaction_query(
     assert not article.dislike(session, article_id, "u2").is_error
 
     with _capture_sql(session) as preview_sql:
-        st_p, preview = backend.get_article_preview(session, article_id, "u1")
-    assert not st_p.is_error and preview is not None
+        previews = article.previews_by_ids(session, [article_id], "u1")
+    preview = previews.get(article_id)
+    assert preview is not None
     assert preview["likes"] == 1
     assert preview["dislikes"] == 1
     assert preview["rating"] == 0

@@ -122,17 +122,6 @@ def make_not_blank_validator(
     return _validate
 
 
-def make_max_bytes_validator(max_bytes: int) -> Callable[[str], str]:
-    """Создаёт `AfterValidator`, проверяющий размер строки в UTF-8 байтах."""
-
-    def _validate(value: str) -> str:
-        if len(value.encode("utf8")) > max_bytes:
-            raise ValueError(f"must be at most {max_bytes} bytes")
-        return value
-
-    return _validate
-
-
 def make_no_edge_whitespace_validator(
     *,
     item_level: bool = False,

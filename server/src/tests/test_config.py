@@ -24,7 +24,6 @@ def test_dynamic_path_tracks_cwd(
     expected_dir = os.path.join(str(tmp_path), "log")
     expected_file = os.path.join(expected_dir, "server_api.log")
     assert path_obj.path == expected_file
-    assert config.log_directory.path == expected_dir
     assert config.log_server_api.path == expected_file
 
 
@@ -39,6 +38,7 @@ def test_legacy_sqlite_and_secret_settings_removed() -> None:
         "db_comment_directory",
         "db_comment",
         "log_db_api",
+        "log_directory",
         "delimiter",
         "user_id_name",
         "user_table_name",

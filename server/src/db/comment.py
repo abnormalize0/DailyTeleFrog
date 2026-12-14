@@ -817,27 +817,6 @@ def reaction_counts(
     return request_status.Status.ok(), _count_reactions(session, comment_id)
 
 
-def rating(
-    session: Session, comment_id: int, *, check_exists: bool = True
-) -> tuple[request_status.Status, int | None]:
-    """Вычисляет рейтинг комментария (лайки минус дизлайки) за один SQL-запрос.
-
-    Args:
-        session: сессия SQLAlchemy.
-        comment_id: id комментария.
-        check_exists: проверять ли существование комментария.
-
-    Returns:
-        Кортеж (`Status`, int):
-            - OK и рейтинг — если комментарий найден.
-            - NotFound и `None` — если комментарий не найден.
-    """
-    if check_exists and is_comment_not_exist(session, comment_id):
-        return request_status.not_found("comment with id", comment_id), None
-    likes_val, dislikes_val = _count_reactions(session, comment_id)
-    return request_status.Status.ok(), likes_val - dislikes_val
-
-
 def creation_date(
     session: Session, comment_id: int
 ) -> tuple[request_status.Status, int | None]:

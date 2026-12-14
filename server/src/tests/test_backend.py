@@ -213,7 +213,6 @@ def test_add_comment_to_unknown_article(
     [
         lambda session: backend.get_article(session, 0, "frog"),
         lambda session: backend.get_article_data(session, 0, "frog", ["is_liked"]),
-        lambda session: backend.get_article_preview(session, 0, "frog"),
     ],
 )
 def test_reads_of_unknown_article(
@@ -367,7 +366,9 @@ def test_change_email(
         session, "wrong", "new@test.test", registered_username
     )
     assert_error_status(status, ErrorType.Forbidden, "Incorrect password")
-    assert user.get_email(session, registered_username)[1] == "frog@test.test"
+    assert user.get_scalar_fields(session, registered_username, ["email"])[1] == {
+        "email": "frog@test.test"
+    }
 
     # Конфликт с чужим email.
     status = backend.change_email(
@@ -376,14 +377,18 @@ def test_change_email(
     assert_error_status(
         status, ErrorType.Conflict, "User with email toad@test.test already exists"
     )
-    assert user.get_email(session, registered_username)[1] == "frog@test.test"
+    assert user.get_scalar_fields(session, registered_username, ["email"])[1] == {
+        "email": "frog@test.test"
+    }
 
     # Успешная смена email оставляет открытые сессии активными.
     status = backend.change_email(
         session, PASSWORD, "new@test.test", registered_username
     )
     assert not status.is_error
-    assert user.get_email(session, registered_username)[1] == "new@test.test"
+    assert user.get_scalar_fields(session, registered_username, ["email"])[1] == {
+        "email": "new@test.test"
+    }
     assert not auth.resolve_access_token(session, access)[0].is_error
     assert not auth.resolve_refresh_token(session, refresh)[0].is_error
 

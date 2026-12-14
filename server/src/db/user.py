@@ -970,34 +970,6 @@ def get_scalar_fields(
     return request_status.Status.ok(), values
 
 
-def _get_user_field(
-    session: Session, username: str, column: InstrumentedAttribute[_T]
-) -> tuple[request_status.Status, _T | None]:
-    """Возвращает значение одной колонки пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-        column: колонка scheme.User для выборки.
-
-    Returns:
-        Кортеж (`Status`, значение):
-            - OK и значение колонки — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    username = username.lower()
-    # Используем .first(), а не .scalar(), чтобы отличать отсутствующую строку
-    # (row is None -> NotFound) от NULL-значения колонки (avatar/description).
-    row = (
-        session.query(column)
-        .where(scheme.User.username == username, scheme.User.is_deleted.is_(False))
-        .first()
-    )
-    if row is None:
-        return request_status.not_found("user with username", username), None
-    return request_status.Status.ok(), row[0]
-
-
 def _get_user_list_field(
     session: Session,
     username: str,
@@ -1036,23 +1008,6 @@ def _get_user_list_field(
     return request_status.Status.ok(), [row[0] for row in rows]
 
 
-def get_email(
-    session: Session, username: str
-) -> tuple[request_status.Status, str | None]:
-    """Возвращает email пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-
-    Returns:
-        Кортеж (`Status`, str):
-            - OK и email — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    return _get_user_field(session, username, scheme.User.email)
-
-
 def get_name_history(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
@@ -1076,57 +1031,6 @@ def get_name_history(
         scheme.UserNameHistory.username,
         check_exists=check_exists,
     )
-
-
-def get_nickname(
-    session: Session, username: str
-) -> tuple[request_status.Status, str | None]:
-    """Возвращает текущий nickname пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-
-    Returns:
-        Кортеж (`Status`, str):
-            - OK и nickname — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    return _get_user_field(session, username, scheme.User.nickname)
-
-
-def get_description(
-    session: Session, username: str
-) -> tuple[request_status.Status, str | None]:
-    """Возвращает описание профиля пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-
-    Returns:
-        Кортеж (`Status`, str):
-            - OK и описание — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    return _get_user_field(session, username, scheme.User.description)
-
-
-def get_avatar(
-    session: Session, username: str
-) -> tuple[request_status.Status, str | None]:
-    """Возвращает ссылку на avatar пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-
-    Returns:
-        Кортеж (`Status`, str):
-            - OK и ссылка на avatar — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    return _get_user_field(session, username, scheme.User.avatar)
 
 
 def get_sub_user(
@@ -1237,23 +1141,6 @@ def get_blacklist_tag(
         scheme.TagRelation.relation_type,
         check_exists=check_exists,
     )
-
-
-def get_creation_date(
-    session: Session, username: str
-) -> tuple[request_status.Status, int | None]:
-    """Возвращает дату регистрации пользователя.
-
-    Args:
-        session: сессия SQLAlchemy.
-        username: имя пользователя.
-
-    Returns:
-        Кортеж (`Status`, int):
-            - OK и дата регистрации (мс с 1970 года) — если пользователь найден.
-            - NotFound и `None` — если пользователь не найден.
-    """
-    return _get_user_field(session, username, scheme.User.creation_date)
 
 
 def author_preview(

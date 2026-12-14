@@ -356,7 +356,9 @@ def test_update_email_conflict_keeps_old_value(
         ErrorType.Conflict,
         "User with email TOAD@test.test already exists",
     )
-    assert user.get_email(session, "frog")[1] == "frog@test.test"
+    assert user.get_scalar_fields(session, "frog", ["email"])[1] == {
+        "email": "frog@test.test"
+    }
     # Свой email не конфликт: повторный PUT /users/me/email не должен падать.
     assert not user.update_email(session, "frog", "frog@test.test").is_error
 
@@ -385,16 +387,16 @@ def test_changes_of_unknown_user(
     "getter",
     [
         user.get_rating,
-        user.get_email,
+        lambda session, username: user.get_scalar_fields(
+            session,
+            username,
+            ["email", "nickname", "description", "avatar", "creation_date"],
+        ),
         user.get_name_history,
-        user.get_nickname,
-        user.get_description,
-        user.get_avatar,
         user.get_sub_user,
         user.get_blacklist_user,
         user.get_sub_tag,
         user.get_blacklist_tag,
-        user.get_creation_date,
         user.preview,
     ],
 )

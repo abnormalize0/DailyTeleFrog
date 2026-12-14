@@ -214,22 +214,13 @@ def test_get_article_preview_and_data_avoid_body_and_redundant_checks(
     assert not article.add_tags(session, ["tag1"], article_id).is_error
 
     with _capture_sql(session) as preview_sql:
-        status_prev, preview = backend.get_article_preview(
-            session, article_id, "viewer"
-        )
-    assert not status_prev.is_error
-    assert preview is not None
-    assert preview["id"] == article_id
+        previews = article.previews_by_ids(session, [article_id], "viewer")
+    assert article_id in previews
+    assert previews[article_id]["id"] == article_id
     assert all("articles.body" not in stmt for stmt in preview_sql)
 
-    # Негативный сценарий: несуществующая статья в get_article_preview -> 404.
-    status_missing, missing_prev = backend.get_article_preview(
-        session, 999_999, "viewer"
-    )
-    assert_error_status(
-        status_missing, ErrorType.NotFound, "Cannot find article with id: 999999"
-    )
-    assert missing_prev is None
+    # Негативный сценарий: несуществующая статья в previews_by_ids -> пустой словарь.
+    assert article.previews_by_ids(session, [999_999], "viewer") == {}
 
     all_article_fields = [
         "likes",
@@ -321,26 +312,25 @@ def test_user_single_query_existence_reads_and_updates(
         email="minimal@test.test",
     ).is_error
 
-    # Чтение одиночных скалярных полей (_get_user_field) — строго 1 SELECT.
-    for getter in (
-        user.get_email,
-        user.get_nickname,
-        user.get_description,
-        user.get_avatar,
-        user.get_creation_date,
-    ):
-        with _capture_sql(session) as sql:
-            status, _ = getter(session, "frog")
-        assert not status.is_error
-        assert len(_selects_from(sql, "users")) == 1
+    # Чтение скалярных полей пользователя (get_scalar_fields) — строго 1 SELECT.
+    with _capture_sql(session) as sql:
+        status, scalar_vals = user.get_scalar_fields(
+            session,
+            "frog",
+            ["email", "nickname", "description", "avatar", "creation_date"],
+        )
+    assert not status.is_error
+    assert scalar_vals is not None
+    assert len(_selects_from(sql, "users")) == 1
 
-    # Граничный случай: NULL в колонке avatar/description -> OK и None за 1 SELECT.
-    for nullable_getter in (user.get_avatar, user.get_description):
-        with _capture_sql(session) as sql:
-            status, val = nullable_getter(session, "minimal")
-        assert not status.is_error
-        assert val is None
-        assert len(_selects_from(sql, "users")) == 1
+    # Граничный случай: NULL в колонках avatar/description -> OK и None за 1 SELECT.
+    with _capture_sql(session) as sql:
+        status, null_vals = user.get_scalar_fields(
+            session, "minimal", ["avatar", "description"]
+        )
+    assert not status.is_error
+    assert null_vals == {"avatar": None, "description": None}
+    assert len(_selects_from(sql, "users")) == 1
 
     # Аутентификация по username — строго 1 SELECT (без лишнего is_user_not_exist).
     with _capture_sql(session) as sql:
@@ -392,7 +382,7 @@ def test_user_single_query_existence_reads_and_updates(
 
     # Негативный случай: мягко удалённый пользователь -> NotFound за 1 SELECT.
     with _capture_sql(session) as sql:
-        del_status, del_val = user.get_email(session, "minimal")
+        del_status, del_val = user.get_scalar_fields(session, "minimal", ["email"])
     assert_error_status(
         del_status, ErrorType.NotFound, "Cannot find user with username: minimal"
     )

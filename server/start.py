@@ -8,10 +8,7 @@ import argparse
 import os
 import sys
 
-from src import log
 from src.api import wsgi
-
-set_up_loggers = log.setup_api_logger
 
 
 def main() -> None:

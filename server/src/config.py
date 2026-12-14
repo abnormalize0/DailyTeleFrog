@@ -62,7 +62,6 @@ class DynamicPath:
         return os.path.join(os.getcwd(), *self.parts)
 
 
-log_directory = DynamicPath("log")
 log_server_api = DynamicPath("log", "server_api.log")
 
 # Время жизни токенов авторизации, мс (см. db/auth.py). access — короткий,

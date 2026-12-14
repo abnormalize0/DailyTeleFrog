@@ -250,15 +250,6 @@ def _map_pydantic_error(
     return mapped
 
 
-def collect_field_errors(
-    model_cls: type[BaseModel],
-    data: dict[str, object],
-) -> list[dict[str, str]]:
-    """Собирает все ошибки полей модели и неизвестных ключей."""
-    _, errors = validate_model(model_cls, data)
-    return errors
-
-
 def validate_model(
     model_cls: type[TModel],
     data: dict[str, object],

@@ -23,3 +23,13 @@ date: 2026-12-11
 - Согласованный список продакшн-мёртвых функций удалён из `src/` и `start.py` (а тестовые шорткаты при необходимости перенесены в тестовые хелперы).
 - Затронутые юнит-тесты обновлены без потери покрытия реального продакшн-кода.
 - `make verify` (с согласованным `ALLOW_TEST_CHANGES_PATHS`) и полный `make test` проходят.
+
+## Итог
+
+- **Ветка:** `issue-0103-remove-production-unused-code`
+- **Что сделано:**
+  - Удалены 14 продакшн-неиспользуемых символов из 9 файлов: `src/db/user.py` (`_get_user_field`, `get_email`, `get_nickname`, `get_description`, `get_avatar`, `get_creation_date`), `src/db/article.py` (`rating`), `src/db/comment.py` (`rating`), `src/backend.py` (`get_article_preview`), `src/api/text_rules.py` (`stored_size`), `src/api/schemas/base.py` (`make_max_bytes_validator`), `src/api/validation.py` (`collect_field_errors`), `src/config.py` (`log_directory`), `start.py` (`set_up_loggers` и ставший ненужным импорт `log`).
+  - Обновлены 10 согласованных юнит-тестов без потери покрытия: проверки переведены на актуальные продакшн-функции (`user.get_scalar_fields`, `article.reaction_counts`, `comment.reaction_counts`, `article.previews_by_ids`, `text_rules.serialize_valid_json`, `log.setup_api_logger`, `make_json_object_validator`), `collect_field_errors` перенесён в приватный тестовый хелпер `_collect_field_errors` в `src/api/tests/test_shared.py`, а `log_directory` добавлен в проверку удалённых настроек в `src/tests/test_config.py`.
+- **Причины и решения:**
+  - Все удалённые функции остались после рефакторингов `0022`, `0023`, `0036`, `0040`, `0090` и маскировались от `vulture` только вызовами в юнит-тестах.
+  - В `src/api/tests/test_shared.py` локальные Pydantic-поля `val` переименованы в `field`, так как после обновления `src/tests/test_query_efficiency.py` исчезла переменная `val` и `vulture` начал помечать эти поля тестовых моделей как неиспользуемые.

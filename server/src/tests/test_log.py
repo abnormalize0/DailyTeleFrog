@@ -93,8 +93,6 @@ def test_timer_preserves_metadata_and_signature() -> None:
 def test_start_logging_uses_stream_handler_without_creating_log_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import start
-
     monkeypatch.chdir(tmp_path)
     logger_name = config.log_server_api.path
     logger = logging.getLogger(logger_name)
@@ -102,7 +100,7 @@ def test_start_logging_uses_stream_handler_without_creating_log_dir(
     original_level = logger.level
     logger.handlers.clear()
     try:
-        start.set_up_loggers()
+        log.setup_api_logger()
         assert not (tmp_path / "log").exists()
         assert len(logger.handlers) == 1
         handler = logger.handlers[0]

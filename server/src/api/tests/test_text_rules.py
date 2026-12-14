@@ -94,9 +94,8 @@ def test_is_valid_text_rejects_non_finite_floats(bad_value: object) -> None:
 
 
 @pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])
-def test_stored_size_rejects_non_finite_floats(bad_float: float) -> None:
-    with pytest.raises(ValueError):
-        text_rules.stored_size({"x": bad_float})
+def test_serialize_valid_json_rejects_non_finite_floats(bad_float: float) -> None:
+    assert text_rules.serialize_valid_json({"x": bad_float}) is None
 
 
 @pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])

@@ -103,11 +103,11 @@ def test_like_replaces_dislike_and_is_idempotent(
     article_id = _post(session, "author")
 
     article.dislike(session, article_id, "reader")
-    assert article.rating(session, article_id)[1] == -1
+    assert article.reaction_counts(session, article_id)[1] == (0, 1)
 
     assert not article.like(session, article_id, "reader").is_error
     assert not article.like(session, article_id, "reader").is_error
-    assert article.rating(session, article_id)[1] == 1
+    assert article.reaction_counts(session, article_id)[1] == (1, 0)
 
 
 def test_dislike_replaces_like(
@@ -135,7 +135,7 @@ def test_like_errors(session: Session, add_user: Callable[[str], str]) -> None:
             ErrorType.Forbidden,
             "User cannot like or dislike their own article",
         )
-    assert article.rating(session, article_id)[1] == 0
+    assert article.reaction_counts(session, article_id)[1] == (0, 0)
 
     article.delete(session, article_id, "author")
     for react in (article.like, article.dislike, article.remove_like):
@@ -159,7 +159,7 @@ def test_delete_unknown_article(session: Session) -> None:
     [
         article.likes_count,
         article.dislikes_count,
-        article.rating,
+        article.reaction_counts,
         article.comments_count,
         article.get,
         article.preview,

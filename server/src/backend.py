@@ -585,29 +585,6 @@ def get_user_data(
     return _collect_fields(accessors, unique_keys, data)
 
 
-def get_article_preview(
-    session: Session, article_id: int, username: str | None
-) -> _StatusDict:
-    """Собирает превью статьи для ленты без загрузки `Article.body`.
-
-    Args:
-        session: сессия SQLAlchemy.
-        article_id: id статьи.
-        username: пользователь, для которого собирается превью (для
-            is_liked/is_disliked).
-
-    Returns:
-        Кортеж (`Status`, dict) — OK и превью статьи (id, title, creation_date,
-        author_preview, preview_content, likes, dislikes, rating,
-        comments_count, tags, is_liked, is_disliked), либо NotFound и `None`.
-    """
-    previews = article.previews_by_ids(session, [article_id], username)
-    preview = previews.get(article_id)
-    if preview is None:
-        return request_status.not_found("article with id", article_id), None
-    return request_status.Status.ok(), preview
-
-
 def feed_get(
     session: Session,
     username: str | None,

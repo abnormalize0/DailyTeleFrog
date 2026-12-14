@@ -396,27 +396,6 @@ def reaction_counts(
     return request_status.Status.ok(), _count_reactions(session, article_id)
 
 
-def rating(
-    session: Session, article_id: int, *, check_exists: bool = True
-) -> _StatusInt:
-    """Вычисляет рейтинг статьи (лайки минус дизлайки) за один SQL-запрос.
-
-    Args:
-        session: сессия SQLAlchemy.
-        article_id: id статьи.
-        check_exists: проверять ли существование статьи.
-
-    Returns:
-        Кортеж (`Status`, int):
-            - OK и рейтинг — если статья найдена.
-            - NotFound и `None` — если статья не найдена.
-    """
-    if check_exists and is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id), None
-    likes_val, dislikes_val = _count_reactions(session, article_id)
-    return request_status.Status.ok(), likes_val - dislikes_val
-
-
 def comments_count(
     session: Session, article_id: int, *, check_exists: bool = True
 ) -> _StatusInt:

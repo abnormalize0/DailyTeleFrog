@@ -59,7 +59,7 @@
 ### P2 (очистка и гигиена)
 
 30. ~~[0102](done/0102-deduplicate-validation-and-db-mode-helpers.md) — устранить дублирующиеся хелперы валидации, списки `*_DATA_FIELDS`, маппинг режимов БД и лишние обходы 16 МБ JSON.~~
-31. [0103](0103-remove-production-unused-code.md) — удалить продакшн-мёртвый код, скрытый от `vulture` юнит-тестами.
+31. ~~[0103](done/0103-remove-production-unused-code.md) — удалить продакшн-мёртвый код, скрытый от `vulture` юнит-тестами.~~
 32. [0104](0104-tighten-quality-gate-and-engine-init-tests.md) — подтянуть Quality Gate (`mypy quality`, `import-linter`, `audit_prep.py`, `pyproject.toml`) и тестовую гигиену (`test_engine_init.py`).
 33. [0105](0105-update-docker-prod-contents-and-dependencies.md) — очистить `prod`-образ от тестов и обновить Docker/зависимости (`mysql:8.4`, `mysqlclient`, `requirements-dev.txt`, `.env.example`).
 

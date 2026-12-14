@@ -26,16 +26,6 @@ _INVISIBLE_CHARS = (
 )
 
 
-def stored_size(value: object) -> int:
-    """Считает размер значения в байтах в том виде, в каком оно попадёт в БД."""
-    stored = (
-        json.dumps(value, ensure_ascii=False, allow_nan=False)
-        if isinstance(value, dict)
-        else str(value)
-    )
-    return len(stored.encode("utf8"))
-
-
 def _contains_nul(value: object) -> bool:
     """Итеративно проверяет наличие NUL-байта (`\\x00`) в значении и его элементах."""
     # Явный стек вместо рекурсии: глубоко вложенный JSON от клиента не должен

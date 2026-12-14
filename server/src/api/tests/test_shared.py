@@ -10,7 +10,7 @@ import time
 from typing import Annotated, Literal
 
 from flask import Response
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -22,7 +22,6 @@ from src.api.schemas.base import (
     StrictBodyModel,
     StrictQueryModel,
     make_json_object_validator,
-    make_max_bytes_validator,
     make_not_blank_validator,
 )
 from src.conftest import CommitRows
@@ -33,6 +32,14 @@ from src.tests.helpers import user_row
 
 class _NameModel(StrictBodyModel):
     name: str
+
+
+def _collect_field_errors(
+    model_cls: type[BaseModel],
+    data: dict[str, object],
+) -> list[dict[str, str]]:
+    _, errors = validation.validate_model(model_cls, data)
+    return errors
 
 
 class _OptionalStrModel(StrictBodyModel):
@@ -154,35 +161,26 @@ def test_optional_auth_rejects_malformed_or_empty_header(authorization: str) -> 
     assert problem["detail"] == "Missing or invalid token"
 
 
-def test_stored_size_counts_bytes_not_characters() -> None:
-    assert text_rules.stored_size("жаба") == 8
-
-
-def test_stored_size_of_dict_matches_stored_json() -> None:
+def test_serialize_valid_json_of_dict_matches_stored_json() -> None:
     # Кириллица без \uXXXX и служебные символы JSON: так dict лежит в колонке.
-    assert text_rules.stored_size({"a": "я"}) == len('{"a": "я"}'.encode())
+    expected = '{"a": "я"}'
+    assert text_rules.serialize_valid_json({"a": "я"}) == (
+        expected,
+        len(expected.encode()),
+    )
 
 
 def test_check_limits() -> None:
     class _LimitsModel(StrictBodyModel):
-        val: str = Field(default="ab", max_length=2)
-        text: Annotated[str, AfterValidator(make_max_bytes_validator(4))] = "ok"
+        field: str = Field(default="ab", max_length=2)
         items: list[Annotated[str, Field(max_length=2)]] = Field(default_factory=list)
 
-    assert validation.collect_field_errors(_LimitsModel, {"val": "ab"}) == []
-    errs = validation.collect_field_errors(_LimitsModel, {"val": "abc"})
-    assert errs == [{"pointer": "/val", "detail": "must be at most 2 characters"}]
+    assert _collect_field_errors(_LimitsModel, {"field": "ab"}) == []
+    errs = _collect_field_errors(_LimitsModel, {"field": "abc"})
+    assert errs == [{"pointer": "/field", "detail": "must be at most 2 characters"}]
 
-    assert validation.collect_field_errors(_LimitsModel, {"text": "яя"}) == []
-
-    class _Bytes3Model(StrictBodyModel):
-        text: Annotated[str, AfterValidator(make_max_bytes_validator(3))]
-
-    errs = validation.collect_field_errors(_Bytes3Model, {"text": "яя"})
-    assert errs == [{"pointer": "/text", "detail": "must be at most 3 bytes"}]
-
-    assert validation.collect_field_errors(_LimitsModel, {"items": ["ab"]}) == []
-    errs = validation.collect_field_errors(_LimitsModel, {"items": ["abc"]})
+    assert _collect_field_errors(_LimitsModel, {"items": ["ab"]}) == []
+    errs = _collect_field_errors(_LimitsModel, {"items": ["abc"]})
     assert errs == [
         {"pointer": "/items", "detail": "items must be at most 2 characters"}
     ]
@@ -190,11 +188,11 @@ def test_check_limits() -> None:
 
 def test_check_limits_min_length() -> None:
     class _MinLenModel(StrictBodyModel):
-        val: str = Field(..., min_length=3)
+        field: str = Field(..., min_length=3)
 
-    assert validation.collect_field_errors(_MinLenModel, {"val": "abc"}) == []
-    assert validation.collect_field_errors(_MinLenModel, {"val": "ab"}) == [
-        {"pointer": "/val", "detail": "must be at least 3 characters"}
+    assert _collect_field_errors(_MinLenModel, {"field": "abc"}) == []
+    assert _collect_field_errors(_MinLenModel, {"field": "ab"}) == [
+        {"pointer": "/field", "detail": "must be at least 3 characters"}
     ]
 
 
@@ -222,21 +220,21 @@ def test_check_limits_blank(value: str | dict[str, object]) -> None:
     if isinstance(value, dict):
 
         class _BlankDictModel(StrictBodyModel):
-            val: Annotated[
+            field: Annotated[
                 dict[str, object],
                 make_json_object_validator(not_blank=True),
             ]
 
-        assert validation.collect_field_errors(_BlankDictModel, {"val": value}) == [
-            {"pointer": "/val", "detail": "must not be blank"}
+        assert _collect_field_errors(_BlankDictModel, {"field": value}) == [
+            {"pointer": "/field", "detail": "must not be blank"}
         ]
     else:
 
         class _BlankStrModel(StrictBodyModel):
-            val: Annotated[str, BeforeValidator(make_not_blank_validator())]
+            field: Annotated[str, BeforeValidator(make_not_blank_validator())]
 
-        assert validation.collect_field_errors(_BlankStrModel, {"val": value}) == [
-            {"pointer": "/val", "detail": "must not be blank"}
+        assert _collect_field_errors(_BlankStrModel, {"field": value}) == [
+            {"pointer": "/field", "detail": "must not be blank"}
         ]
 
 
@@ -258,18 +256,18 @@ def test_check_limits_not_blank(value: str | dict[str, object]) -> None:
     if isinstance(value, dict):
 
         class _NotBlankDictModel(StrictBodyModel):
-            val: Annotated[
+            field: Annotated[
                 dict[str, object],
                 make_json_object_validator(not_blank=True),
             ]
 
-        assert validation.collect_field_errors(_NotBlankDictModel, {"val": value}) == []
+        assert _collect_field_errors(_NotBlankDictModel, {"field": value}) == []
     else:
 
         class _NotBlankStrModel(StrictBodyModel):
-            val: Annotated[str, BeforeValidator(make_not_blank_validator())]
+            field: Annotated[str, BeforeValidator(make_not_blank_validator())]
 
-        assert validation.collect_field_errors(_NotBlankStrModel, {"val": value}) == []
+        assert _collect_field_errors(_NotBlankStrModel, {"field": value}) == []
 
 
 def test_check_limits_item_not_blank() -> None:
@@ -279,35 +277,32 @@ def test_check_limits_item_not_blank() -> None:
         ]
 
     assert (
-        validation.collect_field_errors(
-            _ItemsNotBlankModel, {"items": ["tag", "другой"]}
-        )
-        == []
+        _collect_field_errors(_ItemsNotBlankModel, {"items": ["tag", "другой"]}) == []
     )
-    assert validation.collect_field_errors(_ItemsNotBlankModel, {"items": []}) == []
+    assert _collect_field_errors(_ItemsNotBlankModel, {"items": []}) == []
     for item in ("", "   ", "\u200b"):
-        assert validation.collect_field_errors(
-            _ItemsNotBlankModel, {"items": ["tag", item]}
-        ) == [{"pointer": "/items", "detail": "items must not be blank"}]
+        assert _collect_field_errors(_ItemsNotBlankModel, {"items": ["tag", item]}) == [
+            {"pointer": "/items", "detail": "items must not be blank"}
+        ]
 
 
 def test_check_limits_pattern_must_match_whole_value() -> None:
     class _LowerModel(StrictBodyModel):
-        val: str = Field(..., pattern=r"^[a-z]+$")
+        field: str = Field(..., pattern=r"^[a-z]+$")
 
-    assert validation.collect_field_errors(_LowerModel, {"val": "abc"}) == []
+    assert _collect_field_errors(_LowerModel, {"field": "abc"}) == []
     # Якоря `^...$`: search без якорей пропустил бы значение с допустимым куском внутри.
-    assert validation.collect_field_errors(_LowerModel, {"val": "abc1"}) == [
-        {"pointer": "/val", "detail": "invalid format"}
+    assert _collect_field_errors(_LowerModel, {"field": "abc1"}) == [
+        {"pointer": "/field", "detail": "invalid format"}
     ]
 
 
 def test_check_limits_reports_length_before_pattern() -> None:
     class _ShortLowerModel(StrictBodyModel):
-        val: str = Field(..., max_length=2, pattern=r"^[a-z]+$")
+        field: str = Field(..., max_length=2, pattern=r"^[a-z]+$")
 
-    assert validation.collect_field_errors(_ShortLowerModel, {"val": "!!!"}) == [
-        {"pointer": "/val", "detail": "must be at most 2 characters"}
+    assert _collect_field_errors(_ShortLowerModel, {"field": "!!!"}) == [
+        {"pointer": "/field", "detail": "must be at most 2 characters"}
     ]
 
 
@@ -315,23 +310,16 @@ def test_check_limits_item_pattern() -> None:
     class _ItemPatternModel(StrictBodyModel):
         items: list[Annotated[str, Field(pattern=NO_CONTROL_CHARS_PATTERN)]]
 
-    assert (
-        validation.collect_field_errors(_ItemPatternModel, {"items": ["ok", "тег 1"]})
-        == []
-    )
-    assert validation.collect_field_errors(_ItemPatternModel, {"items": []}) == []
+    assert _collect_field_errors(_ItemPatternModel, {"items": ["ok", "тег 1"]}) == []
+    assert _collect_field_errors(_ItemPatternModel, {"items": []}) == []
     # Якоря `^...$`: допустимое начало не должно маскировать управляющий символ в конце.
-    assert validation.collect_field_errors(
-        _ItemPatternModel, {"items": ["ok", "bad\n"]}
-    ) == [
+    assert _collect_field_errors(_ItemPatternModel, {"items": ["ok", "bad\n"]}) == [
         {
             "pointer": "/items",
             "detail": "items must not contain control characters",
         }
     ]
-    assert validation.collect_field_errors(
-        _ItemPatternModel, {"items": ["ok", "bad\x7f"]}
-    ) == [
+    assert _collect_field_errors(_ItemPatternModel, {"items": ["ok", "bad\x7f"]}) == [
         {
             "pointer": "/items",
             "detail": "items must not contain control characters",
@@ -351,10 +339,10 @@ def test_check_limits_reports_item_length_and_blank_before_item_pattern() -> Non
             ]
         ]
 
-    assert validation.collect_field_errors(_ItemOrderModel, {"items": ["\t"]}) == [
+    assert _collect_field_errors(_ItemOrderModel, {"items": ["\t"]}) == [
         {"pointer": "/items", "detail": "items must not be blank"}
     ]
-    assert validation.collect_field_errors(_ItemOrderModel, {"items": ["!!!"]}) == [
+    assert _collect_field_errors(_ItemOrderModel, {"items": ["!!!"]}) == [
         {"pointer": "/items", "detail": "items must be at most 2 characters"}
     ]
 
@@ -371,7 +359,7 @@ def _check_model_field(
     model_cls: type[BaseModel], key: str, value: object
 ) -> str | None:
     """Проверяет значение поля через нативную валидацию Pydantic-модели."""
-    errors = validation.collect_field_errors(model_cls, {key: value})
+    errors = _collect_field_errors(model_cls, {key: value})
     for err in errors:
         if err["pointer"] == f"/{key}":
             return err["detail"]
@@ -599,11 +587,11 @@ def test_tags_must_not_be_blank(model_cls: type[BaseModel], name: str) -> None:
 
 
 def test_collect_field_errors_accepts_valid_data() -> None:
-    assert validation.collect_field_errors(_NameModel, {"name": "frog"}) == []
+    assert _collect_field_errors(_NameModel, {"name": "frog"}) == []
 
 
 def test_collect_field_errors_required_and_optional() -> None:
-    assert validation.collect_field_errors(_NameOptionalAgeModel, {}) == [
+    assert _collect_field_errors(_NameOptionalAgeModel, {}) == [
         {"pointer": "/name", "detail": "is required"}
     ]
     parsed, errors = validation.validate_model(
@@ -614,14 +602,14 @@ def test_collect_field_errors_required_and_optional() -> None:
 
 
 def test_collect_field_errors_reports_all_errors() -> None:
-    errors = validation.collect_field_errors(_NameAgeModel, {"age": "old"})
+    errors = _collect_field_errors(_NameAgeModel, {"age": "old"})
 
     assert [error["pointer"] for error in errors] == ["/name", "/age"]
 
 
 def test_collect_field_errors_does_not_accept_bool_as_int() -> None:
     # isinstance(True, int) истинно, поэтому важно сравнение типов через type().
-    assert validation.collect_field_errors(_AgeModel, {"age": True}) == [
+    assert _collect_field_errors(_AgeModel, {"age": True}) == [
         {"pointer": "/age", "detail": "must be int"}
     ]
 
@@ -652,18 +640,15 @@ def test_collect_field_errors_rejects_invalid_unicode(
     model_cls: type[BaseModel], value: object
 ) -> None:
     # Такое значение проходит проверку типа, а падает уже при записи в БД как 500.
-    assert validation.collect_field_errors(model_cls, {"field": value}) == [
+    assert _collect_field_errors(model_cls, {"field": value}) == [
         {"pointer": "/field", "detail": "must be valid Unicode text"}
     ]
 
 
 def test_collect_field_errors_accepts_any_valid_unicode() -> None:
-    assert (
-        validation.collect_field_errors(_StrFieldModel, {"field": "жаба 🐸 \n\t\r"})
-        == []
-    )
+    assert _collect_field_errors(_StrFieldModel, {"field": "жаба 🐸 \n\t\r"}) == []
     # Буквальная последовательность \u0000 (6 символов) — не NUL-байт, допускается.
-    assert validation.collect_field_errors(_StrFieldModel, {"field": r"\u0000"}) == []
+    assert _collect_field_errors(_StrFieldModel, {"field": r"\u0000"}) == []
 
 
 @pytest.mark.parametrize(
@@ -681,7 +666,7 @@ def test_collect_field_errors_accepts_any_valid_unicode() -> None:
 def test_collect_field_errors_rejects_nul_bytes(
     model_cls: type[BaseModel], value: object
 ) -> None:
-    assert validation.collect_field_errors(model_cls, {"field": value}) == [
+    assert _collect_field_errors(model_cls, {"field": value}) == [
         {"pointer": "/field", "detail": "must be valid Unicode text"}
     ]
 
@@ -712,11 +697,11 @@ def test_parse_query_rejects_nul_bytes() -> None:
 
 
 def test_collect_field_errors_invalid_unicode_with_byte_limit() -> None:
-    # Проверка размера кодирует в UTF-8 и без этой защиты бросила бы исключение.
-    class _ByteLimitedStr(StrictBodyModel):
-        field: Annotated[str, AfterValidator(make_max_bytes_validator(9))]
+    # Проверка размера кодирует JSON в UTF-8 и без этой защиты бросила бы исключение.
+    class _ByteLimitedJson(StrictBodyModel):
+        field: Annotated[dict[str, object], make_json_object_validator(max_bytes=9)]
 
-    errors = validation.collect_field_errors(_ByteLimitedStr, {"field": "\ud800"})
+    errors = _collect_field_errors(_ByteLimitedJson, {"field": {"k": "\ud800"}})
 
     assert errors == [{"pointer": "/field", "detail": "must be valid Unicode text"}]
 
@@ -726,12 +711,9 @@ def test_collect_field_errors_list_allowed_values() -> None:
         requested_data: list[Literal["nickname", "email"]]
 
     assert (
-        validation.collect_field_errors(
-            _RequestedDataModel, {"requested_data": ["email"]}
-        )
-        == []
+        _collect_field_errors(_RequestedDataModel, {"requested_data": ["email"]}) == []
     )
-    errors = validation.collect_field_errors(
+    errors = _collect_field_errors(
         _RequestedDataModel, {"requested_data": ["password"]}
     )
     assert errors == [
@@ -743,15 +725,10 @@ def test_collect_field_errors_scalar_allowed_values() -> None:
     class _SortColumnModel(StrictBodyModel):
         sort_column: Literal["creation_date", "rating"] | None = None
 
-    assert validation.collect_field_errors(_SortColumnModel, {}) == []
-    assert (
-        validation.collect_field_errors(_SortColumnModel, {"sort_column": "rating"})
-        == []
-    )
+    assert _collect_field_errors(_SortColumnModel, {}) == []
+    assert _collect_field_errors(_SortColumnModel, {"sort_column": "rating"}) == []
     for bad_value in ("bogus", ""):
-        assert validation.collect_field_errors(
-            _SortColumnModel, {"sort_column": bad_value}
-        ) == [
+        assert _collect_field_errors(_SortColumnModel, {"sort_column": bad_value}) == [
             {
                 "pointer": "/sort_column",
                 "detail": "must be one of ['creation_date', 'rating']",
@@ -763,8 +740,8 @@ def test_collect_field_errors_list_item_type() -> None:
     class _TagsModel(StrictBodyModel):
         tags: list[str]
 
-    assert validation.collect_field_errors(_TagsModel, {"tags": ["a"]}) == []
-    assert validation.collect_field_errors(_TagsModel, {"tags": [1]}) == [
+    assert _collect_field_errors(_TagsModel, {"tags": ["a"]}) == []
+    assert _collect_field_errors(_TagsModel, {"tags": [1]}) == [
         {"pointer": "/tags", "detail": "must contain str"}
     ]
 
@@ -773,27 +750,25 @@ def test_collect_field_errors_applies_limits() -> None:
     class _ShortNameModel(StrictBodyModel):
         name: str = Field(..., max_length=2)
 
-    assert validation.collect_field_errors(_ShortNameModel, {"name": "abc"}) == [
+    assert _collect_field_errors(_ShortNameModel, {"name": "abc"}) == [
         {"pointer": "/name", "detail": "must be at most 2 characters"}
     ]
 
 
 def test_collect_field_errors_rejects_unknown_fields() -> None:
-    assert validation.collect_field_errors(
+    assert _collect_field_errors(
         _NameOptionalAgeModel, {"name": "frog", "extra": 1}
     ) == [{"pointer": "/extra", "detail": "unknown field"}]
-    assert validation.collect_field_errors(_EmptyModel, {"extra": 1}) == [
+    assert _collect_field_errors(_EmptyModel, {"extra": 1}) == [
         {"pointer": "/extra", "detail": "unknown field"}
     ]
-    assert validation.collect_field_errors(
+    assert _collect_field_errors(
         _NameOptionalAgeModel, {"name": "frog", "first": 1, "second": "x"}
     ) == [
         {"pointer": "/first", "detail": "unknown field"},
         {"pointer": "/second", "detail": "unknown field"},
     ]
-    assert validation.collect_field_errors(
-        _NameOptionalAgeModel, {"age": "old", "extra": 1}
-    ) == [
+    assert _collect_field_errors(_NameOptionalAgeModel, {"age": "old", "extra": 1}) == [
         {"pointer": "/name", "detail": "is required"},
         {"pointer": "/age", "detail": "must be int"},
         {"pointer": "/extra", "detail": "unknown field"},
@@ -1070,13 +1045,9 @@ def test_unknown_field_with_invalid_unicode_key() -> None:
         {"pointer": "", "detail": "unknown field name must be valid Unicode text"}
     ]
 
+    assert _collect_field_errors(_NameModel, {"name": "frog", "\ud800": 1}) == expected
     assert (
-        validation.collect_field_errors(_NameModel, {"name": "frog", "\ud800": 1})
-        == expected
-    )
-    assert (
-        validation.collect_field_errors(_NameModel, {"name": "frog", "bad\x00key": 1})
-        == expected
+        _collect_field_errors(_NameModel, {"name": "frog", "bad\x00key": 1}) == expected
     )
 
     with shared.app.test_request_context(
@@ -1144,29 +1115,29 @@ def test_collect_field_errors_list_max_items_and_item_min() -> None:
     assert _IndexesModel(indexes=[0]).indexes == [0]
 
     assert (
-        validation.collect_field_errors(
+        _collect_field_errors(
             _IndexesModel, {"indexes": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
         )
         == []
     )
 
     # Повторы тоже учитываются в длине до дедупликации.
-    assert validation.collect_field_errors(_IndexesModel, {"indexes": [0] * 11}) == [
+    assert _collect_field_errors(_IndexesModel, {"indexes": [0] * 11}) == [
         {"pointer": "/indexes", "detail": "must contain at most 10 items"}
     ]
 
     # item_min == 0 не должен игнорироваться как falsy.
     for bad_indexes in ([-1], [0, -2]):
-        assert validation.collect_field_errors(
-            _IndexesModel, {"indexes": bad_indexes}
-        ) == [{"pointer": "/indexes", "detail": "items must be at least 0"}]
+        assert _collect_field_errors(_IndexesModel, {"indexes": bad_indexes}) == [
+            {"pointer": "/indexes", "detail": "items must be at least 0"}
+        ]
 
     # Приоритет проверок: длина проверяется раньше минимального значения элементов,
     # а тип элемента — раньше check_field_limits.
-    assert validation.collect_field_errors(_IndexesModel, {"indexes": [-1] * 11}) == [
+    assert _collect_field_errors(_IndexesModel, {"indexes": [-1] * 11}) == [
         {"pointer": "/indexes", "detail": "must contain at most 10 items"}
     ]
-    assert validation.collect_field_errors(_IndexesModel, {"indexes": ["abc"]}) == [
+    assert _collect_field_errors(_IndexesModel, {"indexes": ["abc"]}) == [
         {"pointer": "/indexes", "detail": "must contain int"}
     ]
 
