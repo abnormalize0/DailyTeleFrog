@@ -217,10 +217,19 @@ def test_openapi_exposes_int_bounds() -> None:
     oa_schemas = components["schemas"]
     assert isinstance(oa_schemas, dict)
 
-    articles_query = oa_schemas["ArticlesGetQuery"]
-    assert isinstance(articles_query, dict)
-    query_props = articles_query["properties"]
-    assert isinstance(query_props, dict)
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+    articles_path = paths["/articles"]
+    assert isinstance(articles_path, dict)
+    articles_get = articles_path["get"]
+    assert isinstance(articles_get, dict)
+    articles_params = articles_get["parameters"]
+    assert isinstance(articles_params, list)
+    query_props: dict[str, object] = {}
+    for param in articles_params:
+        assert isinstance(param, dict)
+        if param.get("in") == "query":
+            query_props[str(param["name"])] = param["schema"]
     for field_name in ("lower_date", "upper_date", "lower_rating", "upper_rating"):
         field_schema = query_props[field_name]
         assert isinstance(field_schema, dict)
@@ -236,8 +245,6 @@ def test_openapi_exposes_int_bounds() -> None:
     assert parent_schema["minimum"] == -1
     assert parent_schema["maximum"] == _INT32_MAX
 
-    paths = spec["paths"]
-    assert isinstance(paths, dict)
     article_item = paths["/articles/{article_id}"]
     assert isinstance(article_item, dict)
     article_get = article_item["get"]

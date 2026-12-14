@@ -36,14 +36,20 @@ class RouteContract:
 
 _CONTRACTS: list[RouteContract] = []
 _CONTRACT_KEYS: set[tuple[str, str]] = set()
+_OPERATION_IDS: set[str] = set()
 
 
 def register_contract(contract: RouteContract) -> RouteContract:
-    """Регистрирует контракт API-метода, защищая от дублирования (path, method)."""
+    """Регистрирует контракт API-метода, защищая от дублирования (path, method)
+    и `operation_id`.
+    """
     key = (contract.path, contract.method.lower())
     if key in _CONTRACT_KEYS:
         raise ValueError(f"Duplicate contract for {key[1].upper()} {key[0]}")
+    if contract.operation_id in _OPERATION_IDS:
+        raise ValueError(f"Duplicate operation_id: {contract.operation_id}")
     _CONTRACT_KEYS.add(key)
+    _OPERATION_IDS.add(contract.operation_id)
     _CONTRACTS.append(contract)
     return contract
 

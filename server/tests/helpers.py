@@ -32,6 +32,7 @@ ERROR_CODES = {
     "not-found": 404,
     "conflict": 409,
     "internal-error": 500,
+    "service-unavailable": 503,
 }
 
 DEFAULT_VALUES = {
@@ -431,6 +432,26 @@ def _check_field_rules(
             name,
             f"must be at least {min_length} characters",
         )
+    min_value = field.get("min_value")
+    if isinstance(min_value, int):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: min_value - 1},
+            name,
+            f"must be at least {min_value}",
+        )
+    max_value = field.get("max_value")
+    if isinstance(max_value, int):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: max_value + 1},
+            name,
+            f"must be at most {max_value}",
+        )
     if "pattern" in field:
         _assert_rejected(
             endpoint,
@@ -593,6 +614,10 @@ def _json_schema_to_field(
         field["min_length"] = prop["minLength"]
     if isinstance(prop.get("maxLength"), int):
         field["max_length"] = prop["maxLength"]
+    if isinstance(prop.get("minimum"), int):
+        field["min_value"] = prop["minimum"]
+    if isinstance(prop.get("maximum"), int):
+        field["max_value"] = prop["maximum"]
     if prop.get("x-not-blank"):
         field["not_blank"] = True
     if isinstance(prop.get("x-max-bytes"), int):

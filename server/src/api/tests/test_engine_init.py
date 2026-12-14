@@ -52,3 +52,18 @@ def test_init_db_rejects_invalid_url(api_shared: ModuleType) -> None:
     with pytest.raises(ArgumentError):
         api_shared.init_db("not-a-url")
     assert api_shared._engine is None
+
+
+def test_init_db_sets_connect_timeout(api_shared: ModuleType) -> None:
+    import inspect
+
+    api_shared.init_db(os.environ["MVP_DB_URL_TEST"])
+
+    engine = api_shared._engine
+    assert engine is not None
+    creator = getattr(engine.pool, "_creator", None)
+    assert callable(creator)
+    cparams = inspect.getclosurevars(creator).nonlocals["cparams"]
+    connect_timeout = cparams["connect_timeout"]
+    assert connect_timeout == api_shared.DB_CONNECT_TIMEOUT_S
+    assert 0 < connect_timeout < 30

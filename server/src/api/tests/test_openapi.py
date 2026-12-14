@@ -604,3 +604,204 @@ def test_all_api_response_models_are_exported_and_normalized() -> None:
         assert isinstance(
             oa_model.get("properties"), dict
         ), f"{model_cls.__name__} не содержит properties в components/schemas"
+
+
+def test_openapi_url_map_matches_registry() -> None:
+    from src.api import registry
+
+    contracts = registry.get_contracts()
+    registry_keys = {(contract.path, contract.method.lower()) for contract in contracts}
+    assert len(registry_keys) == len(
+        contracts
+    ), "В registry.get_contracts() обнаружены дубликаты (path, method)"
+
+    flask_keys: set[tuple[str, str]] = set()
+    for rule in shared.app.url_map.iter_rules():
+        if rule.endpoint == "static":
+            continue
+        methods = rule.methods or set()
+        for method in methods:
+            if method in ("HEAD", "OPTIONS"):
+                continue
+            flask_keys.add((rule.rule, method.lower()))
+
+    assert flask_keys == registry_keys, (
+        f"Расхождение Flask url_map и registry.get_contracts(): "
+        f"только в Flask={sorted(flask_keys - registry_keys)}, "
+        f"только в registry={sorted(registry_keys - flask_keys)}"
+    )
+
+
+def test_register_contract_rejects_duplicate_operation_id() -> None:
+    import pytest
+
+    from src.api import registry
+
+    contracts = registry.get_contracts()
+    operation_ids = [contract.operation_id for contract in contracts]
+    assert len(operation_ids) == len(
+        set(operation_ids)
+    ), "В registry.get_contracts() обнаружены дубликаты operation_id"
+
+    # Негативный тест: регистрация нового маршрута с уже занятым operation_id
+    # должна падать с ValueError и не менять состояние реестра.
+    existing_op_id = contracts[0].operation_id
+    duplicate = registry.RouteContract(
+        path="/__duplicate_op_id_probe__",
+        method="GET",
+        operation_id=existing_op_id,
+        summary="Probe",
+        tag="Probe",
+    )
+    saved_contracts = list(registry._CONTRACTS)
+    saved_keys = set(registry._CONTRACT_KEYS)
+    saved_op_ids = set(registry._OPERATION_IDS)
+    try:
+        with pytest.raises(ValueError, match="Duplicate operation_id"):
+            registry.register_contract(duplicate)
+    finally:
+        registry._CONTRACTS[:] = saved_contracts
+        registry._CONTRACT_KEYS.clear()
+        registry._CONTRACT_KEYS.update(saved_keys)
+        registry._OPERATION_IDS.clear()
+        registry._OPERATION_IDS.update(saved_op_ids)
+
+
+def test_openapi_has_no_unused_component_schemas() -> None:
+    from src.api import openapi
+
+    spec = openapi.build_openapi_spec()
+    components = spec["components"]
+    assert isinstance(components, dict)
+    oa_schemas = components["schemas"]
+    assert isinstance(oa_schemas, dict)
+
+    prefix = "#/components/schemas/"
+    reachable: set[str] = set()
+    queue = [
+        ref[len(prefix) :]
+        for ref in _collect_refs(spec["paths"])
+        if ref.startswith(prefix)
+    ]
+    while queue:
+        schema_name = queue.pop()
+        if schema_name in reachable:
+            continue
+        reachable.add(schema_name)
+        schema_body = oa_schemas.get(schema_name)
+        if schema_body is not None:
+            for ref in _collect_refs(schema_body):
+                if ref.startswith(prefix):
+                    target = ref[len(prefix) :]
+                    if target not in reachable:
+                        queue.append(target)
+
+    unused = sorted(set(oa_schemas.keys()) - reachable)
+    assert not unused, f"Найдены неиспользуемые схемы в components/schemas: {unused}"
+
+
+def test_all_response_schemas_match_db_nullable() -> None:
+    from src.api import openapi
+    from src.db import scheme
+
+    spec = openapi.build_openapi_spec()
+    components = spec["components"]
+    assert isinstance(components, dict)
+    oa_schemas = components["schemas"]
+    assert isinstance(oa_schemas, dict)
+
+    user_cols = scheme.User.__table__.columns
+    article_cols = scheme.Article.__table__.columns
+    preview_cols = scheme.ArticlePreview.__table__.columns
+    comment_cols = scheme.Comment.__table__.columns
+
+    # Соответствие полей response-моделей колонкам БД.
+    # Comment.parent_id в БД nullable (NULL для корневых), но API намеренно
+    # отдаёт -1 (non-nullable int), поэтому это поле проверяется отдельно.
+    checks = [
+        (
+            "DeletedAuthorPreview",
+            user_cols,
+            [("is_deleted", "is_deleted")],
+        ),
+        (
+            "UserCreateResponse",
+            user_cols,
+            [("username", "username")],
+        ),
+        (
+            "ArticleCreateResponse",
+            article_cols,
+            [("article_id", "id")],
+        ),
+        (
+            "ArticlePreviewResponse",
+            article_cols,
+            [("id", "id"), ("title", "title"), ("creation_date", "creation_date")],
+        ),
+        (
+            "ArticlePreviewResponse",
+            preview_cols,
+            [("preview_content", "preview_content")],
+        ),
+        (
+            "ArticleFullPayload",
+            article_cols,
+            [("creation_date", "creation_date"), ("title", "title"), ("body", "body")],
+        ),
+        (
+            "ArticleFullPayload",
+            preview_cols,
+            [("preview", "preview_content")],
+        ),
+        (
+            "ArticleDataResponse",
+            article_cols,
+            [("creation_date", "creation_date")],
+        ),
+        (
+            "CommentCreateResponse",
+            comment_cols,
+            [("id", "id")],
+        ),
+        (
+            "CommentTreeNodeResponse",
+            comment_cols,
+            [
+                ("id", "id"),
+                ("is_deleted", "is_deleted"),
+                ("text", "text"),
+                ("creation_date", "creation_date"),
+            ],
+        ),
+        (
+            "CommentItemResponse",
+            comment_cols,
+            [
+                ("id", "id"),
+                ("article_id", "article_id"),
+                ("is_deleted", "is_deleted"),
+                ("text", "text"),
+                ("creation_date", "creation_date"),
+            ],
+        ),
+        (
+            "CommentDataResponse",
+            comment_cols,
+            [("is_deleted", "is_deleted"), ("creation_date", "creation_date")],
+        ),
+    ]
+
+    for schema_name, db_cols, field_pairs in checks:
+        oa_model = oa_schemas[schema_name]
+        assert isinstance(oa_model, dict)
+        oa_props = oa_model["properties"]
+        assert isinstance(oa_props, dict)
+        for schema_field, db_col in field_pairs:
+            expected_nullable = bool(db_cols[db_col].nullable)
+            prop = oa_props[schema_field]
+            assert isinstance(prop, dict)
+            assert _is_openapi_nullable(prop) is expected_nullable, (
+                f"{schema_name}.{schema_field} (БД {db_col}): "
+                f"ожидалось nullable={expected_nullable}"
+            )

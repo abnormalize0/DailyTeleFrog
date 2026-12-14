@@ -16,6 +16,11 @@ COPY start.py /app/start.py
 ENV PYTHONPATH=/app
 USER appuser
 
+# В образе нет curl/wget — используем встроенный urllib.request.
+# При 503 от /health urlopen бросает HTTPError и завершает проверку с кодом 1.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+
 # --no-control-socket: Gunicorn 27+ по умолчанию создаёт control socket в
 # /app/.gunicorn/gunicorn.ctl, что падает с PermissionError при read-only /app.
 CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--no-control-socket", "src.api.wsgi:create_app()"]

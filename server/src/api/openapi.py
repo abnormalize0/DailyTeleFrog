@@ -165,11 +165,17 @@ def _build_query_parameters(
     query_model: type[BaseModel],
     components: dict[str, object],
 ) -> list[dict[str, object]]:
-    """Строит список OpenAPI query-параметров из Pydantic-модели."""
-    schema_name = _register_model_schema(query_model, components, is_input=True)
-    model_schema = components.get(schema_name)
+    """Строит список OpenAPI query-параметров из Pydantic-модели.
+
+    Параметры инлайнятся в `paths`, поэтому корневую query-модель не добавляем
+    в `components/schemas`, чтобы не оставлять висячих схем без `$ref`.
+    Вложенные `$defs` при наличии переносятся в `components/schemas`.
+    """
+    raw = query_model.model_json_schema(ref_template="#/components/schemas/{model}")
+    model_schema = _rewrite_defs_refs(raw, components, is_input=True)
     if not isinstance(model_schema, dict):
         return []
+    _normalize_schema_properties(model_schema, is_input=True)
     props = model_schema.get("properties")
     required_list = model_schema.get("required")
     required_set = set(required_list) if isinstance(required_list, list) else set()

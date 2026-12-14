@@ -26,3 +26,19 @@ date: 2026-12-11
 - В `tests/helpers.py` добавлены `"service-unavailable": 503` и проверка скалярных `minimum`/`maximum` в `check_endpoint_structure`.
 - В `shared.init_db` добавлен `connect_args={"connect_timeout": ...}` (меньше `--timeout` Gunicorn), в Dockerfiles добавлен `HEALTHCHECK`, а `make run` проверяет готовность `GET /health`.
 - `make verify` и полный `make test` проходят.
+
+## Итог
+
+- **Ветка:** `issue-0101-strengthen-openapi-tests-and-db-connect-timeout`
+- **Что сделано:**
+  - В `src/api/registry.py::register_contract` добавлена проверка уникальности `operation_id` через `_OPERATION_IDS`.
+  - В `src/api/openapi.py::_build_query_parameters` убрана регистрация корневой query-модели в `components/schemas`; перегенерирован `openapi.json` (`make openapi`) без 5 висячих query-схем (`ArticlesDataGetQuery`, `ArticlesGetQuery`, `CommentsDataGetQuery`, `TagsRelationQuery`, `UsersMeGetQuery`).
+  - В `src/api/tests/test_openapi.py` добавлены тесты на паритет `app.url_map` ↔ `registry.get_contracts()`, уникальность `operation_id` (включая негативный тест на дубликат), отсутствие неиспользуемых схем в `components/schemas` и DB-nullability для всех response-моделей; в `src/api/tests/test_int_bounds_and_path_validation.py` и `src/api/tests/test_tag_edge_whitespace.py` чтение query-схем переведено на инлайненные `paths[...]["parameters"]`.
+  - В `tests/helpers.py` добавлены `"service-unavailable": 503` в `ERROR_CODES` и проверка скалярных `minimum`/`maximum` в `_json_schema_to_field` / `_check_field_rules`.
+  - В `src/api/shared.py::init_db` добавлен `connect_args={"connect_timeout": DB_CONNECT_TIMEOUT_S}` (`5` с < `--timeout 30` Gunicorn) и тест `test_init_db_sets_connect_timeout` в `src/api/tests/test_engine_init.py`.
+  - В `deployment/code_server.dockerfile` (stage `prod`) и `deployment/code_mysql.dockerfile` добавлены инструкции `HEALTHCHECK`; в `Makefile` (`make run`) добавлено ожидание готовности `GET /health` до 30 с.
+- **Причины и решения:**
+  - Query-модели инлайнятся в `paths[...]["parameters"]`, поэтому их регистрация в `components/schemas` оставляла висячие схемы без `$ref`; при этом `_rewrite_defs_refs` сохранён, чтобы вложенные `$defs` (если появятся) всё равно корректно переносились в `components/schemas`.
+  - `DB_CONNECT_TIMEOUT_S = 5` гарантирует, что при недоступном/blackholed хосте БД воркер успевает вернуть `503 /errors/service-unavailable` на `GET /health`, а не падает по `SIGKILL` через 30 с.
+  - В `HEALTHCHECK` сервера и в `make run` используется встроенный `python3` (`urllib.request.urlopen`), чтобы не добавлять `curl`/`wget` в минимальный `prod`-образ и не зависеть от утилит хоста.
+  - Правки `Makefile`, `tests/helpers.py`, `src/api/tests/test_int_bounds_and_path_validation.py` и `src/api/tests/test_tag_edge_whitespace.py` выполнены по явному согласованию (`ALLOW_PROTECTED_PATHS` / `ALLOW_TEST_CHANGES_PATHS`).

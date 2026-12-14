@@ -147,6 +147,11 @@ app.after_request(_apply_cors)
 # Разрешённые origin берутся из CORS_ORIGINS; пустой список даёт fail-closed.
 cors: CORS = configure_cors(os.getenv("CORS_ORIGINS"))
 
+# Таймаут TCP-подключения к MySQL (секунды): строго меньше `--timeout 30`
+# Gunicorn, чтобы при недоступном/blackholed хосте БД воркер успевал вернуть
+# `503 /errors/service-unavailable` на `GET /health` вместо убийства по SIGKILL.
+DB_CONNECT_TIMEOUT_S = 5
+
 # Создаётся явно через init_db() на старте приложения (см. wsgi.create_app).
 _engine: Engine | None = None
 
@@ -188,6 +193,7 @@ def init_db(url: str) -> None:
         isolation_level="READ COMMITTED",
         pool_pre_ping=True,
         pool_recycle=3600,
+        connect_args={"connect_timeout": DB_CONNECT_TIMEOUT_S},
     )
     previous, _engine = _engine, engine
     if previous is not None:
@@ -249,6 +255,7 @@ def optional_auth(session: Session | None) -> tuple[str | None, Response | None]
 
 
 __all__ = [
+    "DB_CONNECT_TIMEOUT_S",
     "app",
     "configure_cors",
     "cors",

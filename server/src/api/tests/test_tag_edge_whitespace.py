@@ -172,6 +172,26 @@ def _prop_items(props: dict[str, object], field_name: str) -> dict[str, object]:
     return items
 
 
+def _query_param_schemas(
+    spec: dict[str, object], path: str, method: str
+) -> dict[str, object]:
+    """Возвращает словарь `{имя: schema}` для инлайненных query-параметров операции."""
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+    path_item = paths[path]
+    assert isinstance(path_item, dict)
+    operation = path_item[method]
+    assert isinstance(operation, dict)
+    params = operation["parameters"]
+    assert isinstance(params, list)
+    result: dict[str, object] = {}
+    for param in params:
+        assert isinstance(param, dict)
+        if param.get("in") == "query":
+            result[str(param["name"])] = param["schema"]
+    return result
+
+
 def test_openapi_marks_tag_fields_with_no_edge_whitespace() -> None:
     """OpenAPI отражает правило x-no-edge-whitespace для всех полей тегов."""
     spec = openapi.build_openapi_spec()
@@ -183,11 +203,11 @@ def test_openapi_marks_tag_fields_with_no_edge_whitespace() -> None:
     articles_post = _schema_props(schemas_dict, "ArticlesPostRequest")
     assert _prop_items(articles_post, "tags").get("x-no-edge-whitespace") is True
 
-    tags_rel = _schema_props(schemas_dict, "TagsRelationQuery")
+    tags_rel = _query_param_schemas(spec, "/tags/subscription", "put")
     tag_prop = tags_rel["tag"]
     assert isinstance(tag_prop, dict)
     assert tag_prop.get("x-no-edge-whitespace") is True
 
-    articles_get = _schema_props(schemas_dict, "ArticlesGetQuery")
+    articles_get = _query_param_schemas(spec, "/articles", "get")
     assert _prop_items(articles_get, "include_tags").get("x-no-edge-whitespace") is True
     assert _prop_items(articles_get, "exclude_tags").get("x-no-edge-whitespace") is True

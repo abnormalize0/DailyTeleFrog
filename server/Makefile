@@ -53,6 +53,16 @@ run: ## Поднять с нуля (или перезапустить) БД с v
 	$(MAKE) init-db
 	@docker rm -f server >/dev/null 2>&1 || true
 	$(RUN_SERVER)
+	# Ждём готовности HTTP-эндпоинта /health (поднимаются воркеры Gunicorn и пул БД).
+	@i=0; while [ $$i -lt 30 ]; do \
+		if docker exec server python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)" >/dev/null 2>&1; then \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "Error: Server did not pass /health within 30 seconds" >&2; \
+	exit 1
 
 .PHONY: stop
 stop: ## Остановить и удалить контейнеры сервера и БД (данные в volume mvp-mysql-data сохраняются).

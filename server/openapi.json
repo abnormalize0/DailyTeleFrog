@@ -274,35 +274,6 @@
         "title": "ArticlesCommentsPostRequest",
         "type": "object"
       },
-      "ArticlesDataGetQuery": {
-        "additionalProperties": false,
-        "description": "Query-параметры GET /articles/{id}/data.",
-        "properties": {
-          "requested_data": {
-            "items": {
-              "enum": [
-                "likes",
-                "dislikes",
-                "rating",
-                "comments_count",
-                "creation_date",
-                "tags",
-                "is_liked",
-                "is_disliked"
-              ],
-              "type": "string"
-            },
-            "maxItems": 8,
-            "title": "Requested Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "requested_data"
-        ],
-        "title": "ArticlesDataGetQuery",
-        "type": "object"
-      },
       "ArticlesFeedResponse": {
         "additionalProperties": false,
         "description": "Ответ 200 GET /articles (см. decisions/0028).",
@@ -336,107 +307,6 @@
           "has_more"
         ],
         "title": "ArticlesFeedResponse",
-        "type": "object"
-      },
-      "ArticlesGetQuery": {
-        "additionalProperties": false,
-        "description": "Query-параметры GET /articles.",
-        "properties": {
-          "cursor": {
-            "maxLength": 256,
-            "title": "Cursor",
-            "type": "string"
-          },
-          "exclude_authors": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 30,
-            "title": "Exclude Authors",
-            "type": "array"
-          },
-          "exclude_tags": {
-            "items": {
-              "type": "string",
-              "x-no-edge-whitespace": true
-            },
-            "maxItems": 30,
-            "title": "Exclude Tags",
-            "type": "array"
-          },
-          "include_authors": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 30,
-            "title": "Include Authors",
-            "type": "array"
-          },
-          "include_nonsub": {
-            "default": true,
-            "title": "Include Nonsub",
-            "type": "boolean"
-          },
-          "include_tags": {
-            "items": {
-              "type": "string",
-              "x-no-edge-whitespace": true
-            },
-            "maxItems": 30,
-            "title": "Include Tags",
-            "type": "array"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 50,
-            "minimum": 1,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "lower_date": {
-            "maximum": 9223372036854775807,
-            "minimum": -9223372036854775808,
-            "title": "Lower Date",
-            "type": "integer"
-          },
-          "lower_rating": {
-            "maximum": 9223372036854775807,
-            "minimum": -9223372036854775808,
-            "title": "Lower Rating",
-            "type": "integer"
-          },
-          "sort_column": {
-            "default": "creation_date",
-            "enum": [
-              "creation_date",
-              "rating"
-            ],
-            "title": "Sort Column",
-            "type": "string"
-          },
-          "sort_direction": {
-            "default": "descending",
-            "enum": [
-              "descending",
-              "ascending"
-            ],
-            "title": "Sort Direction",
-            "type": "string"
-          },
-          "upper_date": {
-            "maximum": 9223372036854775807,
-            "minimum": -9223372036854775808,
-            "title": "Upper Date",
-            "type": "integer"
-          },
-          "upper_rating": {
-            "maximum": 9223372036854775807,
-            "minimum": -9223372036854775808,
-            "title": "Upper Rating",
-            "type": "integer"
-          }
-        },
-        "title": "ArticlesGetQuery",
         "type": "object"
       },
       "ArticlesPostRequest": {
@@ -809,33 +679,6 @@
         "title": "CommentTreeNodeResponse",
         "type": "object"
       },
-      "CommentsDataGetQuery": {
-        "additionalProperties": false,
-        "description": "Query-параметры GET /comments/{id}/data.",
-        "properties": {
-          "requested_data": {
-            "items": {
-              "enum": [
-                "likes",
-                "dislikes",
-                "rating",
-                "creation_date",
-                "is_liked",
-                "is_disliked"
-              ],
-              "type": "string"
-            },
-            "maxItems": 6,
-            "title": "Requested Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "requested_data"
-        ],
-        "title": "CommentsDataGetQuery",
-        "type": "object"
-      },
       "DeletedAuthorPreview": {
         "additionalProperties": false,
         "description": "Заглушка превью для удалённого аккаунта автора.",
@@ -938,25 +781,6 @@
           "detail"
         ],
         "title": "ProblemDetails",
-        "type": "object"
-      },
-      "TagsRelationQuery": {
-        "additionalProperties": false,
-        "description": "Query-параметры PUT/DELETE /tags/subscription и /tags/blacklist.",
-        "properties": {
-          "tag": {
-            "maxLength": 64,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "title": "Tag",
-            "type": "string",
-            "x-no-edge-whitespace": true,
-            "x-not-blank": true
-          }
-        },
-        "required": [
-          "tag"
-        ],
-        "title": "TagsRelationQuery",
         "type": "object"
       },
       "UserCreateResponse": {
@@ -1092,38 +916,6 @@
           "email"
         ],
         "title": "UsersMeEmailPutRequest",
-        "type": "object"
-      },
-      "UsersMeGetQuery": {
-        "additionalProperties": false,
-        "description": "Query-параметры GET /users/me.",
-        "properties": {
-          "requested_data": {
-            "items": {
-              "enum": [
-                "nickname",
-                "email",
-                "name_history",
-                "avatar",
-                "sub_tags",
-                "blocked_tags",
-                "sub_users",
-                "blocked_users",
-                "description",
-                "creation_date",
-                "rating"
-              ],
-              "type": "string"
-            },
-            "maxItems": 11,
-            "title": "Requested Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "requested_data"
-        ],
-        "title": "UsersMeGetQuery",
         "type": "object"
       },
       "UsersMePasswordPutRequest": {
