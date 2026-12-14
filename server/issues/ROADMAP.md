@@ -65,18 +65,44 @@
 
 ---
 
+## Исправления, надёжность и долг (по итогам аудита 2026-12-14, см. [0106](done/0106-full-audit-2026-12-14.md))
+
+### P0 (до продуктовых фич)
+
+34. [0107](0107-lock-users-me-patch-and-fix-auth-concurrency-gaps.md) — взять `lock_user=True` в `PATCH /users/me` (устранить `S → X` deadlock `1213` → `500`, мутацию удалённого аккаунта и потерю `user_name_history`) и закрыть пробелы Auth-гонок в `test_concurrency.py`.
+
+### P1 (SQL/снимки, Quality Gate и синхронизация документации)
+
+35. [0108](0108-fix-feed-keyset-cursor-mysql-range-seek.md) — развернуть keyset-курсор `tuple_` в `GET /articles` под O(1) `type='range'` seek MySQL 8.4 и протолкнуть курсор до рейтинга при `sort_column="creation_date"`.
+36. [0109](0109-fix-comment-from-article-authors-snapshot.md) — загружать авторов в `comment.from_article` прямым `users WHERE username IN (...)` (убрать аномалию `READ COMMITTED` с ложным `{"is_deleted": True}` и тяжёлый `SELECT DISTINCT ... JOIN comments`).
+37. [0110](0110-unify-single-snapshot-reaction-and-relation-reads.md) — читать взаимоисключающие `(is_liked, is_disliked)` и `(sub_*, blocked_*)` за один `SELECT`-снимок в `backend.py`, `src/db/*` и `article_feed.py`.
+38. [0111](0111-fix-audit-prep-gitignore-and-quality-gate-config.md) — починить `quality/audit_prep.py` (`-r`, `requirements-base.txt`), добавить `/venv` в `.gitignore`, выровнять `import-linter` и `quality/install-hooks.sh`.
+39. [0112](0112-restore-strict-mypy-for-e2e-tests.md) — исправить 117 ошибок `mypy --strict` в `tests/` и вернуть `tests` в `quality/quality_checks.py`.
+40. [0113](0113-fix-test-engine-leaks-and-wsgi-sqlite-fallback.md) — устранить утечки `Engine` в `test_api_health.py`, `test_article_serialization.py`, `conftest.py` и убрать сломанный SQLite-фолбэк из `test_wsgi.py`.
+41. [0114](0114-sync-skills-audit-prompt-and-adrs-after-audit.md) — синхронизировать скиллы (`dailytelefrog-db-schema`, `dailytelefrog-self-review`), `architectural-audit.md`, ADR (`0009`, `0014`, `0023`, `0025`, `0027`), `README.md` и `docs/dev-commands.md`.
+
+### P2 (валидация, MySQL 8.4, очистка и гигиена)
+
+42. [0115](0115-harden-strict-input-model-and-endpoint-structure-checks.md) — закрыть латентные пробелы `_StrictInputModel` (`allow_inf_nan`, вложенные `list`, `list[Enum]`) и обновить `check_endpoint_structure` (`x-no-edge-whitespace`, убрать мёртвый `item_min`).
+43. [0116](0116-replace-mysql84-deprecated-values-and-add-comment-rating-index.md) — убрать deprecated `VALUES()` в 4 UPSERT под MySQL 8.4 и добавить составной индекс `comments(author_username, is_deleted, article_id)` для `user.get_rating`.
+44. [0117](0117-remove-dead-comment-helpers-and-batch-user-patch.md) — удалить продакшн-мёртвые `comment.is_deleted`/`comment.creation_date`, объединить многополевой `PATCH /users/me` в 1 `SELECT` + 1 `UPDATE` и почистить недостижимые ветки/докстринги `src/backend.py`.
+45. [0118](0118-harden-makefile-docker-build-and-pin-werkzeug.md) — подтянуть `Makefile` (`test-env`, `restart-server`), зафиксировать `Werkzeug` в `requirements-base.txt` и очистить `prod`-образ / `.dockerignore`.
+46. [0119](0119-cleanup-e2e-test-assertions-and-helper-duplication.md) — усилить ассерты e2e-тестов (`test_logging.py`, 12 `.json()`, 28 захардкоженных ID), убрать дубли `_capture_sql`/`_encode_raw_cursor` и расширить `test_exports.py`/`test_request_status.py`.
+
+---
+
 ## Продуктовые фичи
 
-34. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
-35. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
-36. [0005](0005-article-drafts.md) — добавить черновики статей.
-37. [0003](0003-communities.md) — добавить сообщества.
+47. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
+48. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
+49. [0005](0005-article-drafts.md) — добавить черновики статей.
+50. [0003](0003-communities.md) — добавить сообщества.
 
 ---
 
 ## Опциональный бэклог оптимизаций (только по данным профайлера)
 
-38. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
-39. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
-40. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
-41. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~
+51. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
+52. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
+53. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
+54. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~
