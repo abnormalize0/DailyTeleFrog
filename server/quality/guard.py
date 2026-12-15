@@ -41,10 +41,13 @@ PROTECTED_PREFIXES = (
 
 TEST_FILE_RE = re.compile(r"^(?:src/(?:.+/)?tests|tests)(?:/[^/]+)+\.py$")
 CONFTEST_RE = re.compile(r"^(?:src/(?:.+/)?)?conftest\.py$")
+# Ловим маркеры пропуска и на декораторах (@pytest.mark.skip), и на уровне модуля
+# (pytestmark = pytest.mark.skip / [pytest.mark.skipif(...)] / mark.xfail), а также
+# прямые вызовы pytest.skip/xfail/importorskip и их импорты.
 SKIP_OR_XFAIL_RE = re.compile(
-    r"(?:@pytest\.mark\.(?:skip|skipif|xfail)"
-    r"|pytest\.(?:skip|xfail|importorskip)\("
-    r"|from\s+pytest\s+import\b.*\b(?:skip|xfail|importorskip)\b)"
+    r"(?:\b(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b"
+    r"|\bpytest\.(?:skip|xfail|importorskip)\("
+    r"|\bfrom\s+pytest\s+import\b.*\b(?:skip|xfail|importorskip)\b)"
 )
 
 

@@ -1097,3 +1097,218 @@ def test_audit_prep_checks_requirements_test_and_allows_gunicorn(
     assert findings == [
         "- `deployment/requirements-test.txt`: `unused-test-pkg` не найден в импортах"
     ]
+
+
+@pytest.mark.parametrize(
+    "form_name,snippet",
+    [
+        ("single_skip", "pytestmark = pytest.mark.skip\n"),
+        (
+            "single_skipif",
+            'pytestmark = pytest.mark.skipif(True, reason="blocked")\n',
+        ),
+        ("single_xfail", 'pytestmark = pytest.mark.xfail(reason="broken")\n'),
+        ("list_skip", "pytestmark = [pytest.mark.slow, pytest.mark.skip]\n"),
+        (
+            "list_skipif",
+            'pytestmark = [pytest.mark.skipif(True, reason="blocked")]\n',
+        ),
+        (
+            "multiline_list_xfail",
+            "pytestmark = [\n"
+            "    pytest.mark.slow,\n"
+            '    pytest.mark.xfail(reason="broken"),\n'
+            "]\n",
+        ),
+    ],
+)
+def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
+    tmp_path: Path,
+    form_name: str,
+    snippet: str,
+) -> None:
+    """Модульные skip/skipif/xfail блокируются в новом файле, индексе и белом списке."""
+    _init_git_repo(tmp_path)
+    test_dirs = ("tests/routes", "src/tests", "src/db/tests")
+    existing_rels: list[str] = []
+    for rel_dir in test_dirs:
+        target_dir = tmp_path / "server" / rel_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        existing_rel = f"{rel_dir}/test_existing_{form_name}.py"
+        (tmp_path / "server" / existing_rel).write_text(
+            "import pytest\ndef test_ok() -> None:\n    assert True\n",
+            encoding="utf-8",
+        )
+        existing_rels.append(existing_rel)
+    subprocess.run(
+        ["git", "add", *[f"server/{rel}" for rel in existing_rels]],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add existing tests"], cwd=tmp_path, check=True
+    )
+
+    for rel_dir, existing_rel in zip(test_dirs, existing_rels, strict=True):
+        existing_file = tmp_path / "server" / existing_rel
+
+        # 1. Новый неотслеживаемый файл.
+        untracked_rel = f"{rel_dir}/test_new_{form_name}.py"
+        untracked_file = tmp_path / "server" / untracked_rel
+        untracked_file.write_text(
+            f"import pytest\n{snippet}def test_case() -> None:\n    assert True\n",
+            encoding="utf-8",
+        )
+        v_untracked = find_guard_violations(tmp_path, "server/", None)
+        assert any(
+            "skip/xfail" in v and untracked_rel in v for v in v_untracked
+        ), v_untracked
+        untracked_file.unlink()
+
+        # 2. Новый файл в индексе (включая staged-only с откатом working tree).
+        staged_rel = f"{rel_dir}/test_staged_{form_name}.py"
+        staged_file = tmp_path / "server" / staged_rel
+        staged_file.write_text(
+            f"import pytest\n{snippet}def test_case() -> None:\n    assert True\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", f"server/{staged_rel}"], cwd=tmp_path, check=True)
+        staged_file.write_text(
+            "def test_case() -> None:\n    assert True\n", encoding="utf-8"
+        )
+        v_staged = find_guard_violations(tmp_path, "server/", None)
+        assert any("skip/xfail" in v and staged_rel in v for v in v_staged), v_staged
+        subprocess.run(
+            ["git", "rm", "-qf", f"server/{staged_rel}"], cwd=tmp_path, check=True
+        )
+
+        # 3. Добавление модульного маркера в существующий тест при белом списке
+        # (в working tree и в staged-индексе).
+        existing_file.write_text(
+            f"import pytest\n{snippet}def test_ok() -> None:\n    assert True\n",
+            encoding="utf-8",
+        )
+        v_allowed_wt = find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_test_changes={existing_rel},
+        )
+        assert any(
+            "skip/xfail" in v and existing_rel in v for v in v_allowed_wt
+        ), v_allowed_wt
+
+        subprocess.run(
+            ["git", "add", f"server/{existing_rel}"], cwd=tmp_path, check=True
+        )
+        subprocess.run(
+            ["git", "checkout", "--", f"server/{existing_rel}"],
+            cwd=tmp_path,
+            check=True,
+        )
+        v_allowed_staged = find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_test_changes={existing_rel},
+        )
+        assert any(
+            "skip/xfail" in v and existing_rel in v for v in v_allowed_staged
+        ), v_allowed_staged
+        subprocess.run(
+            ["git", "reset", "-q", "HEAD", "--", f"server/{existing_rel}"],
+            cwd=tmp_path,
+            check=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "rel_dir",
+    [
+        "tests/routes",
+        "src/tests",
+        "src/db/tests",
+    ],
+)
+def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
+    tmp_path: Path,
+    rel_dir: str,
+) -> None:
+    """Обычные маркеры и параметризация проходят, а декораторы/вызовы блокируются."""
+    _init_git_repo(tmp_path)
+    target_dir = tmp_path / "server" / rel_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    existing_rel = f"{rel_dir}/test_allowed_existing.py"
+    existing_file = tmp_path / "server" / existing_rel
+    existing_file.write_text(
+        "import pytest\ndef test_ok() -> None:\n    assert True\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", f"server/{existing_rel}"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add clean test"], cwd=tmp_path, check=True
+    )
+
+    clean_body = (
+        "import pytest\n"
+        "pytestmark = [\n"
+        "    pytest.mark.slow,\n"
+        '    pytest.mark.usefixtures("db"),\n'
+        "    pytest.mark.skipped,\n"
+        "]\n"
+        '@pytest.mark.parametrize("value", [1, 2])\n'
+        "def test_ok(value: int) -> None:\n"
+        "    assert value > 0\n"
+    )
+
+    # Новый неотслеживаемый файл, файл в индексе и правка разрешённого старого теста.
+    new_file = tmp_path / "server" / f"{rel_dir}/test_clean_new.py"
+    new_file.write_text(clean_body, encoding="utf-8")
+
+    staged_rel = f"{rel_dir}/test_clean_staged.py"
+    staged_file = tmp_path / "server" / staged_rel
+    staged_file.write_text(clean_body, encoding="utf-8")
+    subprocess.run(["git", "add", f"server/{staged_rel}"], cwd=tmp_path, check=True)
+
+    existing_file.write_text(clean_body, encoding="utf-8")
+    assert (
+        find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_test_changes={existing_rel},
+        )
+        == []
+    )
+
+    # Старые отрицательные примеры (декораторы и прямые вызовы) всё так же блокируются.
+    for idx, bad_line in enumerate(
+        (
+            "@pytest.mark.skip\n",
+            '@pytest.mark.skipif(True, reason="no")\n',
+            "@pytest.mark.xfail\n",
+            'pytest.skip("no")\n',
+            'pytest.xfail("no")\n',
+            'pytest.importorskip("missing")\n',
+            "from pytest import skip\n",
+        ),
+        start=1,
+    ):
+        bad_rel = f"{rel_dir}/test_old_bad_{idx}.py"
+        bad_file = tmp_path / "server" / bad_rel
+        bad_file.write_text(
+            f"import pytest\n{bad_line}def test_bad() -> None:\n    assert True\n",
+            encoding="utf-8",
+        )
+        violations = find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_test_changes={existing_rel},
+        )
+        assert any("skip/xfail" in v and bad_rel in v for v in violations), (
+            bad_line,
+            violations,
+        )
+        bad_file.unlink()
