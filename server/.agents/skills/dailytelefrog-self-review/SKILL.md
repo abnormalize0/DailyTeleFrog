@@ -18,9 +18,10 @@ description: "Use at the end of every DailyTeleFrog backend task before reportin
 ## Шаг 1. Подготовка diff от `main`
 
 1. Прогнать `black`, `make verify` и полный `make test` (unit + e2e).
-2. Снять полный статус и сырой diff от базы ветки (исключая `openapi.json` и `issues/**`, чтобы `## Итог` и заметки автора не утекали к ревьюеру) двумя отдельными простыми вызовами `git` без присваивания переменных, `$(...)`, `;`, `||` и `2>/dev/null`:
+2. Снять полный статус, сырой diff от базы ветки и список новых неотслеживаемых файлов (исключая `server/openapi.json`, `server/issues/**` и `issues/**`, чтобы `## Итог` и заметки автора не утекали к ревьюеру) отдельными простыми вызовами `git` без присваивания переменных, `$(...)`, `;`, `||` и `2>/dev/null`:
    - сначала получить базовый коммит `<base>` командой `git merge-base main HEAD` (если команда вернула ошибку или мы на `main` — использовать `HEAD`);
-   - затем отдельными командами выполнить `git status --short` и `git diff <base>` (подставив полученный хеш напрямую):
+   - использовать pathspec с префиксом `:(top)` — он всегда разрешается от корня git-репозитория, поэтому команды дают одинаковый результат и из `server/`, и из корня репозитория (включая закоммиченные, staged и unstaged изменения кода и ADR в `decisions/`);
+   - затем отдельными командами выполнить:
 
 ```bash
 git merge-base main HEAD
@@ -31,10 +32,17 @@ git status --short
 ```
 
 ```bash
-git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/**' ':!issues/**'
+git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'
 ```
 
-Дополнительно собери список новых неотслеживаемых кодовых файлов (не `issues/**`).
+```bash
+git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'
+```
+
+3. **Контроль полноты перед запуском ревьюера:** если `git diff <base>` вернул пустой вывод, явно различи три состояния до запуска субагента:
+   - **Есть только новые неотслеживаемые файлы (без индекса):** `git ls-files --others` не пуст — это допустимо, передай ревьюеру список новых файлов (ревьюер прочитает их напрямую).
+   - **Изменены только исключённые пути (`server/openapi.json`, `server/issues/**`, `issues/**`):** `git ls-files --others` пуст, а `git status --short` и `git diff --name-only <base> -- ':(top)server/' ':(top)decisions/'` содержат только исключённые пути — проверяемых изменений нет.
+   - **Несоответствие (есть отслеживаемые изменения в `server/` или `decisions/` вне исключений, либо ожидались правки по задаче, но diff пуст):** **остановись** и не запускай ревьюера с неполными данными — сначала найди и устрани причину (pathspec `:(top)`, базовый коммит `<base>` или рабочий каталог).
 
 ## Шаг 2. Независимый субагент-ревьюер (прагматичный ревьюер)
 
@@ -43,7 +51,7 @@ git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/*
 - `Model: "pro"`;
 - `Role: "Pragmatic Diff Reviewer"`.
 
-**Изоляция входа:** передавай **только** (а) исходную постановку задачи с инвариантами, AC, сценариями и согласованными уточнениями пользователя, (б) полный `git status --short` + сырой diff с исключениями и список новых кодовых файлов, (в) пути к `server/ARCH_INVARIANTS.md`, `server/decisions/0019-accepted-risks-and-open-backlog.md` и `server/src/db/scheme/base.py`. Запрещено передавать рассуждения/саммари автора или подсказки по ADR.
+**Изоляция входа:** передавай **только** (а) исходную постановку задачи с инвариантами, AC, сценариями и согласованными уточнениями пользователя, (б) полный `git status --short` + сырой diff с исключениями и список новых неотслеживаемых файлов (из `git ls-files --full-name --others`), (в) пути к `server/ARCH_INVARIANTS.md`, `server/decisions/0019-accepted-risks-and-open-backlog.md` и `server/src/db/scheme/base.py`. Запрещено передавать рассуждения/саммари автора или подсказки по ADR.
 
 ### Шаблон промпта для субагента-ревьюера
 
@@ -58,10 +66,10 @@ git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/*
 {ВЫВОД git status --short}
 
 Сырой git diff от базы ветки (без openapi.json и issues/):
-{ВЫВОД git diff <base> -- server/ decisions/ ':!server/openapi.json' ':!server/issues/**' ':!issues/**'}
+{ВЫВОД git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'}
 
-Новые неотслеживаемые кодовые файлы (если есть):
-{СПИСОК НОВЫХ КОДОВЫХ ФАЙЛОВ}
+Новые неотслеживаемые файлы (без openapi.json и issues/, если есть):
+{ВЫВОД git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'}
 
 Базовые правила (прочитай перед вердиктом):
 - server/ARCH_INVARIANTS.md
