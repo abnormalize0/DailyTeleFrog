@@ -65,44 +65,63 @@
 
 ---
 
-## Исправления, надёжность и долг (по итогам аудита 2026-12-14, см. [0106](done/0106-full-audit-2026-12-14.md))
+## Исправления по [полному аудиту 0120](done/0120-full-audit-v1-2026-12-14.md) от 14 декабря 2026 года
 
-### P0 (до продуктовых фич)
+В скобках указаны находки отчёта. Все 25 задач обязательны. До продуктовых фич закрыть P0 и P1 и подтвердить результат [регрессионным аудитом](../.agents/prompts/regression-audit.md). Оставшиеся P2 допустимы при `READY WITH DEBT`.
 
-34. [0107](0107-lock-users-me-patch-and-fix-auth-concurrency-gaps.md) — взять `lock_user=True` в `PATCH /users/me` (устранить `S → X` deadlock `1213` → `500`, мутацию удалённого аккаунта и потерю `user_name_history`) и закрыть пробелы Auth-гонок в `test_concurrency.py`.
+### P0 — сохранность данных и отзыв доступа
 
-### P1 (SQL/снимки, Quality Gate и синхронизация документации)
+34. [0121](0121-protect-test-database.md) — Защитить рабочую БД от пересоздания тестовыми фикстурами (AUD-001).
+35. [0122](0122-serialize-profile-patch.md) — Сериализовать PATCH /users/me с отзывом доступа и сменой никнейма (AUD-002, AUD-003).
 
-35. [0108](0108-fix-feed-keyset-cursor-mysql-range-seek.md) — развернуть keyset-курсор `tuple_` в `GET /articles` под O(1) `type='range'` seek MySQL 8.4 и протолкнуть курсор до рейтинга при `sort_column="creation_date"`.
-36. [0109](0109-fix-comment-from-article-authors-snapshot.md) — загружать авторов в `comment.from_article` прямым `users WHERE username IN (...)` (убрать аномалию `READ COMMITTED` с ложным `{"is_deleted": True}` и тяжёлый `SELECT DISTINCT ... JOIN comments`).
-37. [0110](0110-unify-single-snapshot-reaction-and-relation-reads.md) — читать взаимоисключающие `(is_liked, is_disliked)` и `(sub_*, blocked_*)` за один `SELECT`-снимок в `backend.py`, `src/db/*` и `article_feed.py`.
-38. [0111](0111-fix-audit-prep-gitignore-and-quality-gate-config.md) — починить `quality/audit_prep.py` (`-r`, `requirements-base.txt`), добавить `/venv` в `.gitignore`, выровнять `import-linter` и `quality/install-hooks.sh`.
-39. [0112](0112-restore-strict-mypy-for-e2e-tests.md) — исправить 117 ошибок `mypy --strict` в `tests/` и вернуть `tests` в `quality/quality_checks.py`.
-40. [0113](0113-fix-test-engine-leaks-and-wsgi-sqlite-fallback.md) — устранить утечки `Engine` в `test_api_health.py`, `test_article_serialization.py`, `conftest.py` и убрать сломанный SQLite-фолбэк из `test_wsgi.py`.
-41. [0114](0114-sync-skills-audit-prompt-and-adrs-after-audit.md) — синхронизировать скиллы (`dailytelefrog-db-schema`, `dailytelefrog-self-review`), `architectural-audit.md`, ADR (`0009`, `0014`, `0023`, `0025`, `0027`), `README.md` и `docs/dev-commands.md`.
+### P1 — контроль выполнения задач
 
-### P2 (валидация, MySQL 8.4, очистка и гигиена)
+36. [0123](0123-review-diff-from-server.md) — Исправить получение полного diff для независимого ревью (AUD-010).
+37. [0124](0124-guard-module-pytest-marks.md) — Проверять модульные маркеры пропуска в guard (AUD-012).
+38. [0125](0125-restore-e2e-mypy.md) — Вернуть строгую типизацию tests в Quality Gate (AUD-011).
 
-42. [0115](0115-harden-strict-input-model-and-endpoint-structure-checks.md) — закрыть латентные пробелы `_StrictInputModel` (`allow_inf_nan`, вложенные `list`, `list[Enum]`) и обновить `check_endpoint_structure` (`x-no-edge-whitespace`, убрать мёртвый `item_min`).
-43. [0116](0116-replace-mysql84-deprecated-values-and-add-comment-rating-index.md) — убрать deprecated `VALUES()` в 4 UPSERT под MySQL 8.4 и добавить составной индекс `comments(author_username, is_deleted, article_id)` для `user.get_rating`.
-44. [0117](0117-remove-dead-comment-helpers-and-batch-user-patch.md) — удалить продакшн-мёртвые `comment.is_deleted`/`comment.creation_date`, объединить многополевой `PATCH /users/me` в 1 `SELECT` + 1 `UPDATE` и почистить недостижимые ветки/докстринги `src/backend.py`.
-45. [0118](0118-harden-makefile-docker-build-and-pin-werkzeug.md) — подтянуть `Makefile` (`test-env`, `restart-server`), зафиксировать `Werkzeug` в `requirements-base.txt` и очистить `prod`-образ / `.dockerignore`.
-46. [0119](0119-cleanup-e2e-test-assertions-and-helper-duplication.md) — усилить ассерты e2e-тестов (`test_logging.py`, 12 `.json()`, 28 захардкоженных ID), убрать дубли `_capture_sql`/`_encode_raw_cursor` и расширить `test_exports.py`/`test_request_status.py`.
+### P1 — корректность ответов, производительность и запуск
+
+39. [0126](0126-consistent-reaction-relation-reads.md) — Читать взаимоисключающие реакции и связи согласованно (AUD-004, AUD-005).
+40. [0127](0127-consistent-comment-authors.md) — Сохранить корректного автора при удалении комментария между чтениями (AUD-006).
+41. [0128](0128-feed-cursor-range-scan.md) — Устранить рост чтений при глубокой курсорной пагинации (AUD-007).
+42. [0129](0129-redact-error-response-logs.md) — Исключить значения полей запросов из журналов ошибок (AUD-008).
+43. [0130](0130-openapi-login-identifier.md) — Отразить выбор единственного идентификатора логина в OpenAPI (AUD-009).
+44. [0131](0131-restart-after-successful-build.md) — Сохранять работающий сервер при ошибке сборки (AUD-013).
+
+### P2 — обязательный технический долг
+
+Эти задачи можно выполнять параллельно с продуктовыми фичами после снятия блокеров. В 0143 сохранить защиту из 0121.
+
+45. [0132](0132-request-size-error-contract.md) — Согласовать ошибки превышения лимита тела запроса (AUD-014).
+46. [0133](0133-canonical-reaction-types.md) — Обеспечить канонические значения типов реакций в MySQL (AUD-015).
+47. [0134](0134-audit-requirements-includes.md) — Учитывать включения файлов зависимостей при подготовке аудита (AUD-016).
+48. [0135](0135-retire-unused-comment-helpers.md) — Убрать неиспользуемые функции чтения метаданных комментария (AUD-017).
+49. [0136](0136-join-race-workers-on-failure.md) — Завершать потоки тестов гонок при ошибке ожидания (AUD-018).
+50. [0137](0137-assert-auth-results-by-operation.md) — Проверять ответ каждой конкурентной операции Auth (AUD-019).
+51. [0138](0138-isolate-test-engines.md) — Изолировать глобальное состояние Engine между тестами (AUD-020).
+52. [0139](0139-remove-wsgi-sqlite-fallback.md) — Устранить SQLite-фолбэк в тестах WSGI (AUD-021).
+53. [0140](0140-assert-logging-validation-problem.md) — Проверять Problem Details в тесте логирования ошибки 422 (AUD-022).
+54. [0141](0141-verify-tag-whitespace-contract.md) — Проверять ограничения пробелов в тегах по OpenAPI (AUD-023).
+55. [0142](0142-align-index-skill.md) — Согласовать правила индексирования со схемой и ADR 0002 (AUD-024).
+56. [0143](0143-scope-container-environment.md) — Ограничить набор переменных окружения каждого контейнера (AUD-025).
+57. [0144](0144-preserve-test-logs-on-copy-error.md) — Сохранять предыдущие логи при ошибке копирования результатов (AUD-026).
+58. [0145](0145-align-local-venv-docs.md) — Унифицировать путь локального виртуального окружения (AUD-027).
 
 ---
 
 ## Продуктовые фичи
 
-47. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
-48. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
-49. [0005](0005-article-drafts.md) — добавить черновики статей.
-50. [0003](0003-communities.md) — добавить сообщества.
+59. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
+60. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
+61. [0005](0005-article-drafts.md) — добавить черновики статей.
+62. [0003](0003-communities.md) — добавить сообщества.
 
 ---
 
 ## Опциональный бэклог оптимизаций (только по данным профайлера)
 
-51. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
-52. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
-53. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
-54. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~
+63. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
+64. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
+65. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
+66. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~
