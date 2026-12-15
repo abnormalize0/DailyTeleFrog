@@ -68,8 +68,8 @@ def lock_user(session: Session, username: str) -> None:
     """Блокирует строку пользователя до конца транзакции (FOR UPDATE).
 
     Используется для сериализации операций контура Auth и безопасности аккаунта
-    (refresh, logout, logout-all, смена пароля/почты, удаление аккаунта;
-    login использует FOR SHARE в user.authenticate).
+    (refresh, logout, logout-all, обновление профиля, смена пароля/почты,
+    удаление аккаунта; login использует FOR SHARE в user.authenticate).
     При уровне изоляции READ COMMITTED (см. shared.get_session) запрос, дождавшийся
     блокировки, видит актуальные закоммиченные изменения предыдущего запроса.
 

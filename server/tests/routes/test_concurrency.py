@@ -764,3 +764,209 @@ def test_users_post_vs_change_email_same_email(
     assert emails.count(target_email) == 1
     if first_op == "register":
         assert initial_email in emails
+
+
+def _send_profile_revocation(
+    revocation: str, access_token: str, refresh_token: str, password: str
+) -> requests.Response:
+    """Отправляет одну из операций отзыва токенов (включая одиночный logout).
+
+    Args:
+        revocation: вид отзыва ("logout", "logout_all", "change_password",
+            "delete_user").
+        access_token: действующий access token пользователя.
+        refresh_token: действующий refresh token пользователя.
+        password: текущий пароль пользователя.
+
+    Returns:
+        Ответ сервера на запрос отзыва.
+    """
+    if revocation == "logout":
+        return requests.post(
+            LOCALHOST + "/auth/logout",
+            json={"refresh_token": refresh_token},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+    return _send_revocation(revocation, access_token, password)
+
+
+@pytest.mark.parametrize(
+    "revocation", ["logout", "logout_all", "change_password", "delete_user"]
+)
+def test_revocation_blocks_profile_patch(
+    add_user, db_engine: Engine, read_all_rows, revocation: str
+) -> None:
+    _, password, initial_nickname, _, access_token, refresh_token = add_user()
+    initial_user = read_all_rows()["users"][0]
+    initial_description = initial_user.description
+    initial_avatar = initial_user.avatar
+
+    def _revoke() -> requests.Response:
+        return _send_profile_revocation(
+            revocation, access_token, refresh_token, password
+        )
+
+    def _patch() -> requests.Response:
+        return requests.patch(
+            LOCALHOST + "/users/me",
+            json={
+                "nickname": "patched_nick",
+                "description": "patched_desc",
+                "avatar": "https://patched.test/avatar.png",
+            },
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    revoke_resp, patch_resp = _run_ordered_race(
+        db_engine, "DELETE", "refresh_tokens", _revoke, _patch
+    )
+
+    assert revoke_resp.status_code == 204
+    assert_error(patch_resp, "invalid-token", "Missing or invalid token")
+
+    repeat_resp = requests.get(
+        LOCALHOST + "/users/me",
+        params={"requested_data": "nickname"},
+        headers=auth_headers(access_token),
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+    )
+    assert_error(repeat_resp, "invalid-token", "Missing or invalid token")
+
+    rows = read_all_rows()
+    assert rows["access_tokens"] == []
+    assert rows["refresh_tokens"] == []
+    assert rows["user_name_history"] == []
+    users = rows["users"]
+    assert len(users) == 1
+    assert users[0].nickname == initial_nickname
+    assert users[0].description == initial_description
+    assert users[0].avatar == initial_avatar
+    assert users[0].is_deleted is (revocation == "delete_user")
+
+
+@pytest.mark.parametrize(
+    "revocation", ["logout", "logout_all", "change_password", "delete_user"]
+)
+def test_profile_patch_before_revocation(
+    add_user, db_engine: Engine, read_all_rows, revocation: str
+) -> None:
+    username, password, initial_nickname, _, access_token, refresh_token = add_user()
+
+    def _patch() -> requests.Response:
+        return requests.patch(
+            LOCALHOST + "/users/me",
+            json={
+                "nickname": "patched_nick",
+                "description": "patched_desc",
+            },
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _revoke() -> requests.Response:
+        return _send_profile_revocation(
+            revocation, access_token, refresh_token, password
+        )
+
+    patch_resp, revoke_resp = _run_ordered_race(
+        db_engine, "UPDATE", "users", _patch, _revoke
+    )
+
+    assert patch_resp.status_code == 204
+    assert revoke_resp.status_code == 204
+
+    repeat_resp = requests.get(
+        LOCALHOST + "/users/me",
+        params={"requested_data": "nickname"},
+        headers=auth_headers(access_token),
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+    )
+    assert_error(repeat_resp, "invalid-token", "Missing or invalid token")
+
+    rows = read_all_rows()
+    assert rows["access_tokens"] == []
+    assert rows["refresh_tokens"] == []
+    assert [(row.username, row.old_name) for row in rows["user_name_history"]] == [
+        (username, initial_nickname)
+    ]
+    users = rows["users"]
+    assert len(users) == 1
+    assert users[0].nickname == "patched_nick"
+    assert users[0].description == "patched_desc"
+    assert users[0].is_deleted is (revocation == "delete_user")
+
+
+@pytest.mark.parametrize(
+    ("first_nick", "second_nick"),
+    [("Bravo", "Charlie"), ("Charlie", "Bravo")],
+)
+def test_profile_patch_concurrent_nickname_history(
+    db_engine: Engine,
+    read_all_rows,
+    first_nick: str,
+    second_nick: str,
+) -> None:
+    reg_resp = requests.post(
+        LOCALHOST + "/users",
+        json={
+            "username": "nick_racer",
+            "nickname": "Alpha",
+            "password": "tester_password",
+            "email": "nick_racer@test.test",
+        },
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+    )
+    assert reg_resp.status_code == 201
+    login_resp = requests.post(
+        LOCALHOST + "/auth/login",
+        json={"username": "nick_racer", "password": "tester_password"},
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+    )
+    assert login_resp.status_code == 200
+    access_token = login_resp.json()["access_token"]
+
+    def _patch_first() -> requests.Response:
+        return requests.patch(
+            LOCALHOST + "/users/me",
+            json={"nickname": first_nick},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _patch_second() -> requests.Response:
+        return requests.patch(
+            LOCALHOST + "/users/me",
+            json={"nickname": second_nick},
+            headers=auth_headers(access_token),
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    first_resp, second_resp = _run_ordered_race(
+        db_engine, "UPDATE", "users", _patch_first, _patch_second
+    )
+
+    assert first_resp.status_code == 204
+    assert second_resp.status_code == 204
+
+    rows = read_all_rows()
+    assert len(rows["users"]) == 1
+    assert rows["users"][0].nickname == second_nick
+    assert sorted(row.old_name for row in rows["user_name_history"]) == sorted(
+        ["Alpha", first_nick]
+    )
+
+    # Повторная отправка текущего имени не создаёт лишней записи в истории.
+    repeat_resp = requests.patch(
+        LOCALHOST + "/users/me",
+        json={"nickname": second_nick},
+        headers=auth_headers(access_token),
+        timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+    )
+    assert repeat_resp.status_code == 204
+    rows_after_repeat = read_all_rows()
+    assert rows_after_repeat["users"][0].nickname == second_nick
+    assert sorted(
+        row.old_name for row in rows_after_repeat["user_name_history"]
+    ) == sorted(["Alpha", first_nick])

@@ -170,8 +170,12 @@ def api_users_me_patch() -> ResponseReturnValue:
         raise RuntimeError("Unreachable")
     patch_data = payload.model_dump(exclude_unset=True)
     with get_session() as session:
-        username, auth_error = require_auth(session)
+        # Сериализуем изменение профиля с отзывом сессий и параллельными
+        # сменами nickname, чтобы не потерять историю имён и не пропустить
+        # запись после отзыва токена (см. decisions/0009-api-atomicity.md).
+        username, auth_error = require_auth(session, lock_user=True)
         if auth_error is not None:
+            session.rollback()
             return auth_error
         if username is None:
             raise RuntimeError("Unreachable")
