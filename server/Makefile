@@ -85,7 +85,20 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	# вызывают настоящий сбой записи (см. decisions/0009-api-atomicity.md).
 	# Порты на хост не публикуются: тесты запускаются внутри test-net через docker exec,
 	# поэтому make test не конфликтует с make run по 3306/5000.
-	docker run --env-file .env -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1
+	# Если задана MYSQL_TEST_DATABASE (в окружении или .env), переопределяем
+	# MYSQL_DATABASE внутри db-test, чтобы тестовая схема совпадала с
+	# MVP_DB_URL_TEST и не смешивалась с рабочей MYSQL_DATABASE.
+	@test_db="$${MYSQL_TEST_DATABASE:-}"; \
+	if [ -z "$$test_db" ] && [ -f .env ]; then \
+		test_db=$$(sed -n 's/^[[:space:]]*MYSQL_TEST_DATABASE[[:space:]]*=[[:space:]]*//p' .env | tail -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//'); \
+		test_db="$${test_db%\"}"; test_db="$${test_db#\"}"; \
+		test_db="$${test_db%\'}"; test_db="$${test_db#\'}"; \
+	fi; \
+	if [ -n "$$test_db" ]; then \
+		docker run --env-file .env -e "MYSQL_DATABASE=$$test_db" -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1; \
+	else \
+		docker run --env-file .env -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1; \
+	fi
 	docker run \
 	--env-file .env \
 	-d \

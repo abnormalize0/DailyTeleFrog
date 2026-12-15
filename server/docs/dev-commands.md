@@ -8,7 +8,7 @@ source venv/bin/activate
 pip install -r deployment/requirements.txt
 ```
 
-Конфигурация читается из `.env` в корне `server/`: `MVP_DB_URL_TEST` / `MVP_DB_URL_PRODUCTION` (SQLAlchemy DB URL), `CORS_ORIGINS` (список разрешённых origin через запятую; если не задан, CORS закрыт fail-closed) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). При локальном запуске вне Docker переменные из `.env` нужно предварительно экспортировать в shell (например, `set -a; source .env; set +a`). Схема БД через `start.py` не создаётся — для первичной инициализации используйте `python3 -m src.db.init_db` (`make init-db` / `make run` в Docker; тестовый набор пересоздаёт её сам).
+Конфигурация читается из `.env` в корне `server/` (шаблон — `.env.example`): `MVP_DB_URL_PRODUCTION` (рабочая схема, например `dailytelefrog`), `MVP_DB_URL_TEST` (отдельная тестовая схема с маркером `test` в имени, например `dailytelefrog_test`), `MYSQL_DATABASE` / `MYSQL_TEST_DATABASE` (схемы контейнеров `db` и `db-test`), `CORS_ORIGINS` (список разрешённых origin через запятую; если не задан, CORS закрыт fail-closed) и `MVP_PATH` (корень рабочей директории, внутри контейнеров — `/app`). При локальном запуске вне Docker на `127.0.0.1` используйте раздельные схемы (`dailytelefrog` и `dailytelefrog_test`) и предварительно экспортируйте переменные в shell (например, `set -a; source .env; set +a`). Схема БД через `start.py` не создаётся — для первичной инициализации используйте `python3 -m src.db.init_db` (`make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы только в проверенной тестовой схеме).
 
 ```bash
 # Продакшн-запуск через Gunicorn (без --preload; см. decisions/0023-gunicorn-wsgi-server.md)
@@ -40,6 +40,7 @@ docker cp ./src/. server-test:/app/src/                                         
 ```
 
 ## Устройство тестовых слоёв
+- **Защита БД (`src/tests/db_guard.py`):** обе фикстуры `db_engine`, а также `commit_rows` (`src/conftest.py`) и `server` (`tests/conftest.py`) до любого `drop_all`/`create_all` проверяют, что `MVP_DB_URL_TEST` и фактическая схема MySQL (`SELECT DATABASE()`) помечены как тестовые (`test`, `*_test`, `test_*`), а при заданной `MVP_DB_URL_PRODUCTION` цель `(сервер, схема)` не совпадает с рабочей независимо от учётных данных и алиасов `localhost`/`127.0.0.1`/`::1` (непарсящаяся `MVP_DB_URL_PRODUCTION` отклоняется fail-closed).
 - **Unit-тесты** (`src/**/tests/`): вызывают функции напрямую без HTTP; тесты с БД используют `session` из `src/conftest.py` с откатом транзакции.
-- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata`, запускает Gunicorn (`src.api.wsgi:create_app(server_mode='test')`) и общается с ним по HTTP через `requests`.
+- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata` через `reset_test_schema`, запускает Gunicorn (`src.api.wsgi:create_app(server_mode='test')`) и общается с ним по HTTP через `requests`.
 - `src` и `tests` запускаются раздельно, чтобы `autouse`-фикстуры `tests/conftest.py` не срабатывали на unit-тестах. Для файлов тестов обязателен префикс `test_` и уникальные имена (в тестовых папках нет `__init__.py`).

@@ -18,13 +18,13 @@ pip install -r deployment/requirements.txt
 
 Настройки задаются через переменные окружения (в Docker и при запуске `pytest` они подхватываются из файла `.env` в корне `server/`; шаблон — `.env.example`):
 
-- `MVP_DB_URL_PRODUCTION` — SQLAlchemy DB URL для продакшн-режима.
-- `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов.
+- `MVP_DB_URL_PRODUCTION` — SQLAlchemy DB URL для продакшн-режима (например, схема `dailytelefrog`).
+- `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов. Должен указывать на отдельную тестовую схему с маркером `test` в имени (`test`, `*_test`, `test_*`, например `dailytelefrog_test`) и отличаться от `MVP_DB_URL_PRODUCTION` по серверу или схеме. Тестовые фикстуры проверяют оба условия (включая `SELECT DATABASE()`) до любого `drop_all`/`create_all` и работают в том числе при отсутствии `MVP_DB_URL_PRODUCTION` (а при непарсящейся `MVP_DB_URL_PRODUCTION` отказывают fail-closed).
 - `MVP_PATH` — корень рабочей директории для e2e-тестов (внутри Docker-контейнеров — `/app`).
 - `CORS_ORIGINS` — список разрешённых origin для CORS через запятую (например, `http://localhost:5173`). Если переменная не задана или пуста, CORS закрыт для всех внешних origin (fail-closed); при локальной разработке и деплое нужно явно прописать origin фронтенда в `.env`.
-- `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнера `mysql:1.0` (`make run`, `make test-env`).
+- `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_TEST_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнеров `mysql:1.0` (`make run` создаёт схему `MYSQL_DATABASE`, `make test-env` для `db-test` использует `MYSQL_TEST_DATABASE`, при её отсутствии — `MYSQL_DATABASE`).
 
-Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте таблицы идемпотентной командой `python3 -m src.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы сам).
+При локальном запуске вне Docker на `127.0.0.1` держите рабочую и тестовую схемы раздельными (`dailytelefrog` и `dailytelefrog_test`, предварительно создав обе схемы в локальном MySQL и выдав пользователю права на тестовую схему). Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте рабочие таблицы идемпотентной командой `python3 -m src.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы только в проверенной тестовой схеме).
 
 ## Запуск сервера
 

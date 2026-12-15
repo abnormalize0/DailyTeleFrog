@@ -19,10 +19,10 @@ from pathlib import Path
 
 import pytest
 import requests
-from dotenv import load_dotenv
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 
 from src.db import scheme
+from src.tests.db_guard import create_guarded_test_engine, reset_test_schema
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
@@ -70,8 +70,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.fixture(scope="session")
 def db_engine() -> Engine:
-    """Загружает `server/.env` (без перезаписи уже заданных переменных) и
-    создаёт SQLAlchemy engine к тестовой БД один раз на сессию.
+    """Загружает `server/.env` (без перезаписи уже заданных переменных),
+    проверяет безопасность цели и создаёт SQLAlchemy engine к тестовой БД один
+    раз на сессию.
 
     Args:
         None
@@ -79,10 +80,7 @@ def db_engine() -> Engine:
     Returns:
         sqlalchemy.Engine: engine, подключённый к MVP_DB_URL_TEST.
     """
-    # override=False сохраняет приоритет переменных окружения (например, --env-file
-    # в Docker или локальное переопределение в шелле) над файлом server/.env.
-    load_dotenv(dotenv_path=SERVER_ROOT / ".env", override=False)
-    return create_engine(os.environ["MVP_DB_URL_TEST"])
+    return create_guarded_test_engine(dotenv_path=SERVER_ROOT / ".env")
 
 
 def _wait_for_server(process: subprocess.Popen[bytes], log_path: str) -> None:
@@ -154,8 +152,7 @@ def server(
     Returns:
         Generator[subprocess.Popen[bytes], None, None]: процесс тестового сервера.
     """
-    scheme.Base.metadata.drop_all(db_engine)
-    scheme.Base.metadata.create_all(db_engine)
+    reset_test_schema(db_engine)
     shutil.rmtree(os.path.join(WORKDIR, "log"), ignore_errors=True)
     log_dir = os.path.join(WORKDIR, "log")
     os.makedirs(log_dir, exist_ok=True)
