@@ -16,6 +16,8 @@ from tests.helpers import (
     assert_error,
     assert_ok,
     auth_headers,
+    AddArticleFixture,
+    AddUserFixture,
 )
 
 _INT32_MAX = 2**31 - 1
@@ -32,7 +34,7 @@ def _encode_raw_cursor(payload: dict[str, object]) -> str:
     )
 
 
-def test_int_path_overflow_returns_404_without_500(add_user) -> None:
+def test_int_path_overflow_returns_404_without_500(add_user: AddUserFixture) -> None:
     """Проверка, что числа > INT32_MAX (включая 10**310) в `<int:*>` возвращают 404."""
     _, _, _, _, access_token, _ = add_user()
     huge = 10**310
@@ -105,7 +107,9 @@ def test_articles_feed_rejects_int64_overflow_query_and_cursor() -> None:
     assert_ok(ok_answer, 200)
 
 
-def test_articles_comments_post_rejects_parent_overflow(add_user, add_article) -> None:
+def test_articles_comments_post_rejects_parent_overflow(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     """Проверка, что `parent` в `POST /articles/{id}/comments` в `-1..INT32_MAX`."""
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
@@ -129,7 +133,9 @@ def test_articles_comments_post_rejects_parent_overflow(add_user, add_article) -
         ]
 
 
-def test_username_path_rejects_nul_byte_in_subscription_and_blacklist(add_user) -> None:
+def test_username_path_rejects_nul_byte_in_subscription_and_blacklist(
+    add_user: AddUserFixture,
+) -> None:
     """Проверка, что `%00` в `<username>` возвращает 422 и не попадает в SQL/ответ."""
     _, _, _, _, access_token, _ = add_user()
 

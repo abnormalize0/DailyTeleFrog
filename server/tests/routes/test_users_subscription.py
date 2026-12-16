@@ -15,10 +15,11 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddUserFixture,
 )
 
 
-def test_users_subscription_put(add_user) -> None:
+def test_users_subscription_put(add_user: AddUserFixture) -> None:
     own_username, _, _, _, access_token, _ = add_user()
     target_username, _, _, _, _, _ = add_user()
     deleted_username, deleted_password, _, _, deleted_token, _ = add_user()
@@ -110,7 +111,7 @@ def test_users_subscription_put(add_user) -> None:
     assert read_field("/users/me", "blocked_users", access_token) == []
 
 
-def test_users_subscription_delete(add_user) -> None:
+def test_users_subscription_delete(add_user: AddUserFixture) -> None:
     own_username, _, _, _, access_token, _ = add_user()
     target_username, _, _, _, _, _ = add_user()
     deleted_username, deleted_password, _, _, deleted_token, _ = add_user()

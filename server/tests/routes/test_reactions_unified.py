@@ -15,6 +15,9 @@ from tests.helpers import (
     REQUEST_TIMEOUT_S,
     assert_ok,
     auth_headers,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 PARALLEL_REACTION_REQUESTS = 8
@@ -44,7 +47,10 @@ def _get_reaction_state(
 
 @pytest.mark.parametrize("resource", ["article", "comment"])
 def test_reaction_delete_does_not_remove_opposite_reaction(
-    add_user, add_article, add_comment, resource: str
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+    resource: str,
 ) -> None:
     """DELETE /like не снимает существующий дизлайк, а DELETE /dislike — лайк."""
     author_token = add_user()[4]
@@ -107,7 +113,10 @@ def test_reaction_delete_does_not_remove_opposite_reaction(
 
 @pytest.mark.parametrize("resource", ["article", "comment"])
 def test_concurrent_put_like_and_dislike_never_both_true(
-    add_user, add_article, add_comment, resource: str
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+    resource: str,
 ) -> None:
     """Параллельные PUT /like и PUT /dislike одного пользователя не дают 500
     и оставляют ровно одну реакцию (`is_liked ^ is_disliked`, `likes + dislikes == 1`).
@@ -156,4 +165,7 @@ def test_concurrent_put_like_and_dislike_never_both_true(
 
     data = _get_reaction_state(resource, entity_id, reader_token)
     assert data["is_liked"] != data["is_disliked"]
-    assert int(data["likes"]) + int(data["dislikes"]) == 1
+    likes = data["likes"]
+    dislikes = data["dislikes"]
+    assert isinstance(likes, int) and isinstance(dislikes, int)
+    assert likes + dislikes == 1

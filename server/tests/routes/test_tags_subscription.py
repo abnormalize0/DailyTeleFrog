@@ -14,12 +14,13 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddUserFixture,
 )
 
 ENDPOINT = "/tags/subscription"
 
 
-def test_tags_subscription_put(add_user) -> None:
+def test_tags_subscription_put(add_user: AddUserFixture) -> None:
     _, _, _, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
     check_endpoint_structure(ENDPOINT, "put")
@@ -63,9 +64,9 @@ def test_tags_subscription_put(add_user) -> None:
             ),
             204,
         )
-    assert sorted(read_field("/users/me", "sub_tags", access_token)) == sorted(
-        [special_tag, max_len_tag]
-    )
+    sub_tags = read_field("/users/me", "sub_tags", access_token)
+    assert isinstance(sub_tags, list)
+    assert sorted(sub_tags) == sorted([special_tag, max_len_tag])
 
     # Проверка идемпотентности: повторный PUT не дублирует и не отменяет подписку.
     assert_ok(
@@ -77,9 +78,9 @@ def test_tags_subscription_put(add_user) -> None:
         ),
         204,
     )
-    assert sorted(read_field("/users/me", "sub_tags", access_token)) == sorted(
-        [special_tag, max_len_tag]
-    )
+    sub_tags = read_field("/users/me", "sub_tags", access_token)
+    assert isinstance(sub_tags, list)
+    assert sorted(sub_tags) == sorted([special_tag, max_len_tag])
 
     # Проверка, что подписка снимает существующую блокировку этого же тега
     # (без учёта регистра по collation MySQL).
@@ -102,10 +103,12 @@ def test_tags_subscription_put(add_user) -> None:
         204,
     )
     assert read_field("/users/me", "blocked_tags", access_token) == []
-    assert "Games" in read_field("/users/me", "sub_tags", access_token)
+    sub_tags_after = read_field("/users/me", "sub_tags", access_token)
+    assert isinstance(sub_tags_after, list)
+    assert "Games" in sub_tags_after
 
 
-def test_tags_subscription_delete(add_user) -> None:
+def test_tags_subscription_delete(add_user: AddUserFixture) -> None:
     _, _, _, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
     check_endpoint_structure(ENDPOINT, "delete")

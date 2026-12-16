@@ -11,10 +11,17 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 
-def test_comments_data_get(add_user, add_article, add_comment) -> None:
+def test_comments_data_get(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     add_user()
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)

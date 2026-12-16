@@ -14,10 +14,14 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddArticleFixture,
+    AddUserFixture,
 )
 
 
-def test_articles_dislike_put(add_user, add_article) -> None:
+def test_articles_dislike_put(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     method = "put"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()
@@ -102,7 +106,9 @@ def test_articles_dislike_put(add_user, add_article) -> None:
     assert read_field(f"/articles/{article_id}/data", "likes") == 0
 
 
-def test_articles_dislike_delete(add_user, add_article) -> None:
+def test_articles_dislike_delete(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     method = "delete"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()

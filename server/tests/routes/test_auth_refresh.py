@@ -15,10 +15,12 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_server_log,
+    AddUserFixture,
+    ReadAllRowsFixture,
 )
 
 
-def test_auth_refresh_post(add_user) -> None:
+def test_auth_refresh_post(add_user: AddUserFixture) -> None:
     endpoint = "/auth/refresh"
     check_endpoint_structure(endpoint, "post")
 
@@ -68,7 +70,7 @@ def test_auth_refresh_post(add_user) -> None:
 
 
 def test_auth_refresh_removes_expired_tokens(
-    add_user, db_engine: Engine, read_all_rows
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
 ) -> None:
     username, password, _, _, expired_access, expired_refresh = add_user()
     answer = requests.post(

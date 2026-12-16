@@ -1025,7 +1025,7 @@ def test_src_conftest_excluded_from_prod_checks_and_cycles(
 def test_collect_mypy_checks_quality_dir_separately(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`collect_mypy_findings` гоняет `mypy quality` отдельно и ловит ошибки."""
+    """`collect_mypy_findings` гоняет `src`/`start.py`/`tests` и отдельно `quality`."""
     calls: list[list[str]] = []
 
     def fake_run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -1047,7 +1047,7 @@ def test_collect_mypy_checks_quality_dir_separately(
     monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
 
     findings = quality_checks.collect_mypy_findings(sys.executable)
-    assert [call[3:] for call in calls] == [["src", "start.py"], ["quality"]]
+    assert [call[3:] for call in calls] == [["src", "start.py", "tests"], ["quality"]]
     assert findings == [
         Finding(
             "quality/audit_prep.py",
@@ -1055,6 +1055,54 @@ def test_collect_mypy_checks_quality_dir_separately(
             "quality/audit_prep.py:10 [assignment] Incompatible types",
         )
     ]
+
+
+def test_quality_gate_fails_on_e2e_mypy_error_and_passes_when_fixed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Quality Gate проверяет `tests/` реальным mypy и передаёт диагностику в отказ."""
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.mypy]\n"
+        'python_version = "3.12"\n'
+        "strict = true\n"
+        "disallow_any_explicit = true\n"
+        "explicit_package_bases = true\n"
+        "namespace_packages = true\n"
+        'mypy_path = "quality"\n'
+        "show_error_codes = true\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "start.py").write_text("VALUE: int = 1\n", encoding="utf-8")
+    (tmp_path / "quality").mkdir()
+    (tmp_path / "quality" / "__init__.py").write_text("", encoding="utf-8")
+    e2e_file = tmp_path / "tests" / "routes" / "test_sample.py"
+    e2e_file.parent.mkdir(parents=True)
+    e2e_file.write_text(
+        "def test_sample(untyped_fixture) -> None:\n    assert untyped_fixture\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(quality_gate, "check_strict_tools", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_ruff_findings", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_vulture_findings", lambda _py: [])
+    monkeypatch.setattr(quality_gate, "collect_suppression_findings", list)
+
+    assert quality_gate.main() == 1
+    err = capsys.readouterr().err
+    assert "QUALITY GATE FAILED" in err
+    assert "[mypy] tests/routes/test_sample.py:1 [no-untyped-def]" in err
+
+    e2e_file.write_text(
+        "def test_sample(typed_fixture: int) -> None:\n    assert typed_fixture == 1\n",
+        encoding="utf-8",
+    )
+    assert quality_gate.main() == 0
+    assert "QUALITY GATE PASSED" in capsys.readouterr().out
 
 
 def test_collect_vulture_does_not_duplicate_whitelist(

@@ -13,10 +13,11 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_server_log,
+    AddUserFixture,
 )
 
 
-def test_users_me_password_put(add_user) -> None:
+def test_users_me_password_put(add_user: AddUserFixture) -> None:
     endpoint = "/users/me/password"
     check_endpoint_structure(endpoint, "put")
     assert_preflight_allows(endpoint, "PUT")
@@ -84,7 +85,7 @@ def test_users_me_password_put(add_user) -> None:
 
 
 def test_users_me_password_put_revokes_refresh_and_redacts_logs(
-    add_user,
+    add_user: AddUserFixture,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
     new_password = "SecretNewPassword_77!"

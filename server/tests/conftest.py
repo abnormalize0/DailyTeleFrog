@@ -14,12 +14,13 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 import requests
 from sqlalchemy import Engine, text
+from sqlalchemy.engine.row import Row
 
 from src.db import scheme
 from src.tests.db_guard import create_guarded_test_engine, reset_test_schema
@@ -27,6 +28,12 @@ from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
     WORKDIR,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
+    FailWriteFixture,
+    LikeArticleFixture,
+    ReadAllRowsFixture,
     assert_ok,
     auth_headers,
 )
@@ -217,7 +224,7 @@ def server(
 
 
 @pytest.fixture
-def add_user(server):
+def add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
     """Дает функцию для регистрации нового тестового пользователя через POST
     /users и немедленного входа через POST /auth/login.
 
@@ -231,7 +238,7 @@ def add_user(server):
     """
     user_count = 0
 
-    def _add_user():
+    def _add_user() -> tuple[str, str, str, str, str, str]:
         nonlocal user_count
         username = f"tester_username_{user_count}"
         nickname = f"tester_nickname_{user_count}"
@@ -258,15 +265,18 @@ def add_user(server):
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(login_answer)
-        access_token = login_answer.json()["access_token"]
-        refresh_token = login_answer.json()["refresh_token"]
+        login_data = login_answer.json()
+        access_token = login_data["access_token"]
+        refresh_token = login_data["refresh_token"]
+        assert isinstance(access_token, str)
+        assert isinstance(refresh_token, str)
         return (username, password, nickname, email, access_token, refresh_token)
 
     return _add_user
 
 
 @pytest.fixture
-def add_article(server):
+def add_article(server: subprocess.Popen[bytes]) -> AddArticleFixture:
     """Дает функцию для публикации тестовой статьи через POST /articles.
 
     Args:
@@ -277,7 +287,11 @@ def add_article(server):
         автор статьи — владелец access_token.
     """
 
-    def _add_article(access_token, tags=None, preview=None):
+    def _add_article(
+        access_token: str,
+        tags: Sequence[str] | None = None,
+        preview: Mapping[str, object] | None = None,
+    ) -> int:
         # is None, а не `not`: явно переданные пустые значения нельзя подменять.
         if preview is None:
             preview = {"type": "image", "data": "ref"}
@@ -287,21 +301,23 @@ def add_article(server):
             LOCALHOST + "/articles",
             json={
                 "title": "test_name",
-                "preview": preview,
-                "tags": tags,
+                "preview": dict(preview),
+                "tags": list(tags),
                 "body": {"block1": "text"},
             },
             headers=auth_headers(access_token),
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
-        return response.json()["article_id"]
+        article_id = response.json()["article_id"]
+        assert isinstance(article_id, int)
+        return article_id
 
     return _add_article
 
 
 @pytest.fixture
-def add_comment(server):
+def add_comment(server: subprocess.Popen[bytes]) -> AddCommentFixture:
     """Дает функцию для добавления тестового комментария верхнего уровня через
     POST /articles/{id}/comments.
 
@@ -313,7 +329,7 @@ def add_comment(server):
         автор комментария — владелец access_token.
     """
 
-    def _add_comment(access_token, article_id):
+    def _add_comment(access_token: str, article_id: int) -> int:
         response = requests.post(
             f"{LOCALHOST}/articles/{article_id}/comments",
             json={"text": "text", "parent": -1},
@@ -321,13 +337,15 @@ def add_comment(server):
             timeout=REQUEST_TIMEOUT_S,
         )
         assert_ok(response, 201)
-        return response.json()["id"]
+        comment_id = response.json()["id"]
+        assert isinstance(comment_id, int)
+        return comment_id
 
     return _add_comment
 
 
 @pytest.fixture
-def like_article(server):
+def like_article(server: subprocess.Popen[bytes]) -> LikeArticleFixture:
     """Дает функцию для лайка статьи через PUT /articles/{id}/like.
 
     Args:
@@ -338,7 +356,7 @@ def like_article(server):
         владельца access_token.
     """
 
-    def _like_article(article_id, access_token):
+    def _like_article(article_id: int, access_token: str) -> None:
         response = requests.put(
             f"{LOCALHOST}/articles/{article_id}/like",
             headers=auth_headers(access_token),
@@ -350,7 +368,7 @@ def like_article(server):
 
 
 @pytest.fixture
-def fail_write(db_engine):
+def fail_write(db_engine: Engine) -> FailWriteFixture:
     """Дает функцию, из-за которой заданная запись в таблицу падает на стороне MySQL.
 
     Сбой вызывается триггером, а не моком: сервер работает в отдельном процессе, а
@@ -365,7 +383,7 @@ def fail_write(db_engine):
         или "DELETE". Запись, не затронувшая ни одной строки, триггер не вызывает.
     """
 
-    def _fail_write(operation, table):
+    def _fail_write(operation: str, table: str) -> None:
         with db_engine.begin() as connection:
             connection.execute(
                 text(
@@ -379,7 +397,7 @@ def fail_write(db_engine):
 
 
 @pytest.fixture
-def read_all_rows(db_engine):
+def read_all_rows(db_engine: Engine) -> ReadAllRowsFixture:
     """Дает функцию, читающую все строки всех таблиц схемы.
 
     Таблицы берутся из метаданных, а не перечисляются: новая таблица сразу попадёт
@@ -394,7 +412,7 @@ def read_all_rows(db_engine):
         {имя таблицы: список строк, упорядоченный по первичному ключу}.
     """
 
-    def _read_all_rows():
+    def _read_all_rows() -> dict[str, Sequence[Row[tuple[object, ...]]]]:
         with db_engine.connect() as connection:
             return {
                 table.name: connection.execute(

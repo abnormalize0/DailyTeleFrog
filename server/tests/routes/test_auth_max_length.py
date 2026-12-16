@@ -14,10 +14,13 @@ from tests.helpers import (
     STRUCTURE_ERROR,
     assert_error,
     auth_headers,
+    AddUserFixture,
 )
 
 
-def test_auth_and_password_fields_reject_over_max_length(add_user) -> None:
+def test_auth_and_password_fields_reject_over_max_length(
+    add_user: AddUserFixture,
+) -> None:
     """Проверка, что все эндпоинты auth и проверки пароля отклоняют строки длиннее
     защитного лимита с кодом 422 до обращения к БД и PBKDF2.
     """

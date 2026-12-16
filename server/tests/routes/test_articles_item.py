@@ -18,10 +18,16 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
+    LikeArticleFixture,
 )
 
 
-def test_articles_item_get(add_user, add_article) -> None:
+def test_articles_item_get(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     _, _, _, _, access_token, _ = add_user()
     author, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)
@@ -86,10 +92,10 @@ def test_articles_item_get(add_user, add_article) -> None:
 
 
 def test_articles_item_delete(
-    add_user,
-    add_article,
-    add_comment,
-    like_article,
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+    like_article: LikeArticleFixture,
 ) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()
@@ -208,7 +214,7 @@ def test_articles_item_delete(
 
 
 def test_articles_item_get_deep_comment_tree(
-    add_user, add_article, db_engine: Engine
+    add_user: AddUserFixture, add_article: AddArticleFixture, db_engine: Engine
 ) -> None:
     author, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)
@@ -307,7 +313,7 @@ def test_articles_item_get_deep_comment_tree(
 
 
 def test_articles_item_get_comment_metadata_and_reactions(
-    add_user, add_article
+    add_user: AddUserFixture, add_article: AddArticleFixture
 ) -> None:
     author, _, author_nickname, _, author_token, _ = add_user()
     _, _, _, _, viewer_token, _ = add_user()

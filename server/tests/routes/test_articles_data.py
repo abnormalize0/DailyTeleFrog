@@ -11,10 +11,14 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    AddArticleFixture,
+    AddUserFixture,
 )
 
 
-def test_articles_data_get(add_user, add_article) -> None:
+def test_articles_data_get(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
     endpoint = f"/articles/{article_id}/data"

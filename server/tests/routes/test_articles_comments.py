@@ -11,10 +11,15 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 
-def test_articles_comments_post(add_user, add_article) -> None:
+def test_articles_comments_post(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
     endpoint = f"/articles/{article_id}/comments"
@@ -110,7 +115,9 @@ def test_articles_comments_post(add_user, add_article) -> None:
 
 
 def test_articles_comments_post_rejects_parent_from_other_article(
-    add_user, add_article, add_comment
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
 ) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)

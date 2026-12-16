@@ -14,10 +14,17 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 
-def test_comments_dislike_put(add_user, add_article, add_comment) -> None:
+def test_comments_dislike_put(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     method = "put"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()
@@ -103,7 +110,11 @@ def test_comments_dislike_put(add_user, add_article, add_comment) -> None:
     assert read_field(f"/comments/{comment_id}/data", "likes") == 0
 
 
-def test_comments_dislike_delete(add_user, add_article, add_comment) -> None:
+def test_comments_dislike_delete(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     method = "delete"
     _, _, _, _, access_token, _ = add_user()
     _, _, _, _, access_token_2, _ = add_user()

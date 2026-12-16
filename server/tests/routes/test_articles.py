@@ -15,6 +15,9 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    AddArticleFixture,
+    AddUserFixture,
+    LikeArticleFixture,
 )
 
 ENDPOINT = "/articles"
@@ -45,7 +48,9 @@ def _feed_ids(answer: requests.Response) -> list[int]:
     return [article["id"] for article in answer.json()["articles"]]
 
 
-def test_articles_post(add_user, add_article) -> None:
+def test_articles_post(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     check_endpoint_structure(ENDPOINT, "post")
 
     _, _, _, _, access_token, _ = add_user()
@@ -200,7 +205,11 @@ def test_articles_post(add_user, add_article) -> None:
     ]
 
 
-def test_articles_get(add_user, add_article, like_article) -> None:
+def test_articles_get(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
+) -> None:
     check_endpoint_structure(ENDPOINT, "get")
 
     username, _, _, _, access_token, _ = add_user()
@@ -462,7 +471,9 @@ def test_articles_get(add_user, add_article, like_article) -> None:
     assert _feed_ids(answer) == [yo_article]
 
 
-def test_articles_get_deleted_author_filters(add_user, add_article) -> None:
+def test_articles_get_deleted_author_filters(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     deleted_username, deleted_password, _, _, deleted_token, _ = add_user()
     active_username, _, _, _, active_token, _ = add_user()
 
@@ -505,7 +516,9 @@ def test_articles_get_deleted_author_filters(add_user, add_article) -> None:
     assert active_article not in ids
 
 
-def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
+def test_articles_get_filter_lists_max_items(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     filter_fields = (
         "include_tags",
         "exclude_tags",
@@ -581,7 +594,7 @@ def test_articles_get_filter_lists_max_items(add_user, add_article) -> None:
     assert article_id in _feed_ids(answer)
 
 
-def test_articles_post_rejects_deeply_nested_json(add_user) -> None:
+def test_articles_post_rejects_deeply_nested_json(add_user: AddUserFixture) -> None:
     """Глубоко вложенный JSON в body должен возвращать 422, а не 500 RecursionError."""
     _, _, _, _, access_token, _ = add_user()
     headers = {**auth_headers(access_token), "Content-Type": "application/json"}
@@ -598,7 +611,7 @@ def test_articles_post_rejects_deeply_nested_json(add_user) -> None:
         assert_error(answer, "validation", "Wrong request parameters structure")
 
 
-def test_articles_post_rejects_non_finite_floats(add_user) -> None:
+def test_articles_post_rejects_non_finite_floats(add_user: AddUserFixture) -> None:
     """NaN/Infinity/-Infinity в body и preview должны отклоняться с 422."""
     _, _, _, _, access_token, _ = add_user()
     headers = {**auth_headers(access_token), "Content-Type": "application/json"}
@@ -629,7 +642,7 @@ def test_articles_post_rejects_non_finite_floats(add_user) -> None:
 
 
 def test_articles_get_stable_pagination_with_equal_ratings(
-    add_user, add_article
+    add_user: AddUserFixture, add_article: AddArticleFixture
 ) -> None:
     """Лента при равных рейтингах стабильно пагинируется по Article.id."""
     _, _, _, _, author_token, _ = add_user()

@@ -20,6 +20,8 @@ from tests.helpers import (
     REQUEST_TIMEOUT_S,
     assert_error,
     auth_headers,
+    AddUserFixture,
+    ReadAllRowsFixture,
 )
 
 PARALLEL_REQUESTS = 8
@@ -83,7 +85,9 @@ def test_users_post_same_username() -> None:
     assert _send_together(_register) == [201] + [409] * (PARALLEL_REQUESTS - 1)
 
 
-def test_users_me_email_put_same_email(add_user, read_all_rows) -> None:
+def test_users_me_email_put_same_email(
+    add_user: AddUserFixture, read_all_rows: ReadAllRowsFixture
+) -> None:
     users = [add_user() for _ in range(PARALLEL_REQUESTS)]
 
     def _change_email(index: int) -> requests.Response:
@@ -269,7 +273,9 @@ def _run_ordered_race(
     return results["first"], results["second"]
 
 
-def test_auth_refresh_same_token(add_user, db_engine: Engine, read_all_rows) -> None:
+def test_auth_refresh_same_token(
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
+) -> None:
     _, _, _, _, _, refresh_token = add_user()
 
     def _refresh() -> requests.Response:
@@ -297,9 +303,9 @@ def test_auth_refresh_same_token(add_user, db_engine: Engine, read_all_rows) -> 
 
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_auth_refresh_vs_revocation(
-    add_user,
+    add_user: AddUserFixture,
     db_engine: Engine,
-    read_all_rows,
+    read_all_rows: ReadAllRowsFixture,
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
@@ -328,9 +334,9 @@ def test_auth_refresh_vs_revocation(
 @pytest.mark.parametrize("login_by", ["username", "email"])
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_auth_login_vs_revocation(
-    add_user,
+    add_user: AddUserFixture,
     db_engine: Engine,
-    read_all_rows,
+    read_all_rows: ReadAllRowsFixture,
     login_by: str,
     revocation: str,
 ) -> None:
@@ -358,7 +364,7 @@ def test_auth_login_vs_revocation(
     assert rows["refresh_tokens"] == []
 
 
-def test_auth_operations_different_users(add_user) -> None:
+def test_auth_operations_different_users(add_user: AddUserFixture) -> None:
     users = [add_user() for _ in range(PARALLEL_REQUESTS)]
 
     def _operate(index: int) -> requests.Response:
@@ -388,9 +394,9 @@ def test_auth_operations_different_users(add_user) -> None:
 
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password", "logout_all"])
 def test_revocation_blocks_auth_refresh(
-    add_user,
+    add_user: AddUserFixture,
     db_engine: Engine,
-    read_all_rows,
+    read_all_rows: ReadAllRowsFixture,
     revocation: str,
 ) -> None:
     _, password, _, _, access_token, refresh_token = add_user()
@@ -419,9 +425,9 @@ def test_revocation_blocks_auth_refresh(
 @pytest.mark.parametrize("login_by", ["username", "email"])
 @pytest.mark.parametrize("revocation", ["delete_user", "change_password"])
 def test_revocation_blocks_auth_login(
-    add_user,
+    add_user: AddUserFixture,
     db_engine: Engine,
-    read_all_rows,
+    read_all_rows: ReadAllRowsFixture,
     login_by: str,
     revocation: str,
 ) -> None:
@@ -454,7 +460,9 @@ def test_revocation_blocks_auth_login(
     assert rows["refresh_tokens"] == []
 
 
-def test_auth_login_by_email_vs_change_email(add_user, db_engine: Engine) -> None:
+def test_auth_login_by_email_vs_change_email(
+    add_user: AddUserFixture, db_engine: Engine
+) -> None:
     _, password, _, email, access_token, _ = add_user()
 
     def _change_email() -> requests.Response:
@@ -486,7 +494,7 @@ def test_auth_login_by_email_vs_change_email(add_user, db_engine: Engine) -> Non
 
 
 def test_logout_all_blocks_delete_user(
-    add_user, db_engine: Engine, read_all_rows
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
 
@@ -508,7 +516,7 @@ def test_logout_all_blocks_delete_user(
 
 
 def test_logout_all_blocks_change_email(
-    add_user, db_engine: Engine, read_all_rows
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
 ) -> None:
     _, password, _, initial_email, access_token, _ = add_user()
 
@@ -534,7 +542,9 @@ def test_logout_all_blocks_change_email(
     assert users[0].email == initial_email
 
 
-def test_users_post_same_email_different_usernames(read_all_rows) -> None:
+def test_users_post_same_email_different_usernames(
+    read_all_rows: ReadAllRowsFixture,
+) -> None:
     def _register(index: int) -> requests.Response:
         return requests.post(
             LOCALHOST + "/users",
@@ -554,7 +564,9 @@ def test_users_post_same_email_different_usernames(read_all_rows) -> None:
     assert emails.count("racer@test.test") == 1
 
 
-def test_auth_logout_blocks_refresh(add_user, db_engine: Engine, read_all_rows) -> None:
+def test_auth_logout_blocks_refresh(
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
+) -> None:
     _, _, _, _, access_token, refresh_token = add_user()
 
     def _logout() -> requests.Response:
@@ -583,7 +595,9 @@ def test_auth_logout_blocks_refresh(add_user, db_engine: Engine, read_all_rows) 
     assert rows["refresh_tokens"] == []
 
 
-def test_auth_refresh_vs_logout(add_user, db_engine: Engine, read_all_rows) -> None:
+def test_auth_refresh_vs_logout(
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
+) -> None:
     _, _, _, _, access_token, refresh_token = add_user()
 
     def _refresh() -> requests.Response:
@@ -621,7 +635,10 @@ def test_auth_refresh_vs_logout(add_user, db_engine: Engine, read_all_rows) -> N
 
 @pytest.mark.parametrize("revocation", ["logout_all", "delete_user"])
 def test_revocation_blocks_change_password(
-    add_user, db_engine: Engine, read_all_rows, revocation: str
+    add_user: AddUserFixture,
+    db_engine: Engine,
+    read_all_rows: ReadAllRowsFixture,
+    revocation: str,
 ) -> None:
     username, password, _, _, access_token, _ = add_user()
 
@@ -657,7 +674,10 @@ def test_revocation_blocks_change_password(
     "operation", ["delete_user", "change_password", "change_email"]
 )
 def test_auth_logout_blocks_account_mutation(
-    add_user, db_engine: Engine, read_all_rows, operation: str
+    add_user: AddUserFixture,
+    db_engine: Engine,
+    read_all_rows: ReadAllRowsFixture,
+    operation: str,
 ) -> None:
     username, password, _, initial_email, access_token, refresh_token = add_user()
 
@@ -703,7 +723,10 @@ def test_auth_logout_blocks_account_mutation(
 
 @pytest.mark.parametrize("first_op", ["register", "change_email"])
 def test_users_post_vs_change_email_same_email(
-    add_user, db_engine: Engine, read_all_rows, first_op: str
+    add_user: AddUserFixture,
+    db_engine: Engine,
+    read_all_rows: ReadAllRowsFixture,
+    first_op: str,
 ) -> None:
     _, password, _, initial_email, access_token, _ = add_user()
     target_email = "racer@test.test"
@@ -795,7 +818,10 @@ def _send_profile_revocation(
     "revocation", ["logout", "logout_all", "change_password", "delete_user"]
 )
 def test_revocation_blocks_profile_patch(
-    add_user, db_engine: Engine, read_all_rows, revocation: str
+    add_user: AddUserFixture,
+    db_engine: Engine,
+    read_all_rows: ReadAllRowsFixture,
+    revocation: str,
 ) -> None:
     _, password, initial_nickname, _, access_token, refresh_token = add_user()
     initial_user = read_all_rows()["users"][0]
@@ -850,7 +876,10 @@ def test_revocation_blocks_profile_patch(
     "revocation", ["logout", "logout_all", "change_password", "delete_user"]
 )
 def test_profile_patch_before_revocation(
-    add_user, db_engine: Engine, read_all_rows, revocation: str
+    add_user: AddUserFixture,
+    db_engine: Engine,
+    read_all_rows: ReadAllRowsFixture,
+    revocation: str,
 ) -> None:
     username, password, initial_nickname, _, access_token, refresh_token = add_user()
 
@@ -904,7 +933,7 @@ def test_profile_patch_before_revocation(
 )
 def test_profile_patch_concurrent_nickname_history(
     db_engine: Engine,
-    read_all_rows,
+    read_all_rows: ReadAllRowsFixture,
     first_nick: str,
     second_nick: str,
 ) -> None:

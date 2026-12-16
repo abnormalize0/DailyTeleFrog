@@ -13,6 +13,9 @@ from tests.helpers import (
     assert_error,
     assert_ok,
     auth_headers,
+    AddArticleFixture,
+    AddUserFixture,
+    LikeArticleFixture,
 )
 
 ENDPOINT = "/articles"
@@ -32,8 +35,8 @@ def _get_feed(
 
 
 def test_articles_get_guest_include_nonsub_false_returns_401(
-    add_user,
-    add_article,
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
 ) -> None:
     """Гость с include_nonsub=false получает 401 /errors/invalid-token."""
     _, _, _, _, token, _ = add_user()
@@ -44,9 +47,9 @@ def test_articles_get_guest_include_nonsub_false_returns_401(
 
 
 def test_articles_get_filters_decoupled_and_inclusive_bounds(
-    add_user,
-    add_article,
-    like_article,
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
 ) -> None:
     """Фильтры дат и рейтинга независимы от sort_column и используют >= / <=."""
     _, _, _, _, token1, _ = add_user()
@@ -116,9 +119,9 @@ def test_articles_get_filters_decoupled_and_inclusive_bounds(
 
 
 def test_articles_get_cursor_pagination_and_validation(
-    add_user,
-    add_article,
-    like_article,
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
 ) -> None:
     """Cursor-пагинация проходит ленту без дублей/пропусков и валидирует параметры."""
     _, _, _, _, token1, _ = add_user()

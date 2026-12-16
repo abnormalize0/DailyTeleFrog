@@ -5,6 +5,8 @@
 способ проверки описаны в decisions/0009-api-atomicity.md.
 """
 
+from collections.abc import Mapping
+
 import pytest
 import requests
 
@@ -14,6 +16,11 @@ from tests.helpers import (
     assert_error,
     assert_ok,
     auth_headers,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
+    FailWriteFixture,
+    ReadAllRowsFixture,
 )
 
 ARTICLE_BODY = {
@@ -39,7 +46,7 @@ def _assert_unexpected_error(answer: requests.Response) -> None:
     assert_error(answer, "internal-error", "Unexpected error")
 
 
-def _patch_me(access_token: str, body: dict[str, object]) -> requests.Response:
+def _patch_me(access_token: str, body: Mapping[str, object]) -> requests.Response:
     """Отправляет PATCH /users/me.
 
     Args:
@@ -51,13 +58,15 @@ def _patch_me(access_token: str, body: dict[str, object]) -> requests.Response:
     """
     return requests.patch(
         LOCALHOST + "/users/me",
-        json=body,
+        json=dict(body),
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
     )
 
 
-def test_articles_post_duplicate_tags_keeps_nothing(add_user, read_all_rows) -> None:
+def test_articles_post_duplicate_tags_keeps_nothing(
+    add_user: AddUserFixture, read_all_rows: ReadAllRowsFixture
+) -> None:
     access_token = add_user()[4]
     before = read_all_rows()
 
@@ -73,7 +82,9 @@ def test_articles_post_duplicate_tags_keeps_nothing(add_user, read_all_rows) -> 
 
 
 def test_articles_post_failed_write_keeps_nothing(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     access_token = add_user()[4]
     fail_write("INSERT", "article_tags")
@@ -100,11 +111,11 @@ def test_articles_post_failed_write_keeps_nothing(
     ],
 )
 def test_reaction_put_failed_write_keeps_previous_reaction(
-    add_user,
-    add_article,
-    add_comment,
-    fail_write,
-    read_all_rows,
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
     resource: str,
     reaction: str,
     opposite: str,
@@ -141,7 +152,9 @@ def test_reaction_put_failed_write_keeps_previous_reaction(
 
 
 def test_auth_login_failed_write_keeps_nothing(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     username, password, *_ = add_user()
     fail_write("INSERT", "refresh_tokens")
@@ -158,7 +171,9 @@ def test_auth_login_failed_write_keeps_nothing(
 
 
 def test_auth_refresh_failed_write_keeps_old_token(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     refresh_token = add_user()[5]
     fail_write("INSERT", "refresh_tokens")
@@ -175,7 +190,9 @@ def test_auth_refresh_failed_write_keeps_old_token(
 
 
 def test_auth_logout_failed_write_keeps_session(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     access_token, refresh_token = add_user()[4:6]
     fail_write("DELETE", "refresh_tokens")
@@ -193,7 +210,9 @@ def test_auth_logout_failed_write_keeps_session(
 
 
 def test_auth_logout_all_failed_write_keeps_sessions(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     access_token = add_user()[4]
     fail_write("DELETE", "refresh_tokens")
@@ -210,7 +229,9 @@ def test_auth_logout_all_failed_write_keeps_sessions(
 
 
 def test_users_me_patch_failed_write_keeps_profile(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     access_token = add_user()[4]
     fail_write("UPDATE", "users")
@@ -228,7 +249,9 @@ def test_users_me_patch_failed_write_keeps_profile(
 
 
 def test_users_me_delete_failed_write_keeps_account(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     username, password, _, _, access_token, _ = add_user()
     follower_token = add_user()[4]
@@ -264,7 +287,9 @@ def test_users_me_delete_failed_write_keeps_account(
 
 
 def test_users_me_password_put_failed_write_keeps_password(
-    add_user, fail_write, read_all_rows
+    add_user: AddUserFixture,
+    fail_write: FailWriteFixture,
+    read_all_rows: ReadAllRowsFixture,
 ) -> None:
     _, password, _, _, access_token, _ = add_user()
     fail_write("DELETE", "refresh_tokens")

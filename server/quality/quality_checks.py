@@ -129,7 +129,7 @@ def collect_ruff_findings(python_bin: str) -> list[Finding]:
 
 
 def collect_mypy_findings(python_bin: str) -> list[Finding]:
-    """Запускает mypy в строгом режиме для `src`/`start.py` и `quality/`.
+    """Запускает mypy в строгом режиме для `src`/`start.py`/`tests` и `quality/`.
 
     `quality/` проверяется отдельным вызовом, потому что `mypy_path = "quality"` в
     `pyproject.toml` делает её корнем поиска модулей и совместный прогон с `src/`
@@ -142,7 +142,7 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
         Список нарушений `Finding`.
     """
     findings: list[Finding] = []
-    for targets in (["src", "start.py"], ["quality"]):
+    for targets in (["src", "start.py", "tests"], ["quality"]):
         proc = run_tool([python_bin, "-m", "mypy", *targets])
         target_findings: list[Finding] = []
         unparsed_errors: list[str] = []

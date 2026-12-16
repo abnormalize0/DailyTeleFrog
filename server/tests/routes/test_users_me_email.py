@@ -14,10 +14,11 @@ from tests.helpers import (
     check_endpoint_structure,
     read_field,
     read_server_log,
+    AddUserFixture,
 )
 
 
-def test_users_me_email_put(add_user) -> None:
+def test_users_me_email_put(add_user: AddUserFixture) -> None:
     endpoint = "/users/me/email"
     check_endpoint_structure(endpoint, "put")
     assert_preflight_allows(endpoint, "PUT")

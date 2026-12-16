@@ -11,10 +11,11 @@ from tests.helpers import (
     assert_ok,
     auth_headers,
     check_endpoint_structure,
+    AddUserFixture,
 )
 
 
-def test_auth_logout_all_post(add_user) -> None:
+def test_auth_logout_all_post(add_user: AddUserFixture) -> None:
     endpoint = "/auth/logout-all"
     check_endpoint_structure(endpoint, "post")
 

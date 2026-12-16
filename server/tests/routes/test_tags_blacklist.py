@@ -14,12 +14,13 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddUserFixture,
 )
 
 ENDPOINT = "/tags/blacklist"
 
 
-def test_tags_blacklist_put(add_user) -> None:
+def test_tags_blacklist_put(add_user: AddUserFixture) -> None:
     _, _, _, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
     check_endpoint_structure(ENDPOINT, "put")
@@ -62,9 +63,9 @@ def test_tags_blacklist_put(add_user) -> None:
             ),
             204,
         )
-    assert sorted(read_field("/users/me", "blocked_tags", access_token)) == sorted(
-        [special_tag, max_len_tag]
-    )
+    blocked_tags = read_field("/users/me", "blocked_tags", access_token)
+    assert isinstance(blocked_tags, list)
+    assert sorted(blocked_tags) == sorted([special_tag, max_len_tag])
 
     # Проверка идемпотентности: повторный PUT не дублирует и не снимает блокировку.
     assert_ok(
@@ -76,9 +77,9 @@ def test_tags_blacklist_put(add_user) -> None:
         ),
         204,
     )
-    assert sorted(read_field("/users/me", "blocked_tags", access_token)) == sorted(
-        [special_tag, max_len_tag]
-    )
+    blocked_tags = read_field("/users/me", "blocked_tags", access_token)
+    assert isinstance(blocked_tags, list)
+    assert sorted(blocked_tags) == sorted([special_tag, max_len_tag])
 
     # Проверка, что блокировка снимает существующую подписку на этот же тег
     # (без учёта регистра по collation MySQL).
@@ -101,10 +102,12 @@ def test_tags_blacklist_put(add_user) -> None:
         204,
     )
     assert read_field("/users/me", "sub_tags", access_token) == []
-    assert "News" in read_field("/users/me", "blocked_tags", access_token)
+    blocked_tags_after = read_field("/users/me", "blocked_tags", access_token)
+    assert isinstance(blocked_tags_after, list)
+    assert "News" in blocked_tags_after
 
 
-def test_tags_blacklist_delete(add_user) -> None:
+def test_tags_blacklist_delete(add_user: AddUserFixture) -> None:
     _, _, _, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
     check_endpoint_structure(ENDPOINT, "delete")

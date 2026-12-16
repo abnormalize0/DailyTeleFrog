@@ -16,12 +16,15 @@ from tests.helpers import (
     check_endpoint_structure,
     read_field,
     read_server_log,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 ENDPOINT = "/users/me"
 
 
-def test_users_me_get(add_user) -> None:
+def test_users_me_get(add_user: AddUserFixture) -> None:
     check_endpoint_structure(ENDPOINT, "get")
 
     _, _, _, _, access_token, _ = add_user()
@@ -59,7 +62,7 @@ def test_users_me_get(add_user) -> None:
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
 
-def test_users_me_patch(add_user) -> None:
+def test_users_me_patch(add_user: AddUserFixture) -> None:
     check_endpoint_structure(ENDPOINT, "patch")
     assert_preflight_allows(ENDPOINT, "PATCH")
 
@@ -161,6 +164,7 @@ def test_users_me_patch(add_user) -> None:
     assert_ok(answer, 204)
     assert read_field(ENDPOINT, "nickname", access_token) == user_name
     history = read_field(ENDPOINT, "name_history", access_token)
+    assert isinstance(history, list)
     assert sorted(history) == sorted([nickname, user_name])
 
     # Проверка, что без токена профиль не обновить.
@@ -195,7 +199,9 @@ def test_users_me_patch(add_user) -> None:
     assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
 
-def test_users_me_delete(add_user, add_article) -> None:
+def test_users_me_delete(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
     check_endpoint_structure(ENDPOINT, "delete")
     assert_preflight_allows(ENDPOINT, "DELETE")
     username, password, nickname, email, access_token, refresh_token = add_user()
@@ -298,7 +304,11 @@ def test_users_me_delete(add_user, add_article) -> None:
     )
 
 
-def test_users_me_delete_keeps_user_comment(add_user, add_article, add_comment) -> None:
+def test_users_me_delete_keeps_user_comment(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     _, password, _, _, access_token, _ = add_user()
     _, _, _, _, author_token, _ = add_user()
     article_id = add_article(author_token)

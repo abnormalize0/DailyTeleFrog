@@ -16,10 +16,12 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_server_log,
+    AddUserFixture,
+    ReadAllRowsFixture,
 )
 
 
-def test_auth_login_post(add_user) -> None:
+def test_auth_login_post(add_user: AddUserFixture) -> None:
     endpoint = "/auth/login"
     check_endpoint_structure(endpoint, "post")
 
@@ -111,7 +113,7 @@ def test_auth_login_post(add_user) -> None:
 
 
 def test_auth_login_removes_expired_tokens(
-    add_user, db_engine: Engine, read_all_rows
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
 ) -> None:
     username, password, _, _, access_token, refresh_token = add_user()
     # По HTTP срок жизни не изменить, а удаление важно проверить после настоящего
@@ -154,7 +156,7 @@ def test_auth_login_removes_expired_tokens(
 
 
 def test_auth_login_uppercase_username_normalizes_session(
-    add_user, db_engine: Engine, read_all_rows
+    add_user: AddUserFixture, db_engine: Engine, read_all_rows: ReadAllRowsFixture
 ) -> None:
     username, password, _, email, _, _ = add_user()
 
@@ -285,7 +287,7 @@ def test_auth_login_uppercase_username_normalizes_session(
     assert new_refresh_owner == username
 
 
-def test_auth_login_timing_equalized(add_user) -> None:
+def test_auth_login_timing_equalized(add_user: AddUserFixture) -> None:
     endpoint = "/auth/login"
     username, password, _, _, _, _ = add_user()
     deleted_username, deleted_password, _, deleted_email, deleted_token, _ = add_user()

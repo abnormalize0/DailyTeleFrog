@@ -15,6 +15,9 @@ from tests.helpers import (
     WORKDIR,
     assert_error,
     auth_headers,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 FLASK_NOT_FOUND = (
@@ -81,7 +84,7 @@ def test_wrong_method_lists_allowed_ones() -> None:
     assert "GET" in answer.headers["Allow"]
 
 
-def test_malformed_authorization_header(add_user) -> None:
+def test_malformed_authorization_header(add_user: AddUserFixture) -> None:
     _, _, _, _, access_token, _ = add_user()
 
     for authorization in (
@@ -113,7 +116,9 @@ def test_malformed_authorization_header(add_user) -> None:
 
 
 def test_optional_auth_malformed_authorization_header(
-    add_user, add_article, add_comment
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
 ) -> None:
     _, _, _, _, access_token, _ = add_user()
     article_id = add_article(access_token)
@@ -161,7 +166,9 @@ def test_optional_auth_malformed_authorization_header(
             )
 
 
-def test_refresh_token_is_not_accepted_as_access_token(add_user) -> None:
+def test_refresh_token_is_not_accepted_as_access_token(
+    add_user: AddUserFixture,
+) -> None:
     _, _, _, _, _, refresh_token = add_user()
 
     assert_error(
@@ -175,7 +182,9 @@ def test_refresh_token_is_not_accepted_as_access_token(add_user) -> None:
     )
 
 
-def test_access_token_is_not_accepted_as_refresh_token(add_user) -> None:
+def test_access_token_is_not_accepted_as_refresh_token(
+    add_user: AddUserFixture,
+) -> None:
     _, _, _, _, access_token, _ = add_user()
 
     assert_error(

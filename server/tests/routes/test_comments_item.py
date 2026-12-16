@@ -13,10 +13,17 @@ from tests.helpers import (
     auth_headers,
     check_endpoint_structure,
     read_field,
+    AddArticleFixture,
+    AddCommentFixture,
+    AddUserFixture,
 )
 
 
-def test_comments_item_get(add_user, add_article, add_comment) -> None:
+def test_comments_item_get(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     article_author_username, _, _, _, article_author_token, _ = add_user()
     (
         commenter_username,
@@ -197,7 +204,11 @@ def test_comments_item_get(add_user, add_article, add_comment) -> None:
         assert_error(answer, "not-found", f"Cannot find comment with id: {cid}")
 
 
-def test_comments_item_delete(add_user, add_article, add_comment) -> None:
+def test_comments_item_delete(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()
     article_id = add_article(author_token)
@@ -303,7 +314,9 @@ def test_comments_item_delete(add_user, add_article, add_comment) -> None:
 
 
 def test_comments_item_delete_hides_from_stranger_and_drops_rating(
-    add_user, add_article, add_comment
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
 ) -> None:
     _, _, _, _, author_token, _ = add_user()
     _, _, _, _, other_token, _ = add_user()
@@ -339,7 +352,9 @@ def test_comments_item_delete_hides_from_stranger_and_drops_rating(
 
 
 def test_comments_item_delete_only_article_author(
-    add_user, add_article, add_comment
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
 ) -> None:
     _, _, _, _, article_author_token, _ = add_user()
     _, _, _, _, commenter_token, _ = add_user()

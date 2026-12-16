@@ -5,13 +5,35 @@
 сервер уже поднят fixture `server`.
 """
 
+from collections.abc import Callable, Mapping, Sequence
 import os
 from pathlib import Path
 import re
+from typing import Protocol
 
 import requests
+from sqlalchemy.engine.row import Row
 
 from src.api.schemas.base import PATTERN_REASONS
+
+# Типы фикстур из tests/conftest.py для строгой аннотации e2e-тестов.
+AddUserFixture = Callable[[], tuple[str, str, str, str, str, str]]
+AddCommentFixture = Callable[[str, int], int]
+LikeArticleFixture = Callable[[int, str], None]
+FailWriteFixture = Callable[[str, str], None]
+ReadAllRowsFixture = Callable[[], dict[str, Sequence[Row[tuple[object, ...]]]]]
+
+
+class AddArticleFixture(Protocol):
+    """Сигнатура фикстуры публикации тестовой статьи с опциональными параметрами."""
+
+    def __call__(
+        self,
+        access_token: str,
+        tags: Sequence[str] | None = None,
+        preview: Mapping[str, object] | None = None,
+    ) -> int: ...
+
 
 LOCALHOST = "http://127.0.0.1:5000"
 # Единый таймаут HTTP-запросов e2e-тестов: не даёт тестам зависнуть при сбое сервера.
@@ -226,6 +248,7 @@ def _valid_value(field: dict[str, object]) -> object:
     if field.get("item_type") == "int":
         item_min = field.get("item_min")
         default_int = DEFAULT_VALUES["int"]
+        assert isinstance(default_int, int)
         val = max(default_int, item_min) if isinstance(item_min, int) else default_int
         return [val]
     # requests сериализует bool в query-строку как "True"/"False", а сервер ждёт
@@ -274,6 +297,30 @@ def _too_long_value(field: dict[str, object]) -> object:
     return None
 
 
+QueryScalar = str | bytes | int | float
+QueryParamValue = QueryScalar | Sequence[QueryScalar] | None
+
+
+def _as_query_params(
+    raw: dict[str, object] | None,
+) -> dict[str, QueryParamValue] | None:
+    """Сужает словарь query-параметров до типов, ожидаемых `requests.request`."""
+    if raw is None:
+        return None
+    normalized: dict[str, QueryParamValue] = {}
+    for k, v in raw.items():
+        if v is None or isinstance(v, (str, bytes, int, float)):
+            normalized[k] = v
+        elif isinstance(v, list):
+            normalized[k] = [
+                item if isinstance(item, (str, bytes, int, float)) else str(item)
+                for item in v
+            ]
+        else:
+            normalized[k] = str(v)
+    return normalized
+
+
 def _assert_rejected(
     endpoint: str,
     method: str,
@@ -309,7 +356,7 @@ def _assert_rejected(
     answer = requests.request(
         method,
         LOCALHOST + endpoint,
-        params=raw_query,
+        params=_as_query_params(raw_query),
         json=json_body,
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -473,6 +520,7 @@ def _check_field_rules(
     max_items = field.get("max_items")
     if isinstance(max_items, int):
         valid_val = _valid_value(field)
+        assert isinstance(valid_val, list)
         _assert_rejected(
             endpoint,
             method,
@@ -653,7 +701,8 @@ def _openapi_operation_fields(endpoint: str, method: str) -> list[dict[str, obje
         assert isinstance(raw_schema, dict)
         body_schema = _resolve_schema(spec, raw_schema)
         props = body_schema.get("properties")
-        required = set(body_schema.get("required") or [])
+        raw_required = body_schema.get("required")
+        required = set(raw_required) if isinstance(raw_required, list) else set()
         if not isinstance(props, dict):
             return []
         return [
@@ -716,7 +765,9 @@ def check_endpoint_structure(endpoint: str, method: str) -> None:
     is_query = structure[0]["container"] == "query"
     key = "params" if is_query else "json"
     other_key = "json" if is_query else "params"
-    valid = {field["name"]: _valid_value(field) for field in structure}
+    valid: dict[str, object] = {
+        str(field["name"]): _valid_value(field) for field in structure
+    }
 
     if not is_query:
         _check_body_is_required(endpoint, method)
