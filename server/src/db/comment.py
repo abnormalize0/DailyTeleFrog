@@ -438,9 +438,11 @@ def from_article(
 ) -> tuple[request_status.Status, list[dict[str, object]] | None]:
     """Строит дерево комментариев статьи с метаданными и реакциями за O(1) SQL-запросов.
 
-    Счётчики и флаги реакций собираются пакетно через JOIN с `comments`
-    (размер SQL не зависит от числа комментариев). Если у статьи нет неудалённых
-    комментариев, таблицы реакций не опрашиваются.
+    Авторы активных комментариев загружаются пакетно по уже полученным
+    `author_username` без повторного JOIN к `comments`. Счётчики и флаги реакций
+    собираются пакетно через JOIN с `comments` (размер SQL не зависит от числа
+    комментариев). Если у статьи нет неудалённых комментариев, таблицы `users` и
+    реакций не опрашиваются.
 
     Args:
         session: сессия SQLAlchemy.
@@ -483,14 +485,19 @@ def from_article(
         .order_by(scheme.Comment.creation_date.asc(), scheme.Comment.id.asc())
         .all()
     )
-    if not any(not row.is_deleted for row in comments):
+    active_author_usernames = sorted(
+        {row.author_username.lower() for row in comments if not row.is_deleted}
+    )
+    if not active_author_usernames:
         return request_status.Status.ok(), answers(None, comments)
 
-    # Загружаем уникальных авторов активных комментариев отдельным пакетным
-    # SELECT DISTINCT (O(1) SQL-запросов): это не дублирует avatar/description
-    # по строкам комментариев и сохраняет индексную сортировку основного
-    # SELECT FROM comments по ix_comments_article_id_creation_date_id без
-    # Using temporary / Using filesort в MySQL 8.
+    # Загружаем уникальных авторов активных комментариев пакетным SELECT по уже
+    # полученным author_username (O(1) SQL-запросов): это не дублирует
+    # avatar/description по строкам комментариев, сохраняет индексную сортировку
+    # основного SELECT FROM comments по ix_comments_article_id_creation_date_id
+    # без Using temporary / Using filesort в MySQL 8 и не перечитывает comments
+    # повторным JOIN — при удалении единственного комментария автора между
+    # выборками под READ COMMITTED активный аккаунт не получит ложный is_deleted.
     authors_by_username: dict[str, dict[str, object]] = {
         row.username.lower(): user.author_preview(
             username=row.username,
@@ -507,15 +514,7 @@ def from_article(
                 scheme.User.description,
                 scheme.User.is_deleted,
             )
-            .join(
-                scheme.Comment,
-                scheme.Comment.author_username == scheme.User.username,
-            )
-            .where(
-                scheme.Comment.article_id == article_id,
-                scheme.Comment.is_deleted.is_(False),
-            )
-            .distinct()
+            .where(scheme.User.username.in_(active_author_usernames))
             .all()
         )
     }
