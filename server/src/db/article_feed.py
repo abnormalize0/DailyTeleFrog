@@ -140,6 +140,9 @@ def apply_exclude_filters(
     query: RowReturningQuery[int],
     username: str | None,
     exclude: Mapping[str, Sequence[str]],
+    *,
+    blocked_authors: Sequence[str] | None = None,
+    blocked_tags: Sequence[str] | None = None,
 ) -> RowReturningQuery[int]:
     """Исключает из ленты указанных активных авторов, теги и чёрные списки пользователя.
 
@@ -151,6 +154,10 @@ def apply_exclude_filters(
         query: базовый запрос выборки id статей.
         username: нормализованный (lower) username пользователя или `None`.
         exclude: словарь с опциональными ключами "authors" и "tags".
+        blocked_authors: заранее прочитанный чёрный список авторов (если задан,
+            повторный запрос к `user_relations` не выполняется).
+        blocked_tags: заранее прочитанный чёрный список тегов (если задан,
+            повторный запрос к `tag_relations` не выполняется).
 
     Returns:
         Обновлённый запрос SQLAlchemy с условиями исключения.
@@ -159,25 +166,31 @@ def apply_exclude_filters(
     exclude_tags = set(exclude.get("tags") or [])
 
     if username is not None:
-        blocked_authors = (
-            session.query(scheme.UserRelation.target_username)
-            .where(
-                scheme.UserRelation.username == username,
-                scheme.UserRelation.relation_type == RelationType.BLACKLIST.value,
+        if blocked_authors is not None:
+            exclude_authors.update(blocked_authors)
+        else:
+            blocked_author_rows = (
+                session.query(scheme.UserRelation.target_username)
+                .where(
+                    scheme.UserRelation.username == username,
+                    scheme.UserRelation.relation_type == RelationType.BLACKLIST.value,
+                )
+                .all()
             )
-            .all()
-        )
-        exclude_authors.update(row[0] for row in blocked_authors)
+            exclude_authors.update(row[0] for row in blocked_author_rows)
 
-        blocked_tags = (
-            session.query(scheme.TagRelation.tag_name)
-            .where(
-                scheme.TagRelation.username == username,
-                scheme.TagRelation.relation_type == RelationType.BLACKLIST.value,
+        if blocked_tags is not None:
+            exclude_tags.update(blocked_tags)
+        else:
+            blocked_tag_rows = (
+                session.query(scheme.TagRelation.tag_name)
+                .where(
+                    scheme.TagRelation.username == username,
+                    scheme.TagRelation.relation_type == RelationType.BLACKLIST.value,
+                )
+                .all()
             )
-            .all()
-        )
-        exclude_tags.update(row[0] for row in blocked_tags)
+            exclude_tags.update(row[0] for row in blocked_tag_rows)
 
     if exclude_authors:
         # Исключаем только активных авторов: удалённый аккаунт трактуется как
@@ -245,39 +258,21 @@ def apply_include_filters(
 
 
 def apply_subscription_filter(
-    session: Session,
     query: RowReturningQuery[int],
-    username: str,
+    *,
+    subscribed_authors: Sequence[str],
+    subscribed_tags: Sequence[str],
 ) -> RowReturningQuery[int]:
     """Ограничивает ленту статьями по подпискам пользователя на авторов или теги.
 
     Args:
-        session: сессия SQLAlchemy.
         query: запрос выборки id статей.
-        username: нормализованный (lower) username авторизованного пользователя.
+        subscribed_authors: список username авторов, на которых подписан пользователь.
+        subscribed_tags: список тегов, на которые подписан пользователь.
 
     Returns:
         Обновлённый запрос SQLAlchemy; при отсутствии подписок выборка пуста.
     """
-    subscribed_authors = [
-        row[0]
-        for row in session.query(scheme.UserRelation.target_username)
-        .where(
-            scheme.UserRelation.username == username,
-            scheme.UserRelation.relation_type == RelationType.SUBSCRIPTION.value,
-        )
-        .all()
-    ]
-    subscribed_tags = [
-        row[0]
-        for row in session.query(scheme.TagRelation.tag_name)
-        .where(
-            scheme.TagRelation.username == username,
-            scheme.TagRelation.relation_type == RelationType.SUBSCRIPTION.value,
-        )
-        .all()
-    ]
-
     subscription_filters = []
     if subscribed_authors:
         subscription_filters.append(

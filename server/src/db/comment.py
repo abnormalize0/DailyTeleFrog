@@ -642,19 +642,9 @@ def get(
         }
 
     likes_val, dislikes_val = _count_reactions(session, comment_id)
-    is_liked_val = False
-    is_disliked_val = False
-    if username is not None:
-        reaction_type = (
-            session.query(scheme.CommentReaction.reaction_type)
-            .where(
-                scheme.CommentReaction.comment_id == comment_id,
-                scheme.CommentReaction.username == username.lower(),
-            )
-            .scalar()
-        )
-        is_liked_val = reaction_type == ReactionType.LIKE.value
-        is_disliked_val = reaction_type == ReactionType.DISLIKE.value
+    _, (is_liked_val, is_disliked_val) = user_reaction(
+        session, comment_id, username, check_exists=False
+    )
 
     return request_status.Status.ok(), {
         "id": row.id,
@@ -917,4 +907,50 @@ def is_disliked(
         )
         .scalar()
         is not None,
+    )
+
+
+def user_reaction(
+    session: Session,
+    comment_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
+) -> tuple[request_status.Status, tuple[bool, bool]]:
+    """Возвращает согласованную пару `(is_liked, is_disliked)` комментария за один
+    SQL-запрос.
+
+    Одиночный SELECT по составному первичному ключу `(comment_id, username)`
+    выполняется в едином MVCC-снимке под READ COMMITTED, поэтому параллельное
+    переключение реакции не может дать `(True, True)`. Для гостя
+    (`username=None`) запрос к БД не выполняется.
+
+    Args:
+        session: сессия SQLAlchemy.
+        comment_id: id комментария.
+        username: имя пользователя или `None` для гостя.
+        check_exists: проверять ли существование комментария (можно отключить,
+            если вызывающий уже проверил его в текущей транзакции).
+
+    Returns:
+        Кортеж (`Status`, `(is_liked, is_disliked)`):
+            - OK и `(is_liked, is_disliked)` — флаги реакции пользователя.
+            - OK и `(False, False)` — для гостя или несуществующего комментария.
+    """
+    if username is None or (check_exists and is_comment_not_exist(session, comment_id)):
+        return request_status.Status.ok(), (False, False)
+    reaction_type = (
+        session.query(scheme.CommentReaction.reaction_type)
+        .where(
+            scheme.CommentReaction.comment_id == comment_id,
+            scheme.CommentReaction.username == username.lower(),
+        )
+        .scalar()
+    )
+    return (
+        request_status.Status.ok(),
+        (
+            reaction_type == ReactionType.LIKE.value,
+            reaction_type == ReactionType.DISLIKE.value,
+        ),
     )

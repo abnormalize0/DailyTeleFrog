@@ -257,6 +257,52 @@ def is_disliked(
     )
 
 
+def user_reaction(
+    session: Session,
+    article_id: int,
+    username: str | None,
+    *,
+    check_exists: bool = True,
+) -> tuple[request_status.Status, tuple[bool, bool]]:
+    """Возвращает согласованную пару `(is_liked, is_disliked)` статьи за один
+    SQL-запрос.
+
+    Одиночный SELECT по составному первичному ключу `(article_id, username)`
+    выполняется в едином MVCC-снимке под READ COMMITTED, поэтому параллельное
+    переключение реакции не может дать `(True, True)`. Для гостя
+    (`username=None`) запрос к БД не выполняется.
+
+    Args:
+        session: сессия SQLAlchemy.
+        article_id: id статьи.
+        username: имя пользователя или `None` для гостя.
+        check_exists: проверять ли существование статьи (можно отключить,
+            если вызывающий уже проверил её в текущей транзакции).
+
+    Returns:
+        Кортеж (`Status`, `(is_liked, is_disliked)`):
+            - OK и `(is_liked, is_disliked)` — флаги реакции пользователя.
+            - OK и `(False, False)` — для гостя или несуществующей статьи.
+    """
+    if username is None or (check_exists and is_article_not_exist(session, article_id)):
+        return request_status.Status.ok(), (False, False)
+    reaction_type = (
+        session.query(scheme.ArticleReaction.reaction_type)
+        .where(
+            scheme.ArticleReaction.article_id == article_id,
+            scheme.ArticleReaction.username == username.lower(),
+        )
+        .scalar()
+    )
+    return (
+        request_status.Status.ok(),
+        (
+            reaction_type == ReactionType.LIKE.value,
+            reaction_type == ReactionType.DISLIKE.value,
+        ),
+    )
+
+
 def _count_likes(session: Session, article_id: int) -> int:
     """Считает лайки статьи без проверки существования (для внутреннего вызова).
 
@@ -746,13 +792,40 @@ def feed_get(
     # `ix_articles_is_deleted_creation_date_id` и уходит в `Using filesort`.
     query = session.query(scheme.Article.id).where(scheme.Article.is_deleted == false())
 
+    blocked_authors: Sequence[str] | None = None
+    blocked_tags: Sequence[str] | None = None
+    subscribed_authors: Sequence[str] = ()
+    subscribed_tags: Sequence[str] = ()
     if username is not None:
         username = username.lower()
+        if include_nonsub is False:
+            # Когда нужны и чёрные списки, и подписки, читаем каждую таблицу
+            # связей один раз (единый MVCC-снимок под READ COMMITTED), чтобы
+            # при переключении цель не попала одновременно в оба фильтра.
+            _, user_rels = user.get_user_relations(
+                session, username, check_exists=False
+            )
+            _, tag_rels = user.get_tag_relations(session, username, check_exists=False)
+            if user_rels is not None:
+                subscribed_authors, blocked_authors = user_rels
+            if tag_rels is not None:
+                subscribed_tags, blocked_tags = tag_rels
 
-    query = article_feed.apply_exclude_filters(session, query, username, exclude)
+    query = article_feed.apply_exclude_filters(
+        session,
+        query,
+        username,
+        exclude,
+        blocked_authors=blocked_authors,
+        blocked_tags=blocked_tags,
+    )
     query = article_feed.apply_include_filters(query, include)
     if include_nonsub is False and username is not None:
-        query = article_feed.apply_subscription_filter(session, query, username)
+        query = article_feed.apply_subscription_filter(
+            query,
+            subscribed_authors=subscribed_authors,
+            subscribed_tags=subscribed_tags,
+        )
     sorted_query = article_feed.apply_sort_and_bounds(
         query,
         sort_column=sort_column,

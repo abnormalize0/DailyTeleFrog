@@ -1143,6 +1143,104 @@ def get_blacklist_tag(
     )
 
 
+def _get_relation_pair(
+    session: Session,
+    username: str,
+    target_column: InstrumentedAttribute[str],
+    owner_column: InstrumentedAttribute[str],
+    type_column: InstrumentedAttribute[str],
+    *,
+    lowercase_values: bool = False,
+    check_exists: bool = True,
+) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]:
+    """Читает взаимоисключающие подписки и блокировки пользователя за один SELECT.
+
+    Единый запрос по таблице связей (`user_relations` или `tag_relations`)
+    выполняется в одном MVCC-снимке под READ COMMITTED, поэтому параллельное
+    переключение связи не может поместить одну цель в оба списка.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: имя пользователя.
+        target_column: колонка цели (`target_username` или `tag_name`).
+        owner_column: колонка владельца связи (`username`).
+        type_column: колонка типа связи (`relation_type`).
+        lowercase_values: приводить ли значения к нижнему регистру (для username).
+        check_exists: проверять ли существование пользователя.
+
+    Returns:
+        Кортеж (`Status`, `(subscriptions, blocked)`):
+            - OK и пара непересекающихся списков — если пользователь найден.
+            - NotFound и `None` — если пользователь не найден.
+    """
+    username = username.lower()
+    if check_exists and is_user_not_exist(session=session, username=username):
+        return request_status.not_found("user with username", username), None
+    rows = (
+        session.query(target_column, type_column).where(owner_column == username).all()
+    )
+    subscriptions: list[str] = []
+    blocked: list[str] = []
+    for raw_target, relation_type in rows:
+        target = raw_target.lower() if lowercase_values else raw_target
+        if relation_type == RelationType.SUBSCRIPTION.value:
+            subscriptions.append(target)
+        elif relation_type == RelationType.BLACKLIST.value:
+            blocked.append(target)
+    return request_status.Status.ok(), (subscriptions, blocked)
+
+
+def get_user_relations(
+    session: Session, username: str, *, check_exists: bool = True
+) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]:
+    """Возвращает согласованную пару `(sub_users, blocked_users)` за один SELECT.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
+
+    Returns:
+        Кортеж (`Status`, `(sub_users, blocked_users)`):
+            - OK и пара списков username в нижнем регистре — если пользователь найден.
+            - NotFound и `None` — если пользователь не найден.
+    """
+    return _get_relation_pair(
+        session,
+        username,
+        scheme.UserRelation.target_username,
+        scheme.UserRelation.username,
+        scheme.UserRelation.relation_type,
+        lowercase_values=True,
+        check_exists=check_exists,
+    )
+
+
+def get_tag_relations(
+    session: Session, username: str, *, check_exists: bool = True
+) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]:
+    """Возвращает согласованную пару `(sub_tags, blocked_tags)` за один SELECT.
+
+    Args:
+        session: сессия SQLAlchemy.
+        username: имя пользователя.
+        check_exists: проверять ли существование пользователя.
+
+    Returns:
+        Кортеж (`Status`, `(sub_tags, blocked_tags)`):
+            - OK и пара списков тегов — если пользователь найден.
+            - NotFound и `None` — если пользователь не найден.
+    """
+    return _get_relation_pair(
+        session,
+        username,
+        scheme.TagRelation.tag_name,
+        scheme.TagRelation.username,
+        scheme.TagRelation.relation_type,
+        check_exists=check_exists,
+    )
+
+
 def author_preview(
     *,
     username: str,
