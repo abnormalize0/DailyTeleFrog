@@ -1,12 +1,14 @@
 """
 Этот файл служит для хранения HTTP-декораторов API-маршрутов: компактного
-логирования метаданных запросов (`log_request`) без дампа содержимого тела
-и заголовков (см. decisions/0022-sensible-request-logging.md) и перехвата
+логирования метаданных запросов (`log_request`) без дампа содержимого тела,
+заголовков и поля `detail`/`errors` ответов с ошибками
+(см. decisions/0030-redact-error-response-logs.md) и перехвата
 необработанных исключений (`safe_api`). Вынесен из `src/log.py`, чтобы базовый
 модуль логирования не зависел от Flask и слоя `src/api/`.
 """
 
 import functools
+import json
 import logging
 import traceback
 from collections.abc import Callable
@@ -19,12 +21,12 @@ from .. import config, request_status
 from .errors import problem_response
 
 # Защитные пределы длины фрагментов в логе: гарантируют, что даже аномальный
-# запрос (тысячи ключей, длинная query-строка или объёмное тело ошибки) не
-# раздует запись лога (см. decisions/0022-sensible-request-logging.md).
+# запрос (тысячи ключей, длинная query-строка или нестандартные метаданные
+# ошибки) не раздует запись лога (см. decisions/0030-redact-error-response-logs.md).
 _MAX_QUERY_LOG_LENGTH = 512
 _MAX_BODY_LOG_LENGTH = 512
 _MAX_BODY_KEYS_LOG = 50
-_MAX_ERROR_BODY_LOG_LENGTH = 2048
+_MAX_ERROR_META_LOG_LENGTH = 256
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -85,6 +87,42 @@ def _summarize_body() -> str:
     return f"{size_part} body=<non-dict>"
 
 
+def _summarize_error_response(response: Response) -> str:
+    """Возвращает безопасные метаданные ответа с ошибкой без `detail` и `errors`.
+
+    Для RFC 9457 (`application/problem+json`) извлекает только фиксированные
+    поля `type` и `title`, исключая `detail`, `errors` и произвольное сырое
+    тело, куда могут отражаться значения полей запроса вроде email или username
+    (см. decisions/0030-redact-error-response-logs.md).
+
+    Args:
+        response: HTTP-ответ со статусом `>= 400`.
+
+    Returns:
+        Строка вида `error_type=/errors/conflict error_title='Resource conflict'`
+        или пустая строка, если ответ не является корректным Problem Details.
+    """
+    if response.mimetype != "application/problem+json":
+        return ""
+    try:
+        payload = json.loads(response.get_data(as_text=True))
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+
+    parts: list[str] = []
+    error_type = payload.get("type")
+    if isinstance(error_type, str) and error_type.strip():
+        parts.append(f"error_type={_truncate(error_type, _MAX_ERROR_META_LOG_LENGTH)}")
+    error_title = payload.get("title")
+    if isinstance(error_title, str) and error_title.strip():
+        parts.append(
+            f"error_title={_truncate(error_title, _MAX_ERROR_META_LOG_LENGTH)!r}"
+        )
+    return " ".join(parts)
+
+
 def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
     """Оборачивает func компактным логированием метаданных запроса и результата.
 
@@ -138,13 +176,11 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
         actor = str(getattr(g, "actor", None) or "anonymous")
         location = result.headers.get("Location")
         location_part = f" location={location}" if location else ""
-        # Тело пишем только у ошибок: успешные ответы /auth/login и /auth/refresh
-        # содержат токены, которым в логе не место.
-        details = (
-            _truncate(result.get_data(as_text=True), _MAX_ERROR_BODY_LOG_LENGTH)
-            if result.status_code >= 400
-            else ""
-        )
+        # Успешные ответы (/auth/login, /auth/refresh) содержат токены, а `detail`
+        # и `errors` в ошибках могут отражать поля запроса (email, username и др.),
+        # поэтому для >= 400 пишем только фиксированные метаданные Problem Details
+        # (см. decisions/0030-redact-error-response-logs.md).
+        details = _summarize_error_response(result) if result.status_code >= 400 else ""
         details_part = f" {details}" if details else ""
         logger.info(
             f"Result: {result.status} "

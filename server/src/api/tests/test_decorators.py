@@ -180,13 +180,72 @@ def test_app_max_content_length_is_20_mb_and_returns_413_problem_details(
     assert "<payload-too-large>" in caplog.text
 
 
-def test_log_request_writes_error_body(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_request_hides_non_problem_error_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     def handler() -> Response:
-        return Response("wrong request", status=400)
+        return Response("wrong request secret", status=400)
 
     _run_logged_request(caplog, handler)
 
-    assert "wrong request" in caplog.text
+    assert "400 BAD REQUEST" in caplog.text
+    assert "wrong request secret" not in caplog.text
+
+
+def test_log_request_redacts_problem_detail_and_logs_error_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    leaked_email = "conflict_marker_0129@example.com"
+
+    def handler() -> Response:
+        return Response(
+            json.dumps(
+                {
+                    "type": "/errors/conflict",
+                    "title": "Resource conflict",
+                    "status": 409,
+                    "detail": f"User with email {leaked_email} already exists",
+                    "errors": [{"pointer": "/email", "detail": leaked_email}],
+                }
+            ),
+            status=409,
+            mimetype="application/problem+json",
+        )
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        Flask(__name__).test_request_context(
+            path="/users",
+            method="POST",
+            json={"email": leaked_email, "password": SECRET},
+        ),
+    ):
+        response = decorators.log_request(handler)()
+
+    assert response.status_code == 409
+    assert leaked_email not in caplog.text
+    assert SECRET not in caplog.text
+    assert "POST /users" in caplog.text
+    assert "409 CONFLICT" in caplog.text
+    assert "error_type=/errors/conflict" in caplog.text
+    assert "error_title='Resource conflict'" in caplog.text
+
+
+def test_log_request_handles_broken_problem_json_without_leaking_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def handler() -> Response:
+        return Response(
+            "{broken secret_marker_0129",
+            status=500,
+            mimetype="application/problem+json",
+        )
+
+    _run_logged_request(caplog, handler)
+
+    assert "500 INTERNAL SERVER ERROR" in caplog.text
+    assert "secret_marker_0129" not in caplog.text
+    assert "error_type=" not in caplog.text
 
 
 def test_log_request_survives_broken_json() -> None:
@@ -231,7 +290,8 @@ def test_log_request_handles_native_flask_returns(
     assert no_content_response.get_data() == b""
 
     assert error_response.status_code == 400
-    assert "bad" in caplog.text
+    assert "400 BAD REQUEST" in caplog.text
+    assert "bad" not in caplog.text
 
 
 def test_safe_api_passes_result() -> None:

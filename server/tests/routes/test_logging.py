@@ -1,9 +1,10 @@
 """
 Этот файл служит для e2e-проверки логирования HTTP-запросов и лимита
-`MAX_CONTENT_LENGTH` (см. decisions/0022-sensible-request-logging.md):
+`MAX_CONTENT_LENGTH` (см. decisions/0030-redact-error-response-logs.md):
 большие тела статей и комментариев не попадают в лог, секреты (включая
-`authorization` в любом регистре) не утекают, по логу видны операция,
-актор и исход, а запросы свыше 20 МБ отклоняются с 413 Problem Details.
+`authorization` в любом регистре) и отражённые значения полей из ответов
+с ошибками не утекают, по логу видны операция, актор, статус и тип ошибки,
+а запросы свыше 20 МБ отклоняются с 413 Problem Details.
 """
 
 from collections.abc import Callable
@@ -13,6 +14,7 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
+    assert_error,
     assert_ok,
     auth_headers,
     read_server_log,
@@ -157,4 +159,83 @@ def test_long_query_truncated_and_error_logged(
     assert all(tail_marker not in line for line in request_lines)
     assert f"actor={username}" in log_text
     assert "422" in log_text
-    assert "Wrong request parameters structure" in log_text
+    assert "error_type=/errors/validation" in log_text
+    assert "error_title='Invalid request parameters'" in log_text
+    assert "Wrong request parameters structure" not in log_text
+
+
+def test_email_conflict_response_not_leaked_to_log(
+    add_user: Callable[[], tuple[str, str, str, str, str, str]],
+) -> None:
+    """Проверяет, что конфликт email на POST /users и PUT /users/me/email
+    сохраняет полный 409 Problem Details для клиента, но не пишет email
+    в лог сервера, сохраняя метод, статус и тип ошибки.
+    """
+    owner_username, _, _, _, _, _ = add_user()
+    _, second_password, _, _, second_access_token, _ = add_user()
+    conflict_email = f"audit_email_marker_{owner_username}@example.com"
+    conflict_username = f"conflict_user_{owner_username}"
+
+    # Создаём пользователя с уникальным синтетическим email-маркером.
+    first_reg = requests.post(
+        LOCALHOST + "/users",
+        json={
+            "username": conflict_username,
+            "nickname": "ConflictOwner",
+            "email": conflict_email,
+            "password": "Password123!",
+        },
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(first_reg, 201)
+
+    # 1. Конфликт email при регистрации POST /users.
+    dup_email_reg = requests.post(
+        LOCALHOST + "/users",
+        json={
+            "username": f"other_{owner_username}",
+            "nickname": "OtherUser",
+            "email": conflict_email,
+            "password": "Password123!",
+        },
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(
+        dup_email_reg,
+        "conflict",
+        f"User with email {conflict_email} already exists",
+    )
+
+    # 2. Конфликт email при смене адреса PUT /users/me/email.
+    dup_email_put = requests.put(
+        LOCALHOST + "/users/me/email",
+        headers=auth_headers(second_access_token),
+        json={"password": second_password, "email": conflict_email},
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(
+        dup_email_put,
+        "conflict",
+        f"User with email {conflict_email} already exists",
+    )
+
+    log_text = read_server_log()
+    assert conflict_email not in log_text
+    assert second_password not in log_text
+    assert "Password123!" not in log_text
+
+    result_lines = [
+        line for line in log_text.splitlines() if "Result: 409 CONFLICT" in line
+    ]
+    assert any(
+        "POST /users" in line
+        and "error_type=/errors/conflict" in line
+        and "error_title='Resource conflict'" in line
+        for line in result_lines
+    )
+    assert any(
+        "PUT /users/me/email" in line
+        and "error_type=/errors/conflict" in line
+        and "error_title='Resource conflict'" in line
+        for line in result_lines
+    )

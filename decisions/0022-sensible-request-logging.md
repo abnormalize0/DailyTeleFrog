@@ -1,14 +1,14 @@
 ---
 id: 0022
 title: Компактное логирование HTTP-запросов и лимит MAX_CONTENT_LENGTH
-status: accepted
+status: superseded
 implementation: done
 scope: [backend]
 areas: [api, logging]
 files: [server/src/api/decorators.py, server/src/api/shared.py, server/src/api/tests/test_decorators.py, server/tests/routes/test_logging.py]
 date: 2026-12-06
-updated: 2026-12-08
-superseded_by:
+updated: 2026-12-16
+superseded_by: 0030
 supersedes:
 ---
 

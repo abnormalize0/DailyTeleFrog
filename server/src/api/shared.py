@@ -136,7 +136,7 @@ def configure_cors(raw: str | None) -> CORS:
 
 # Жёсткий предел размера входящего HTTP-запроса (20 МБ): покрывает максимум
 # articles.body (16 МБ) + preview (64 КБ) + метаданные и отсекает гигантские
-# запросы до разбора JSON (см. decisions/0022-sensible-request-logging.md).
+# запросы до разбора JSON (см. decisions/0030-redact-error-response-logs.md).
 MAX_CONTENT_LENGTH = 20 * 1024 * 1024
 
 app = Flask(__name__)
