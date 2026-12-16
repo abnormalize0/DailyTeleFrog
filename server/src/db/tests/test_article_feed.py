@@ -7,10 +7,11 @@
 import base64
 from collections.abc import Callable
 import json
+import re
 from typing import cast
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, false, insert, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
@@ -140,8 +141,8 @@ def test_date_sort_builds_rating_subquery_only_when_rating_bounds_set(
         )
     )
     assert with_rating_sql.count("FROM article_reactions") == 1
-    assert "rated_articles.rating >= 0" in with_rating_sql
-    assert "rated_articles.rating <= 5" in with_rating_sql
+    assert "rated_articles" not in with_rating_sql
+    assert "BETWEEN 0 AND 5" in with_rating_sql
 
 
 def test_feed_get_tie_breaker_stability_across_cursors(
@@ -296,3 +297,202 @@ def test_feed_get_uses_single_sql_query_without_offset(
     assert batch2 == list(reversed(ids))[5:]
     assert has_more2 is False
     assert next_cursor2 is None
+
+
+def _extract_articles_actual_rows(explain_analyze: str) -> int:
+    """Извлекает число фактически прочитанных строк `articles` из `EXPLAIN ANALYZE`."""
+    match = re.search(
+        r"on articles using ix_articles_is_deleted_creation_date_id[^\n]*"
+        r"actual time=[^\n]*?rows=(\d+)",
+        explain_analyze,
+    )
+    assert match is not None, f"Unexpected EXPLAIN ANALYZE output:\n{explain_analyze}"
+    return int(match.group(1))
+
+
+def test_feed_cursor_uses_index_range_scan_without_prefix_drift(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """Глубокий курсор в хронологической ленте (с рейтингом и без) использует
+    range-скан по составному индексу без материализации и без сканирования
+    пройденного префикса.
+    """
+    add_user("author")
+    session.execute(
+        insert(scheme.Article),
+        [
+            {
+                "title": f"article_{i}",
+                "creation_date": i,
+                "body": "{}",
+                "author_username": "author",
+                "is_deleted": False,
+            }
+            for i in range(1, 301)
+        ],
+    )
+    session.flush()
+
+    base = session.query(scheme.Article.id).where(scheme.Article.is_deleted == false())
+    deep_cursor = article_feed.FeedCursor(
+        sort_column="creation_date",
+        sort_direction="descending",
+        sort_value=30,
+        article_id=1,
+    )
+
+    for lower_rating in (None, 0):
+        query = article_feed.apply_sort_and_bounds(
+            base,
+            sort_column="creation_date",
+            sort_direction="descending",
+            lower_rating=lower_rating,
+            cursor=deep_cursor,
+        ).limit(21)
+        sql = _compile_mysql(query)
+
+        explain_rows = session.execute(text(f"EXPLAIN {sql}")).mappings().all()
+        articles_row = next(r for r in explain_rows if r["table"] == "articles")
+        assert articles_row["type"] == "range"
+        assert articles_row["key"] == "ix_articles_is_deleted_creation_date_id"
+        assert int(articles_row["key_len"]) > 1
+        assert all("Using filesort" not in str(r["Extra"] or "") for r in explain_rows)
+
+        analyze_text = str(session.execute(text(f"EXPLAIN ANALYZE {sql}")).scalar_one())
+        assert "Materialize" not in analyze_text
+        # Если бы сканировался пройденный префикс (300..30), было бы ~292 строки.
+        assert _extract_articles_actual_rows(analyze_text) <= 21
+
+    # И без курсора с фильтром рейтинга не должно быть материализации всех 300 строк.
+    first_page_rated = article_feed.apply_sort_and_bounds(
+        base,
+        sort_column="creation_date",
+        sort_direction="descending",
+        lower_rating=0,
+    ).limit(21)
+    first_page_analyze = str(
+        session.execute(
+            text(f"EXPLAIN ANALYZE {_compile_mysql(first_page_rated)}")
+        ).scalar_one()
+    )
+    assert "Materialize" not in first_page_analyze
+    assert _extract_articles_actual_rows(first_page_analyze) <= 21
+
+
+def test_feed_cursor_stability_with_duplicate_dates_and_boundary_filters(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """Набор с совпадающими датами и крайними фильтрами стабильно проходится
+    в обоих направлениях и совпадает со сплошной сортировкой.
+    """
+    add_user("author")
+    add_user("voter_1")
+    add_user("voter_2")
+
+    # Создаём статьи с группами одинаковых дат и разными рейтингами (-1, 0, +1, +2).
+    dates = [100, 100, 100, 200, 200, 200, 200, 300, 300, 400]
+    created: list[tuple[int, int, int]] = []
+    for idx, dt in enumerate(dates):
+        aid = _post_with_date(session, "author", dt)
+        rating = 0
+        if idx % 4 == 0:
+            article.dislike(session, aid, "voter_1")
+            rating = -1
+        elif idx % 4 == 2:
+            article.like(session, aid, "voter_1")
+            rating = 1
+        elif idx % 4 == 3:
+            article.like(session, aid, "voter_1")
+            article.like(session, aid, "voter_2")
+            rating = 2
+        created.append((aid, dt, rating))
+
+    def _collect_all(
+        direction: article_feed.SortDirection,
+        limit: int,
+        *,
+        lower_date: int | None = None,
+        upper_date: int | None = None,
+        lower_rating: int | None = None,
+        upper_rating: int | None = None,
+    ) -> list[int]:
+        collected: list[int] = []
+        cursor: article_feed.FeedCursor | None = None
+        while True:
+            batch, next_cursor, has_more = article.feed_get(
+                session,
+                username=None,
+                limit=limit,
+                cursor=cursor,
+                include_nonsub=True,
+                sort_column="creation_date",
+                sort_direction=direction,
+                include={},
+                exclude={},
+                lower_date=lower_date,
+                upper_date=upper_date,
+                lower_rating=lower_rating,
+                upper_rating=upper_rating,
+            )
+            collected.extend(batch)
+            if not has_more:
+                assert next_cursor is None
+                break
+            assert next_cursor is not None
+            cursor = article_feed.decode_cursor(next_cursor, "creation_date", direction)
+        return collected
+
+    # 1. Полный проход в обоих направлениях (кратный и некратный размер страницы).
+    for direction in cast(
+        tuple[article_feed.SortDirection, ...], ("descending", "ascending")
+    ):
+        reverse = direction == "descending"
+        expected_all = [
+            aid
+            for aid, _, _ in sorted(
+                created, key=lambda item: (item[1], item[0]), reverse=reverse
+            )
+        ]
+        for limit in (2, 3):
+            assert _collect_all(direction, limit) == expected_all
+
+        # 2. Крайние границы дат (в том числе схлопнутый диапазон lower == upper)
+        # и диапазона рейтинга (включая обе границы одновременно).
+        expected_filtered = [
+            aid
+            for aid, dt, r in sorted(
+                created, key=lambda item: (item[1], item[0]), reverse=reverse
+            )
+            if 200 <= dt <= 200 and 0 <= r <= 1
+        ]
+        assert (
+            _collect_all(
+                direction,
+                1,
+                lower_date=200,
+                upper_date=200,
+                lower_rating=0,
+                upper_rating=1,
+            )
+            == expected_filtered
+        )
+
+        # 3. Граничный негативный сценарий: диапазон без совпадений даёт пустой ответ.
+        assert _collect_all(direction, 5, lower_rating=10, upper_rating=20) == []
+
+    # 4. Курсор за пределами всех дат возвращает пустую страницу без next_cursor.
+    past_end = article_feed.FeedCursor("creation_date", "descending", 1, 1)
+    batch, next_cursor, has_more = article.feed_get(
+        session,
+        username=None,
+        limit=5,
+        cursor=past_end,
+        include_nonsub=True,
+        sort_column="creation_date",
+        sort_direction="descending",
+        include={},
+        exclude={},
+    )
+    assert batch == []
+    assert next_cursor is None
+    assert has_more is False

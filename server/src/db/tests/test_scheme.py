@@ -222,8 +222,8 @@ def test_explain_uses_composite_indexes(
     assert feed_plan["key"] == "ix_articles_is_deleted_creation_date_id"
     assert "Using filesort" not in str(feed_plan["Extra"] or "")
 
-    # 2.1. Вторая порция ленты по keyset-курсору использует тот же составной
-    # индекс (`ref` или `range`) без `Using filesort`.
+    # 2.1. Вторая порция ленты по keyset-курсору использует range-скан по
+    # составному индексу (не только префикс `is_deleted`), без `Using filesort`.
     assert next_cursor is not None
     parsed_cursor = db_article_feed.decode_cursor(
         next_cursor, "creation_date", "descending"
@@ -247,8 +247,9 @@ def test_explain_uses_composite_indexes(
     ]
     assert len(cursor_queries) == 1
     cursor_plan = _explain_captured(session, *cursor_queries[0])
-    assert cursor_plan["type"] in ("ref", "range")
+    assert cursor_plan["type"] == "range"
     assert cursor_plan["key"] == "ix_articles_is_deleted_creation_date_id"
+    assert int(str(cursor_plan["key_len"])) > 1
     assert "Using filesort" not in str(cursor_plan["Extra"] or "")
 
     # 3. Статьи автора для расчёта рейтинга (`user.get_rating`): покрывающий

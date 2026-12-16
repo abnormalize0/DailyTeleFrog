@@ -14,12 +14,12 @@ from typing import Literal
 from sqlalchemy import (
     ColumnElement,
     SQLColumnExpression,
+    and_,
     case,
     exists,
     false,
     or_,
     select,
-    tuple_,
 )
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
@@ -292,6 +292,40 @@ def apply_subscription_filter(
     return query.where(false())
 
 
+def _cursor_condition(
+    order_expr: SQLColumnExpression[int],
+    id_expr: SQLColumnExpression[int],
+    sort_direction: SortDirection,
+    cursor: FeedCursor,
+) -> ColumnElement[bool]:
+    """Строит keyset-предикат курсора в дизъюнктивной форме.
+
+    В MySQL 8.4 кортежное сравнение `(creation_date, id) < (v, id)` в паре с
+    `is_deleted = false` не сворачивается в range-скан по составному индексу
+    `ix_articles_is_deleted_creation_date_id` (план остаётся `ref` с `key_len=1`
+    и перебирает весь пройденный префикс). Явная дизъюнкция позволяет оптимизатору
+    перейти сразу к диапазону курсора (`type=range`, `key_len=13`).
+
+    Args:
+        order_expr: выражение основного ключа сортировки (`creation_date` или `rating`).
+        id_expr: выражение вторичного ключа (`id`).
+        sort_direction: направление сортировки ("ascending" или "descending").
+        cursor: позиция keyset-пагинации.
+
+    Returns:
+        SQL-условие строгого следования после позиции курсора.
+    """
+    if sort_direction == "descending":
+        return or_(
+            order_expr < cursor.sort_value,
+            and_(order_expr == cursor.sort_value, id_expr < cursor.article_id),
+        )
+    return or_(
+        order_expr > cursor.sort_value,
+        and_(order_expr == cursor.sort_value, id_expr > cursor.article_id),
+    )
+
+
 def apply_sort_and_bounds(
     query: RowReturningQuery[int],
     sort_column: SortColumn,
@@ -307,9 +341,11 @@ def apply_sort_and_bounds(
     Фильтры `lower_date`/`upper_date` применяются к `articles.creation_date` всегда
     и до вычисления рейтинга при `sort_column == "rating"`, чтобы сузить выборку по
     составному индексу `ix_articles_is_deleted_creation_date_id`.
-    Фильтры `lower_rating`/`upper_rating` применяются независимо от `sort_column`;
-    при `sort_column == "creation_date"` подзапрос рейтинга строится только при их
-    наличии. В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
+    При `sort_column == "creation_date"` позиция курсора и границы рейтинга
+    применяются напрямую в `WHERE` без производной таблицы, поэтому MySQL читает
+    индекс в нужном порядке с диапазона курсора и вычисляет рейтинг только до
+    набора `LIMIT` строк (без материализации и `Using filesort`).
+    В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
     направлении для стабильной keyset-пагинации (см. decisions/0028).
 
     Args:
@@ -330,47 +366,44 @@ def apply_sort_and_bounds(
     if upper_date is not None:
         query = query.where(scheme.Article.creation_date <= upper_date)
 
-    needs_rating = (
-        sort_column == "rating" or lower_rating is not None or upper_rating is not None
-    )
-
     order_expr: SQLColumnExpression[int]
     id_expr: SQLColumnExpression[int]
     result_query: RowReturningQuery[int, int]
-    if needs_rating:
+    if sort_column == "rating":
         # Вычисляем рейтинг один раз на отфильтрованную (в том числе по дате)
-        # строку в подзапросе, чтобы не дублировать коррелированный rating_expression().
-        if sort_column == "rating":
-            rated = query.add_columns(rating_expression().label("rating")).subquery(
-                "rated_articles"
-            )
-            order_expr = rated.c.rating
-        else:
-            rated = query.add_columns(
-                scheme.Article.creation_date.label("creation_date"),
-                rating_expression().label("rating"),
-            ).subquery("rated_articles")
-            order_expr = rated.c.creation_date
+        # строку в подзапросе, чтобы не дублировать коррелированный rating_expression()
+        # в SELECT, WHERE и ORDER BY.
+        rated = query.add_columns(rating_expression().label("rating")).subquery(
+            "rated_articles"
+        )
+        order_expr = rated.c.rating
         id_expr = rated.c.id
         result_query = query.session.query(id_expr, order_expr)
         if lower_rating is not None:
             result_query = result_query.where(rated.c.rating >= lower_rating)
         if upper_rating is not None:
             result_query = result_query.where(rated.c.rating <= upper_rating)
+        if cursor is not None:
+            result_query = result_query.where(
+                _cursor_condition(order_expr, id_expr, sort_direction, cursor)
+            )
     else:
         order_expr = scheme.Article.creation_date
         id_expr = scheme.Article.id
+        if cursor is not None:
+            query = query.where(
+                _cursor_condition(order_expr, id_expr, sort_direction, cursor)
+            )
+        # При сортировке по дате не строим производную таблицу ради фильтра рейтинга:
+        # прямое условие в WHERE (BETWEEN при обеих границах сохраняет один подзапрос)
+        # позволяет MySQL идти по индексу с позиции курсора без материализации.
+        if lower_rating is not None and upper_rating is not None:
+            query = query.where(rating_expression().between(lower_rating, upper_rating))
+        elif lower_rating is not None:
+            query = query.where(rating_expression() >= lower_rating)
+        elif upper_rating is not None:
+            query = query.where(rating_expression() <= upper_rating)
         result_query = query.with_entities(id_expr, order_expr)
-
-    if cursor is not None:
-        if sort_direction == "descending":
-            result_query = result_query.where(
-                tuple_(order_expr, id_expr) < (cursor.sort_value, cursor.article_id)
-            )
-        else:
-            result_query = result_query.where(
-                tuple_(order_expr, id_expr) > (cursor.sort_value, cursor.article_id)
-            )
 
     if sort_direction == "descending":
         return result_query.order_by(order_expr.desc(), id_expr.desc())
