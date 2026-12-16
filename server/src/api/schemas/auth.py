@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field, ValidationError, model_validator
-from pydantic_core import InitErrorDetails
+from pydantic import Field, GetJsonSchemaHandler, ValidationError, model_validator
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, InitErrorDetails
 
 from .base import AUTH_FIELD_MAX_LENGTH, ApiResponseModel, StrictBodyModel
 
@@ -77,6 +78,38 @@ class AuthLoginPostRequest(StrictBodyModel):
                 ],
             )
         return self
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        """Отражает в JSON Schema/OpenAPI требование ровно одного непустого
+        идентификатора (`username` или `email`) и убирает ложный `default: ""`.
+        """
+        json_schema = handler(core_schema)
+        json_schema = handler.resolve_ref_schema(json_schema)
+        props = json_schema.get("properties")
+        if isinstance(props, dict):
+            for field_name in ("username", "email"):
+                prop = props.get(field_name)
+                if isinstance(prop, dict):
+                    prop.pop("default", None)
+        # Выражаем XOR-правило из `_validate_login_identifier`: требуется ровно
+        # один ключ (`username` или `email`) ненулевой длины, причём наличие
+        # второго ключа запрещено даже с пустым значением.
+        json_schema["oneOf"] = [
+            {
+                "required": ["username"],
+                "properties": {"username": {"minLength": 1}},
+                "not": {"required": ["email"]},
+            },
+            {
+                "required": ["email"],
+                "properties": {"email": {"minLength": 1}},
+                "not": {"required": ["username"]},
+            },
+        ]
+        return json_schema
 
     @classmethod
     def validation_detail(cls, errors: list[dict[str, str]]) -> str | None:

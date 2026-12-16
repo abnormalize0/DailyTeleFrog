@@ -361,9 +361,40 @@
       "AuthLoginPostRequest": {
         "additionalProperties": false,
         "description": "Тело запроса POST /auth/login.",
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "email"
+              ]
+            },
+            "properties": {
+              "username": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "username"
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "username"
+              ]
+            },
+            "properties": {
+              "email": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "email"
+            ]
+          }
+        ],
         "properties": {
           "email": {
-            "default": "",
             "maxLength": 1024,
             "title": "Email",
             "type": "string"
@@ -374,7 +405,6 @@
             "type": "string"
           },
           "username": {
-            "default": "",
             "maxLength": 1024,
             "title": "Username",
             "type": "string"

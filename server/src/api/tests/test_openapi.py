@@ -805,3 +805,207 @@ def test_all_response_schemas_match_db_nullable() -> None:
                 f"{schema_name}.{schema_field} (БД {db_col}): "
                 f"ожидалось nullable={expected_nullable}"
             )
+
+
+_JSON_SCHEMA_METADATA_KEYS = frozenset({"title", "description", "default"})
+_JSON_SCHEMA_SUPPORTED_KEYS = frozenset(
+    {
+        "$ref",
+        "type",
+        "minLength",
+        "maxLength",
+        "required",
+        "properties",
+        "additionalProperties",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "not",
+    }
+)
+
+
+def _matches_json_type(json_type: str, value: object) -> bool:
+    """Проверяет соответствие Python-значения типу JSON Schema 2020-12."""
+    if json_type == "object":
+        return isinstance(value, dict)
+    if json_type == "string":
+        return isinstance(value, str)
+    if json_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if json_type == "boolean":
+        return isinstance(value, bool)
+    if json_type == "null":
+        return value is None
+    raise AssertionError(f"Неподдерживаемый JSON Schema type: {json_type!r}")
+
+
+def _matches_object_schema(
+    spec: dict[str, object], schema: dict[str, object], value: dict[object, object]
+) -> bool:
+    """Проверяет `required`, `properties` и `additionalProperties` для JSON-объекта."""
+    required = schema.get("required")
+    if isinstance(required, list) and any(key not in value for key in required):
+        return False
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for prop_name, prop_schema in props.items():
+            if prop_name in value:
+                assert isinstance(prop_schema, dict)
+                if not _matches_json_schema(spec, prop_schema, value[prop_name]):
+                    return False
+    if schema.get("additionalProperties") is False:
+        allowed_keys = set(props.keys()) if isinstance(props, dict) else set()
+        if any(key not in allowed_keys for key in value):
+            return False
+    return True
+
+
+def _matches_combinators(
+    spec: dict[str, object], schema: dict[str, object], value: object
+) -> bool:
+    """Проверяет комбинаторы `oneOf`, `anyOf`, `allOf` и `not`."""
+    one_of = schema.get("oneOf")
+    if isinstance(one_of, list):
+        matches = sum(
+            1
+            for sub in one_of
+            if isinstance(sub, dict) and _matches_json_schema(spec, sub, value)
+        )
+        if matches != 1:
+            return False
+
+    any_of = schema.get("anyOf")
+    if isinstance(any_of, list) and not any(
+        isinstance(sub, dict) and _matches_json_schema(spec, sub, value)
+        for sub in any_of
+    ):
+        return False
+
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list) and not all(
+        isinstance(sub, dict) and _matches_json_schema(spec, sub, value)
+        for sub in all_of
+    ):
+        return False
+
+    not_schema = schema.get("not")
+    return not (
+        isinstance(not_schema, dict) and _matches_json_schema(spec, not_schema, value)
+    )
+
+
+def _matches_json_schema(
+    spec: dict[str, object], schema: dict[str, object], value: object
+) -> bool:
+    """Проверяет JSON-значение по подмножеству JSON Schema 2020-12 для OpenAPI 3.1."""
+    unknown_keys = (
+        set(schema.keys()) - _JSON_SCHEMA_SUPPORTED_KEYS - _JSON_SCHEMA_METADATA_KEYS
+    )
+    assert not unknown_keys, f"Неподдерживаемые ключи JSON Schema: {unknown_keys}"
+
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        resolved = _resolve_json_pointer(spec, ref)
+        assert isinstance(resolved, dict)
+        if not _matches_json_schema(spec, resolved, value):
+            return False
+
+    json_type = schema.get("type")
+    if isinstance(json_type, str) and not _matches_json_type(json_type, value):
+        return False
+
+    if isinstance(value, str):
+        min_len = schema.get("minLength")
+        if isinstance(min_len, int) and len(value) < min_len:
+            return False
+        max_len = schema.get("maxLength")
+        if isinstance(max_len, int) and len(value) > max_len:
+            return False
+
+    if isinstance(value, dict) and not _matches_object_schema(spec, schema, value):
+        return False
+
+    return _matches_combinators(spec, schema, value)
+
+
+def test_auth_login_openapi_schema_matches_validator() -> None:
+    """Схема `POST /auth/login` в OpenAPI совпадает с `AuthLoginPostRequest`."""
+    from src.api import openapi, schemas, validation
+    from src.api.schemas.base import AUTH_FIELD_MAX_LENGTH
+
+    spec = openapi.build_openapi_spec()
+    client = shared.app.test_client()
+    http_resp = client.get("/openapi.json")
+    assert http_resp.status_code == 200
+    assert http_resp.get_json() == spec
+
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+    login_op = paths["/auth/login"]["post"]
+    assert isinstance(login_op, dict)
+    login_schema = login_op["requestBody"]["content"]["application/json"]["schema"]
+    assert isinstance(login_schema, dict)
+
+    resolved_login = _resolve_json_pointer(spec, str(login_schema["$ref"]))
+    assert isinstance(resolved_login, dict)
+
+    cases: list[tuple[dict[str, object], bool]] = [
+        ({"username": "frog", "password": "secret"}, True),
+        ({"email": "frog@test.test", "password": "secret"}, True),
+        ({"username": " ", "password": "secret"}, True),
+        ({"email": " ", "password": "secret"}, True),
+        ({"username": "frog", "password": ""}, True),
+        (
+            {
+                "username": "u" * AUTH_FIELD_MAX_LENGTH,
+                "password": "p" * AUTH_FIELD_MAX_LENGTH,
+            },
+            True,
+        ),
+        (
+            {
+                "email": "e" * AUTH_FIELD_MAX_LENGTH,
+                "password": "p" * AUTH_FIELD_MAX_LENGTH,
+            },
+            True,
+        ),
+        ({"password": "secret"}, False),
+        ({"username": "", "password": "secret"}, False),
+        ({"email": "", "password": "secret"}, False),
+        ({"username": "frog", "email": "frog@test.test", "password": "secret"}, False),
+        ({"username": "frog", "email": "", "password": "secret"}, False),
+        ({"username": "", "email": "frog@test.test", "password": "secret"}, False),
+        ({"username": "", "email": "", "password": "secret"}, False),
+        ({"username": "frog"}, False),
+        ({"email": "frog@test.test"}, False),
+        ({}, False),
+        ({"username": "frog", "password": "secret", "extra": "x"}, False),
+        ({"username": None, "password": "secret"}, False),
+        ({"email": None, "password": "secret"}, False),
+        ({"username": 123, "password": "secret"}, False),
+        ({"username": "u" * (AUTH_FIELD_MAX_LENGTH + 1), "password": "secret"}, False),
+        ({"email": "e" * (AUTH_FIELD_MAX_LENGTH + 1), "password": "secret"}, False),
+        ({"username": "frog", "password": "p" * (AUTH_FIELD_MAX_LENGTH + 1)}, False),
+    ]
+
+    for payload, expected_valid in cases:
+        schema_ok = _matches_json_schema(spec, login_schema, payload)
+        parsed, errors = validation.validate_model(
+            schemas.AuthLoginPostRequest, payload
+        )
+        model_ok = parsed is not None and not errors
+        assert (
+            model_ok is expected_valid
+        ), f"AuthLoginPostRequest разошёлся с ожиданием для {payload!r}: {errors}"
+        assert (
+            schema_ok is expected_valid
+        ), f"OpenAPI-схема разошлась с ожиданием для {payload!r}: schema_ok={schema_ok}"
+        assert (
+            schema_ok is model_ok
+        ), f"OpenAPI-схема и валидатор разошлись для {payload!r}"
+
+    props = resolved_login["properties"]
+    assert isinstance(props, dict)
+    assert "default" not in props["username"]
+    assert "default" not in props["email"]
