@@ -234,6 +234,15 @@ def _build_error_responses(contract: RouteContract) -> dict[str, dict[str, objec
                 }
             },
         }
+    if contract.body_model is not None:
+        responses["413"] = {
+            "description": "Request Entity Too Large",
+            "content": {
+                "application/problem+json": {
+                    "schema": {"$ref": "#/components/schemas/ProblemDetails"},
+                }
+            },
+        }
     return responses
 
 

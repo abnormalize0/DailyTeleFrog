@@ -397,3 +397,134 @@ def test_all_route_handlers_place_safe_api_innermost() -> None:
                 ], f"{route_file.name}:{node.name} has decorators {names}"
                 checked += 1
     assert checked > 0
+
+
+class _ForbiddenReadStream:
+    """Поток-ловушка для проверки, что код не читает тело запроса из WSGI."""
+
+    def read(self, size: int = -1) -> bytes:
+        raise AssertionError(f"stream must not be read (size={size})")
+
+    def readline(self, size: int = -1) -> bytes:
+        raise AssertionError(f"stream must not be read (size={size})")
+
+
+def test_oversized_text_plain_returns_413_without_reading_stream(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Проверяет приоритет 413 над 400 при Content-Length > 20 МиБ и text/plain,
+    причём поток тела запроса не вычитывается ни декоратором, ни parse_body.
+    """
+    from werkzeug.exceptions import RequestEntityTooLarge
+
+    from src.api import api as api_module
+    from src.api import schemas, validation
+
+    assert api_module.routes is not None
+    expected_limit = 20 * 1024 * 1024
+    oversized_length = expected_limit + 1
+
+    # Самопроверка ловушки: любое чтение потока действительно роняет тест.
+    with pytest.raises(AssertionError, match="stream must not be read"):
+        _ForbiddenReadStream().read(1)
+    with pytest.raises(AssertionError, match="stream must not be read"):
+        _ForbiddenReadStream().readline(1)
+
+    # 1. Полный HTTP-пайплайн приложения: 413 Problem Details и лог без чтения.
+    client = shared.app.test_client()
+    with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
+        response = client.post(
+            "/articles",
+            environ_overrides={
+                "wsgi.input": _ForbiddenReadStream(),
+                "CONTENT_LENGTH": str(oversized_length),
+            },
+            headers={"Content-Type": "text/plain"},
+        )
+    assert response.status_code == 413
+    assert response.mimetype == "application/problem+json"
+    problem = response.get_json()
+    assert problem["type"] == "about:blank"
+    assert problem["status"] == 413
+    assert problem["title"]
+    assert problem["detail"]
+    assert "413 Request Entity Too Large" in caplog.text
+    assert "<payload-too-large>" in caplog.text
+
+    # 2. Прямой вызов parse_body без @log_request тоже соблюдает приоритет 413 > 400.
+    with (
+        shared.app.test_request_context(
+            path="/articles",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": _ForbiddenReadStream(),
+                "CONTENT_LENGTH": str(oversized_length),
+            },
+            headers={"Content-Type": "text/plain"},
+        ),
+        pytest.raises(RequestEntityTooLarge),
+    ):
+        validation.parse_body(schemas.ArticlesPostRequest)
+
+
+def test_chunked_non_json_body_not_read_by_log_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Проверяет, что при не-JSON Content-Type и неизвестной длине (chunked)
+    `log_request` не вычитывает поток ради маркера в логе, а `parse_body` даёт 400.
+    """
+    from src.api import schemas, validation
+
+    def handler() -> Response:
+        _, err = validation.parse_body(schemas.ArticlesPostRequest)
+        assert err is not None
+        return err
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        shared.app.test_request_context(
+            path="/articles",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": _ForbiddenReadStream(),
+                "wsgi.input_terminated": True,
+            },
+            headers={
+                "Content-Type": "text/plain",
+                "Transfer-Encoding": "chunked",
+            },
+        ),
+    ):
+        response = decorators.log_request(handler)()
+
+    assert response.status_code == 400
+    assert response.mimetype == "application/problem+json"
+    problem = response.get_json()
+    assert problem["type"] == "/errors/bad-request"
+    assert problem["status"] == 400
+    assert problem["detail"] == "Request body must be a JSON object"
+    assert "body_bytes=unknown" in caplog.text
+    assert "body=<non-json-or-invalid>" in caplog.text
+    assert "Result: 400 BAD REQUEST" in caplog.text
+
+
+def test_log_request_logs_413_raised_inside_handler(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Проверяет, что 413 RequestEntityTooLarge, возникший внутри обработчика
+    (например, на chunked-запросе в ручке без parse_body), логирует `Result: 413`.
+    """
+    from werkzeug.exceptions import RequestEntityTooLarge
+
+    def handler() -> Response:
+        raise RequestEntityTooLarge()
+
+    with (
+        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
+        shared.app.test_request_context(path="/articles", method="GET"),
+        pytest.raises(RequestEntityTooLarge),
+    ):
+        decorators.log_request(handler)()
+
+    assert "Result: 413 Request Entity Too Large" in caplog.text
+    assert "GET /articles" in caplog.text

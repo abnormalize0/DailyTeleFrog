@@ -61,6 +61,28 @@ def _summarize_body() -> str:
     size_part = (
         f"body_bytes={body_bytes}" if body_bytes is not None else "body_bytes=unknown"
     )
+    # Приоритет 413 > 400 > 422 (см. decisions/0011 и decisions/0030):
+    # превышение MAX_CONTENT_LENGTH по заголовку Content-Length отсекаем сразу
+    # для любого Content-Type и маршрута, не вычитывая поток запроса.
+    max_content_length = request.max_content_length
+    if (
+        max_content_length is not None
+        and body_bytes is not None
+        and body_bytes > max_content_length
+    ):
+        raise RequestEntityTooLarge()
+
+    # Не-JSON тело не читаем ради логирования: при неверном Content-Type
+    # (включая chunked без Content-Length) вычитывание потока не требуется.
+    if not request.is_json:
+        is_empty = body_bytes == 0 or (
+            body_bytes is None
+            and not request.mimetype
+            and not request.headers.get("Transfer-Encoding")
+        )
+        marker = "<empty>" if is_empty else "<non-json-or-invalid>"
+        return f"{size_part} body={marker}"
+
     # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
     # parse_body клиент получит 500. На экстремально глубоком JSON `get_json`
     # может поднять RecursionError — не роняем запрос до валидации в parse_body.
@@ -172,7 +194,15 @@ def log_request(func: Callable[_P, _R]) -> Callable[_P, Response]:
         # Приводим нативный возврат Flask (dict, кортеж со статусом/заголовками)
         # к Response, чтобы логирование ниже работало единообразно, а маршруты
         # не строили Response вручную.
-        result = make_response(func(*args, **kwargs))
+        try:
+            result = make_response(func(*args, **kwargs))
+        except RequestEntityTooLarge:
+            actor = str(getattr(g, "actor", None) or "anonymous")
+            logger.info(
+                f"Result: 413 Request Entity Too Large "
+                f"({request.method} {request.path} actor={actor})"
+            )
+            raise
         actor = str(getattr(g, "actor", None) or "anonymous")
         location = result.headers.get("Location")
         location_part = f" location={location}" if location else ""

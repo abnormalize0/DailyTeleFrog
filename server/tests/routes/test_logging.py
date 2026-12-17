@@ -239,3 +239,105 @@ def test_email_conflict_response_not_leaked_to_log(
         and "error_title='Resource conflict'" in line
         for line in result_lines
     )
+
+
+def test_request_size_boundary_and_content_type_priority() -> None:
+    """Проверяет границу MAX_CONTENT_LENGTH (20 МиБ и 20 МиБ + 1) для JSON и text/plain,
+    приоритет 413 над 400 при превышении лимита и отсутствие маркеров тела в логе.
+    """
+    json_exact_marker = "BOUNDARY_JSON_EXACT_MARKER"
+    json_over_marker = "BOUNDARY_JSON_OVER_MARKER"
+    plain_under_marker = "BOUNDARY_PLAIN_UNDER_MARKER"
+    plain_exact_marker = "BOUNDARY_PLAIN_EXACT_MARKER"
+    plain_over_marker = "BOUNDARY_PLAIN_OVER_MARKER"
+
+    def _make_json_payload(marker: str, total_bytes: int) -> bytes:
+        prefix = f'{{"username":"{marker}'
+        suffix = '","password":"Password123!"}'
+        pad_len = total_bytes - len(prefix) - len(suffix)
+        assert pad_len >= 0
+        payload = (prefix + ("a" * pad_len) + suffix).encode("ascii")
+        assert len(payload) == total_bytes
+        return payload
+
+    def _make_plain_payload(marker: str, total_bytes: int) -> bytes:
+        pad_len = total_bytes - len(marker)
+        assert pad_len >= 0
+        payload = (marker + ("b" * pad_len)).encode("ascii")
+        assert len(payload) == total_bytes
+        return payload
+
+    # 1. text/plain под лимитом -> 400 /errors/bad-request.
+    plain_under = requests.post(
+        LOCALHOST + "/auth/login",
+        headers={"Content-Type": "text/plain"},
+        data=_make_plain_payload(plain_under_marker, 128),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(plain_under, "bad-request", "Request body must be a JSON object")
+
+    # 2. text/plain ровно на границе 20 МиБ -> 400 /errors/bad-request.
+    plain_exact = requests.post(
+        LOCALHOST + "/auth/login",
+        headers={"Content-Type": "text/plain"},
+        data=_make_plain_payload(plain_exact_marker, MAX_CONTENT_LENGTH_BYTES),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(plain_exact, "bad-request", "Request body must be a JSON object")
+
+    # 3. text/plain на 1 байт больше 20 МиБ -> 413 Problem Details (413 > 400).
+    plain_over = requests.post(
+        LOCALHOST + "/auth/login",
+        headers={"Content-Type": "text/plain"},
+        data=_make_plain_payload(plain_over_marker, MAX_CONTENT_LENGTH_BYTES + 1),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert plain_over.status_code == 413, plain_over.text
+    assert plain_over.headers["Content-Type"] == "application/problem+json"
+    plain_over_problem = plain_over.json()
+    assert plain_over_problem["type"] == "about:blank"
+    assert plain_over_problem["status"] == 413
+    assert plain_over_problem["title"]
+    assert plain_over_problem["detail"]
+
+    # 4. Синтаксически корректный JSON ровно 20 МиБ -> проходит лимит размера (не 413)
+    # и отклоняется валидацией длины username с 422 /errors/validation.
+    json_exact = requests.post(
+        LOCALHOST + "/auth/login",
+        headers={"Content-Type": "application/json"},
+        data=_make_json_payload(json_exact_marker, MAX_CONTENT_LENGTH_BYTES),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert json_exact.status_code == 422, json_exact.text
+    assert json_exact.headers["Content-Type"] == "application/problem+json"
+    json_exact_problem = json_exact.json()
+    assert json_exact_problem["type"] == "/errors/validation"
+    assert json_exact_problem["status"] == 422
+
+    # 5. Синтаксически корректный JSON на 1 байт больше 20 МиБ -> 413 Problem Details.
+    json_over = requests.post(
+        LOCALHOST + "/auth/login",
+        headers={"Content-Type": "application/json"},
+        data=_make_json_payload(json_over_marker, MAX_CONTENT_LENGTH_BYTES + 1),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert json_over.status_code == 413, json_over.text
+    assert json_over.headers["Content-Type"] == "application/problem+json"
+    json_over_problem = json_over.json()
+    assert json_over_problem["type"] == "about:blank"
+    assert json_over_problem["status"] == 413
+    assert json_over_problem["title"]
+    assert json_over_problem["detail"]
+
+    log_text = read_server_log()
+    for marker in (
+        json_exact_marker,
+        json_over_marker,
+        plain_under_marker,
+        plain_exact_marker,
+        plain_over_marker,
+    ):
+        assert marker not in log_text
+    assert "Result: 413 Request Entity Too Large" in log_text
+    assert "Result: 400 BAD REQUEST" in log_text
+    assert "Result: 422 UNPROCESSABLE" in log_text

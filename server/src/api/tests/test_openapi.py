@@ -1009,3 +1009,32 @@ def test_auth_login_openapi_schema_matches_validator() -> None:
     assert isinstance(props, dict)
     assert "default" not in props["username"]
     assert "default" not in props["email"]
+
+
+def test_openapi_documents_413_for_operations_with_request_body() -> None:
+    """Проверяет, что каждая операция с requestBody документирует 413 ProblemDetails."""
+    from src.api import openapi
+
+    spec = openapi.build_openapi_spec()
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+
+    checked_with_body = 0
+    for path_item in paths.values():
+        assert isinstance(path_item, dict)
+        for operation in path_item.values():
+            assert isinstance(operation, dict)
+            responses = operation["responses"]
+            assert isinstance(responses, dict)
+            if "requestBody" in operation:
+                assert "413" in responses
+                resp_413 = responses["413"]
+                assert isinstance(resp_413, dict)
+                content = resp_413["content"]
+                assert isinstance(content, dict)
+                assert content["application/problem+json"]["schema"] == {
+                    "$ref": "#/components/schemas/ProblemDetails"
+                }
+                checked_with_body += 1
+
+    assert checked_with_body > 0
