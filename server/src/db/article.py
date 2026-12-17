@@ -286,21 +286,23 @@ def user_reaction(
     """
     if username is None or (check_exists and is_article_not_exist(session, article_id)):
         return request_status.Status.ok(), (False, False)
-    reaction_type = (
-        session.query(scheme.ArticleReaction.reaction_type)
+    # Сравнение с ReactionType выполняется в SQL по collation колонки, чтобы
+    # одиночное чтение всегда совпадало с SQL-агрегатами (в том числе на
+    # унаследованной CI-схеме до её обновления).
+    row = (
+        session.query(
+            scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+            scheme.ArticleReaction.reaction_type == ReactionType.DISLIKE.value,
+        )
         .where(
             scheme.ArticleReaction.article_id == article_id,
             scheme.ArticleReaction.username == username.lower(),
         )
-        .scalar()
+        .first()
     )
-    return (
-        request_status.Status.ok(),
-        (
-            reaction_type == ReactionType.LIKE.value,
-            reaction_type == ReactionType.DISLIKE.value,
-        ),
-    )
+    if row is None:
+        return request_status.Status.ok(), (False, False)
+    return request_status.Status.ok(), (bool(row[0]), bool(row[1]))
 
 
 def _count_likes(session: Session, article_id: int) -> int:
@@ -908,26 +910,37 @@ def previews_by_ids(
 
     # Считаем лайки и дизлайки пакетом за один SQL-запрос по article_reactions:
     # единый MVCC-снимок под READ COMMITTED исключает рассинхронизацию при
-    # переключении реакции, а rating вычисляется из этих же значений.
+    # переключении реакции, а классификация через SQL CASE гарантирует совпадение
+    # с остальными SQL-агрегатами (включая унаследованную CI-схему).
     likes_by_id: dict[int, int] = {}
     dislikes_by_id: dict[int, int] = {}
-    for art_id, reaction_type, cnt in (
+    for art_id, likes_cnt, dislikes_cnt in (
         session.query(
             scheme.ArticleReaction.article_id,
-            scheme.ArticleReaction.reaction_type,
-            func.count(),
+            func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            ),
+            func.count(
+                case(
+                    (
+                        scheme.ArticleReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            ),
         )
         .where(scheme.ArticleReaction.article_id.in_(existing_ids))
-        .group_by(
-            scheme.ArticleReaction.article_id,
-            scheme.ArticleReaction.reaction_type,
-        )
+        .group_by(scheme.ArticleReaction.article_id)
         .all()
     ):
-        if reaction_type == ReactionType.LIKE.value:
-            likes_by_id[int(art_id)] = int(cnt)
-        else:
-            dislikes_by_id[int(art_id)] = int(cnt)
+        likes_by_id[int(art_id)] = int(likes_cnt)
+        dislikes_by_id[int(art_id)] = int(dislikes_cnt)
     comments_by_id: dict[int, int] = {
         int(art_id): int(cnt)
         for art_id, cnt in session.query(scheme.Comment.article_id, func.count())
@@ -950,10 +963,11 @@ def previews_by_ids(
     disliked_ids: set[int] = set()
     if username is not None:
         normalized_user = username.lower()
-        for art_id, reaction_type in (
+        for art_id, is_liked_flag, is_disliked_flag in (
             session.query(
                 scheme.ArticleReaction.article_id,
-                scheme.ArticleReaction.reaction_type,
+                scheme.ArticleReaction.reaction_type == ReactionType.LIKE.value,
+                scheme.ArticleReaction.reaction_type == ReactionType.DISLIKE.value,
             )
             .where(
                 scheme.ArticleReaction.article_id.in_(existing_ids),
@@ -961,9 +975,9 @@ def previews_by_ids(
             )
             .all()
         ):
-            if reaction_type == ReactionType.LIKE.value:
+            if bool(is_liked_flag):
                 liked_ids.add(int(art_id))
-            else:
+            elif bool(is_disliked_flag):
                 disliked_ids.add(int(art_id))
 
     result: dict[int, dict[str, object]] = {}

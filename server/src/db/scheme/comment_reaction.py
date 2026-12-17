@@ -33,9 +33,14 @@ class CommentReaction(Base):
         index=True,
     )
 
-    # String(16) с запасом вмещает значения ReactionType ('like', 'dislike');
-    # допустимые значения закреплены CHECK-ограничением ниже.
-    reaction_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    # String(16) с запасом вмещает значения ReactionType ('like', 'dislike').
+    # Явный utf8mb4_0900_bin (бинарное NO PAD сравнение) нужен, чтобы CHECK и
+    # SQL-запросы не наследовали utf8mb4_0900_ai_ci: иначе MySQL пропускает
+    # 'LIKE', 'lïke' и т.п., которые расходятся с точными значениями ReactionType.
+    # Глобальный collation таблицы и колонки username при этом не меняется.
+    reaction_type: Mapped[str] = mapped_column(
+        String(16, collation="utf8mb4_0900_bin"), nullable=False
+    )
 
     __table_args__ = (
         CheckConstraint(

@@ -521,39 +521,51 @@ def from_article(
 
     # Считаем лайки и дизлайки всех активных комментариев статьи одним SELECT
     # по comment_reactions: единый MVCC-снимок под READ COMMITTED исключает
-    # рассинхронизацию likes/dislikes при параллельном переключении реакции.
+    # рассинхронизацию likes/dislikes при параллельном переключении реакции, а
+    # классификация через SQL CASE гарантирует совпадение с одиночными агрегатами.
     likes_by_id: dict[int, int] = {}
     dislikes_by_id: dict[int, int] = {}
-    for comment_id, reaction_type, cnt in (
+    for comment_id, likes_cnt, dislikes_cnt in (
         session.query(
             scheme.CommentReaction.comment_id,
-            scheme.CommentReaction.reaction_type,
-            func.count(),
+            func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+                        1,
+                    )
+                )
+            ),
+            func.count(
+                case(
+                    (
+                        scheme.CommentReaction.reaction_type
+                        == ReactionType.DISLIKE.value,
+                        1,
+                    )
+                )
+            ),
         )
         .join(scheme.Comment, scheme.CommentReaction.comment_id == scheme.Comment.id)
         .where(
             scheme.Comment.article_id == article_id,
             scheme.Comment.is_deleted.is_(False),
         )
-        .group_by(
-            scheme.CommentReaction.comment_id,
-            scheme.CommentReaction.reaction_type,
-        )
+        .group_by(scheme.CommentReaction.comment_id)
         .all()
     ):
-        if reaction_type == ReactionType.LIKE.value:
-            likes_by_id[int(comment_id)] = int(cnt)
-        else:
-            dislikes_by_id[int(comment_id)] = int(cnt)
+        likes_by_id[int(comment_id)] = int(likes_cnt)
+        dislikes_by_id[int(comment_id)] = int(dislikes_cnt)
 
     liked_ids: set[int] = set()
     disliked_ids: set[int] = set()
     if username is not None:
         normalized_user = username.lower()
-        for comment_id, reaction_type in (
+        for comment_id, is_liked_flag, is_disliked_flag in (
             session.query(
                 scheme.CommentReaction.comment_id,
-                scheme.CommentReaction.reaction_type,
+                scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+                scheme.CommentReaction.reaction_type == ReactionType.DISLIKE.value,
             )
             .join(
                 scheme.Comment, scheme.CommentReaction.comment_id == scheme.Comment.id
@@ -565,9 +577,9 @@ def from_article(
             )
             .all()
         ):
-            if reaction_type == ReactionType.LIKE.value:
+            if bool(is_liked_flag):
                 liked_ids.add(int(comment_id))
-            else:
+            elif bool(is_disliked_flag):
                 disliked_ids.add(int(comment_id))
 
     return request_status.Status.ok(), answers(
@@ -938,18 +950,20 @@ def user_reaction(
     """
     if username is None or (check_exists and is_comment_not_exist(session, comment_id)):
         return request_status.Status.ok(), (False, False)
-    reaction_type = (
-        session.query(scheme.CommentReaction.reaction_type)
+    # Сравнение с ReactionType выполняется в SQL по collation колонки, чтобы
+    # одиночное чтение всегда совпадало с SQL-агрегатами (в том числе на
+    # унаследованной CI-схеме до её обновления).
+    row = (
+        session.query(
+            scheme.CommentReaction.reaction_type == ReactionType.LIKE.value,
+            scheme.CommentReaction.reaction_type == ReactionType.DISLIKE.value,
+        )
         .where(
             scheme.CommentReaction.comment_id == comment_id,
             scheme.CommentReaction.username == username.lower(),
         )
-        .scalar()
+        .first()
     )
-    return (
-        request_status.Status.ok(),
-        (
-            reaction_type == ReactionType.LIKE.value,
-            reaction_type == ReactionType.DISLIKE.value,
-        ),
-    )
+    if row is None:
+        return request_status.Status.ok(), (False, False)
+    return request_status.Status.ok(), (bool(row[0]), bool(row[1]))
