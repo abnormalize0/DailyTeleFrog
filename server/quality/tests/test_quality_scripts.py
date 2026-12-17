@@ -1360,3 +1360,85 @@ def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
             violations,
         )
         bad_file.unlink()
+
+
+def test_audit_prep_requirements_includes_nested_dedup_and_cycles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Включения `-r`/`--requirement` разрешаются от файла, без дублей и циклов."""
+    deployment = tmp_path / "deployment"
+    nested = deployment / "nested"
+    nested.mkdir(parents=True)
+
+    (deployment / "requirements.txt").write_text(
+        "--extra-index-url https://example.com/simple\n"
+        "-r nested/base.txt\n"
+        "--requirement=nested/extra.txt\n"
+        "gunicorn==27.0.1\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements-dev.txt").write_text(
+        "-r nested/base.txt\n-r requirements-test.txt\nruff==0.17.6\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements-test.txt").write_text(
+        "pytest==9.2.0\n",
+        encoding="utf-8",
+    )
+    (nested / "base.txt").write_text(
+        "-r ../requirements.txt\n-r leaf.txt\nunused-base-pkg==1.0.0\n",
+        encoding="utf-8",
+    )
+    (nested / "leaf.txt").write_text(
+        "-r base.txt\nunused-leaf-pkg==2.0.0\n",
+        encoding="utf-8",
+    )
+    (nested / "extra.txt").write_text(
+        "-r missing-file.txt\nunused-extra-pkg==3.0.0\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(audit_prep, "_collect_imported_roots", lambda: set())
+
+    findings = audit_prep._collect_unused_requirements()
+    assert findings == [
+        "- `deployment/nested/base.txt`: `unused-base-pkg` не найден в импортах",
+        "- `deployment/nested/extra.txt`: `unused-extra-pkg` не найден в импортах",
+        "- `deployment/nested/leaf.txt`: `unused-leaf-pkg` не найден в импортах",
+    ]
+
+
+def test_audit_prep_requirements_base_file_covered_without_false_positives(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Все четыре файла `requirements*.txt` охвачены; директивы `-r` не дают шума."""
+    deployment = tmp_path / "deployment"
+    deployment.mkdir(parents=True)
+
+    (deployment / "requirements-base.txt").write_text(
+        "Flask==3.1.3\ngunicorn==27.0.1\nunused-in-base==0.1.0\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements.txt").write_text(
+        "-r requirements-base.txt\nmysqlclient==2.2.8\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements-test.txt").write_text(
+        "pytest==9.2.0\n",
+        encoding="utf-8",
+    )
+    (deployment / "requirements-dev.txt").write_text(
+        "mypy==2.4.1\n-r requirements-base.txt\n-r requirements-test.txt\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(audit_prep, "SERVER_ROOT", tmp_path)
+    monkeypatch.setattr(audit_prep, "_collect_imported_roots", lambda: {"flask"})
+
+    findings = audit_prep._collect_unused_requirements()
+    assert findings == [
+        "- `deployment/requirements-base.txt`: `unused-in-base` не найден в импортах"
+    ]

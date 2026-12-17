@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import ast
-from collections import defaultdict
+from collections import defaultdict, deque
 import copy
 import hashlib
 from importlib import metadata
@@ -40,6 +40,8 @@ REQUIREMENTS_ALLOWLIST = frozenset(
     }
 )
 ADR_HEADER_KEYS = ("title", "status", "implementation", "scope", "areas", "files")
+# Директивы включения pip (`-r`, `--requirement`).
+INCLUDE_DIRECTIVE_RE = re.compile(r"^(?:-r\s*|--requirement(?:=|\s+))(?P<target>.+)$")
 
 
 def _collect_c901_functions(python_bin: str) -> list[str]:
@@ -113,36 +115,74 @@ def _collect_imported_roots() -> set[str]:
     return roots
 
 
+def _iter_requirement_packages(deployment_dir: Path) -> list[tuple[Path, str]]:
+    """Обходит `requirements*.txt` и `-r`/`--requirement` включения без дублей и циклов.
+
+    Args:
+        deployment_dir: каталог `deployment/` со списками зависимостей.
+
+    Returns:
+        Список пар `(путь_к_файлу, имя_пакета_в_нижнем_регистре)`.
+    """
+    if not deployment_dir.is_dir():
+        return []
+
+    queue: deque[Path] = deque()
+    visited: set[Path] = set()
+    for initial in sorted(deployment_dir.glob("requirements*.txt")):
+        resolved = initial.resolve()
+        if resolved.is_file() and resolved not in visited:
+            visited.add(resolved)
+            queue.append(resolved)
+
+    entries: list[tuple[Path, str]] = []
+    while queue:
+        req_path = queue.popleft()
+        for raw_line in req_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            include_match = INCLUDE_DIRECTIVE_RE.match(line)
+            if include_match:
+                raw_target = include_match.group("target").strip().strip("\"'")
+                if not raw_target:
+                    continue
+                # Относительные и вложенные включения pip разрешает от текущего файла.
+                target = (req_path.parent / raw_target).resolve()
+                if target.is_file() and target not in visited:
+                    visited.add(target)
+                    queue.append(target)
+                continue
+            # Прочие pip-директивы (`-c`, `--extra-index-url`, `-e`) — не пакеты.
+            if line.startswith("-"):
+                continue
+            pkg = re.split(r"[=<>!~;\[]", line, maxsplit=1)[0].strip().lower()
+            if pkg:
+                entries.append((req_path, pkg))
+    return entries
+
+
 def _collect_unused_requirements() -> list[str]:
-    """Проверяет неиспользуемые пакеты в `deployment/requirements*.txt`."""
+    """Проверяет неиспользуемые пакеты в `deployment/requirements*.txt` и включениях."""
     imported = _collect_imported_roots()
     dist_to_mods: dict[str, set[str]] = defaultdict(set)
     for mod_name, dists in metadata.packages_distributions().items():
         for dist in dists:
             dist_to_mods[dist.lower()].add(mod_name.lower())
 
+    root_resolved = SERVER_ROOT.resolve()
     findings: list[str] = []
-    for req_name in (
-        "requirements.txt",
-        "requirements-test.txt",
-        "requirements-dev.txt",
-    ):
-        req_path = SERVER_ROOT / "deployment" / req_name
-        if not req_path.is_file():
+    for req_path, pkg in _iter_requirement_packages(SERVER_ROOT / "deployment"):
+        if pkg in REQUIREMENTS_ALLOWLIST:
             continue
-        for raw_line in req_path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.split("#", 1)[0].strip()
-            if not line:
-                continue
-            pkg = re.split(r"[=<>!~;\[]", line, maxsplit=1)[0].strip().lower()
-            if not pkg or pkg in REQUIREMENTS_ALLOWLIST:
-                continue
-            candidates = dist_to_mods.get(pkg, {pkg.replace("-", "_")})
-            if not (candidates & imported):
-                findings.append(
-                    f"- `deployment/{req_name}`: `{pkg}` не найден в импортах"
-                )
-    return findings
+        candidates = dist_to_mods.get(pkg, {pkg.replace("-", "_")})
+        if not (candidates & imported):
+            try:
+                rel_path = req_path.relative_to(root_resolved).as_posix()
+            except ValueError:
+                rel_path = req_path.as_posix()
+            findings.append(f"- `{rel_path}`: `{pkg}` не найден в импортах")
+    return sorted(findings)
 
 
 def _strip_docstring_body(
