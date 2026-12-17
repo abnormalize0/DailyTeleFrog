@@ -195,6 +195,8 @@ def _run_ordered_race(
     *,
     timing: str = "BEFORE",
     second_info_pattern: str = "%FOR UPDATE%",
+    wait_timeout_s: float = 10.0,
+    join_timeout_s: float = CONCURRENCY_REQUEST_TIMEOUT_S + 5,
 ) -> tuple[requests.Response, requests.Response]:
     """Запускает два запроса в детерминированном порядке через MySQL GET_LOCK.
 
@@ -211,6 +213,8 @@ def _run_ordered_race(
         second_fn: функция второго HTTP-запроса.
         timing: момент срабатывания триггера ("BEFORE" или "AFTER").
         second_info_pattern: LIKE-шаблон SQL второго запроса, ожидающего блокировку.
+        wait_timeout_s: таймаут ожидания нужного состояния в MySQL processlist.
+        join_timeout_s: общий бюджет времени на завершение всех запущенных потоков.
 
     Returns:
         Кортеж ответов `(first_response, second_response)`.
@@ -233,43 +237,74 @@ def _run_ordered_race(
         except requests.RequestException as exc:
             errors.append(exc)
 
-    first_thread = threading.Thread(target=_run, args=("first", first_fn))
-    second_thread = threading.Thread(target=_run, args=("second", second_fn))
-    with db_engine.connect() as gate_conn:
-        acquired = gate_conn.execute(
-            text(f"SELECT GET_LOCK('{gate_name}', 10)")
-        ).scalar()
-        assert acquired == 1
-        try:
-            first_thread.start()
-            entered_gate = _wait_for_processlist(
-                db_engine,
-                state="User lock",
-                info_pattern=f"%{gate_name}%",
-                stop_when=lambda: not first_thread.is_alive(),
-            )
-            if not entered_gate:
-                pytest.fail("First request finished before reaching MySQL write gate")
-            second_thread.start()
-            second_waiting = _wait_for_processlist(
-                db_engine,
-                command="Query",
-                info_pattern=second_info_pattern,
-                stop_when=lambda: not second_thread.is_alive(),
-            )
-            if not second_waiting:
-                pytest.fail(
-                    "Second request finished before waiting on MySQL lock "
-                    f"({second_info_pattern})"
+    first_thread = threading.Thread(
+        target=_run, args=("first", first_fn), name="race-first"
+    )
+    second_thread = threading.Thread(
+        target=_run, args=("second", second_fn), name="race-second"
+    )
+    started_threads: list[threading.Thread] = []
+    primary_exc: BaseException | None = None
+    alive_threads: list[str] = []
+    try:
+        with db_engine.connect() as gate_conn:
+            acquired = gate_conn.execute(
+                text(f"SELECT GET_LOCK('{gate_name}', 10)")
+            ).scalar()
+            assert acquired == 1
+            try:
+                first_thread.start()
+                started_threads.append(first_thread)
+                entered_gate = _wait_for_processlist(
+                    db_engine,
+                    state="User lock",
+                    info_pattern=f"%{gate_name}%",
+                    timeout_s=wait_timeout_s,
+                    stop_when=lambda: not first_thread.is_alive(),
                 )
-        finally:
-            gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
+                if not entered_gate:
+                    pytest.fail(
+                        "First request finished before reaching MySQL write gate"
+                    )
+                second_thread.start()
+                started_threads.append(second_thread)
+                second_waiting = _wait_for_processlist(
+                    db_engine,
+                    command="Query",
+                    info_pattern=second_info_pattern,
+                    timeout_s=wait_timeout_s,
+                    stop_when=lambda: not second_thread.is_alive(),
+                )
+                if not second_waiting:
+                    pytest.fail(
+                        "Second request finished before waiting on MySQL lock "
+                        f"({second_info_pattern})"
+                    )
+            finally:
+                gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
+    except BaseException as exc:
+        primary_exc = exc
+        raise
+    finally:
+        # Дожидаемся только реально запущенных потоков строго после RELEASE_LOCK
+        # с общим ограниченным бюджетом времени, чтобы до teardown фикстуры server
+        # не оставалось активных запросов.
+        join_deadline = time.monotonic() + join_timeout_s
+        for thread in started_threads:
+            remaining = max(0.0, join_deadline - time.monotonic())
+            thread.join(timeout=remaining)
+        alive_threads = [thread.name for thread in started_threads if thread.is_alive()]
+        if alive_threads and primary_exc is not None:
+            # Не подменяем исходный сбой (например, pytest.fail из ожидания),
+            # но фиксируем зависшие потоки в диагностике исключения.
+            primary_exc.add_note(
+                f"Race worker threads still alive after {join_timeout_s}s join "
+                f"timeout: {alive_threads}"
+            )
 
-    first_thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
-    second_thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
     if errors:
         raise errors[0]
-    assert not first_thread.is_alive() and not second_thread.is_alive()
+    assert not alive_threads, f"Race worker threads still alive: {alive_threads}"
     return results["first"], results["second"]
 
 
@@ -999,3 +1034,165 @@ def test_profile_patch_concurrent_nickname_history(
     assert sorted(
         row.old_name for row in rows_after_repeat["user_name_history"]
     ) == sorted(["Alpha", first_nick])
+
+
+def test_run_ordered_race_joins_first_worker_on_wait_failure(
+    db_engine: Engine,
+) -> None:
+    """Проверяет, что при отказе ожидания первого запроса блокировка снята,
+    первый поток завершён до teardown, второй не запускался, а причина отказа сохранена.
+    """
+    worker_threads: list[threading.Thread] = []
+    first_finished = threading.Event()
+    second_started = threading.Event()
+
+    def _first() -> requests.Response:
+        worker_threads.append(threading.current_thread())
+        try:
+            # Ждём реального снятия MySQL-замка помощником гонки, не входя в триггер,
+            # чтобы спровоцировать отказ ожидания первого запроса при живом потоке.
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                with db_engine.connect() as conn:
+                    if (
+                        conn.execute(
+                            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
+                        ).scalar()
+                        == 1
+                    ):
+                        break
+                time.sleep(0.01)
+            return requests.get(
+                LOCALHOST + "/health",
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            )
+        finally:
+            first_finished.set()
+
+    def _second() -> requests.Response:
+        second_started.set()
+        return requests.get(
+            LOCALHOST + "/health",
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    with pytest.raises(pytest.fail.Exception) as exc_info:
+        _run_ordered_race(
+            db_engine,
+            "DELETE",
+            "refresh_tokens",
+            _first,
+            _second,
+            wait_timeout_s=0.3,
+        )
+
+    with db_engine.connect() as conn:
+        lock_is_free = conn.execute(
+            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
+        ).scalar()
+    assert lock_is_free == 1
+    assert "Timed out waiting for MySQL state" in str(exc_info.value)
+    assert not second_started.is_set()
+    assert len(worker_threads) == 1
+    assert first_finished.is_set()
+    assert not worker_threads[0].is_alive()
+
+
+def test_run_ordered_race_joins_both_workers_on_second_wait_failure(
+    add_user: AddUserFixture, db_engine: Engine
+) -> None:
+    """Проверяет, что при отказе ожидания второго запроса блокировка снята,
+    оба запущенных потока завершены до teardown, а причина отказа сохранена.
+    """
+    _, _, _, _, _, refresh_token = add_user()
+    worker_threads: list[threading.Thread] = []
+    first_finished = threading.Event()
+    second_finished = threading.Event()
+
+    def _first() -> requests.Response:
+        worker_threads.append(threading.current_thread())
+        try:
+            return requests.post(
+                LOCALHOST + "/auth/refresh",
+                json={"refresh_token": refresh_token},
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            )
+        finally:
+            first_finished.set()
+
+    def _second() -> requests.Response:
+        worker_threads.append(threading.current_thread())
+        try:
+            return requests.get(
+                LOCALHOST + "/health",
+                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+            )
+        finally:
+            second_finished.set()
+
+    with pytest.raises(pytest.fail.Exception) as exc_info:
+        _run_ordered_race(db_engine, "DELETE", "refresh_tokens", _first, _second)
+
+    with db_engine.connect() as conn:
+        lock_is_free = conn.execute(
+            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
+        ).scalar()
+    assert lock_is_free == 1
+    assert "Second request finished before waiting on MySQL lock" in str(exc_info.value)
+    assert len(worker_threads) == 2
+    assert first_finished.is_set()
+    assert second_finished.is_set()
+    assert all(not thread.is_alive() for thread in worker_threads)
+
+
+def test_run_ordered_race_bounds_join_wait_and_preserves_failure(
+    db_engine: Engine,
+) -> None:
+    """Проверяет, что join в аварийном пути ограничен по времени, не прячет
+    исходную причину отказа и фиксирует незавершившийся поток в диагностике.
+    """
+    worker_threads: list[threading.Thread] = []
+    release_worker = threading.Event()
+
+    def _first() -> requests.Response:
+        worker_threads.append(threading.current_thread())
+        release_worker.wait(timeout=10.0)
+        return requests.get(
+            LOCALHOST + "/health",
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    def _second() -> requests.Response:
+        return requests.get(
+            LOCALHOST + "/health",
+            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
+        )
+
+    started_at = time.monotonic()
+    try:
+        with pytest.raises(pytest.fail.Exception) as exc_info:
+            _run_ordered_race(
+                db_engine,
+                "DELETE",
+                "refresh_tokens",
+                _first,
+                _second,
+                wait_timeout_s=0.1,
+                join_timeout_s=0.2,
+            )
+        elapsed = time.monotonic() - started_at
+
+        with db_engine.connect() as conn:
+            lock_is_free = conn.execute(
+                text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
+            ).scalar()
+        assert lock_is_free == 1
+        assert elapsed < 2.0
+        assert "Timed out waiting for MySQL state" in str(exc_info.value)
+        notes = getattr(exc_info.value, "__notes__", [])
+        assert any("race-first" in note for note in notes)
+    finally:
+        release_worker.set()
+        for thread in worker_threads:
+            thread.join(timeout=5.0)
+        assert all(not thread.is_alive() for thread in worker_threads)

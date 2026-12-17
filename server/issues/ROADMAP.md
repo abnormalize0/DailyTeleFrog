@@ -97,7 +97,7 @@
 46. ~~[0133](done/0133-canonical-reaction-types.md) — Обеспечить канонические значения типов реакций в MySQL (AUD-015).~~
 47. ~~[0134](done/0134-audit-requirements-includes.md) — Учитывать включения файлов зависимостей при подготовке аудита (AUD-016).~~
 48. ~~[0135](done/0135-retire-unused-comment-helpers.md) — Убрать неиспользуемые функции чтения метаданных комментария (AUD-017).~~
-49. [0136](0136-join-race-workers-on-failure.md) — Завершать потоки тестов гонок при ошибке ожидания (AUD-018).
+49. ~~[0136](done/0136-join-race-workers-on-failure.md) — Завершать потоки тестов гонок при ошибке ожидания (AUD-018).~~
 50. [0137](0137-assert-auth-results-by-operation.md) — Проверять ответ каждой конкурентной операции Auth (AUD-019).
 51. [0138](0138-isolate-test-engines.md) — Изолировать глобальное состояние Engine между тестами (AUD-020).
 52. [0139](0139-remove-wsgi-sqlite-fallback.md) — Устранить SQLite-фолбэк в тестах WSGI (AUD-021).
