@@ -31,25 +31,34 @@ CONCURRENCY_REQUEST_TIMEOUT_S = max(REQUEST_TIMEOUT_S, 30)
 
 
 def _send_together(
-    send: Callable[[int], requests.Response], count: int = PARALLEL_REQUESTS
+    send: Callable[[int], requests.Response],
+    count: int = PARALLEL_REQUESTS,
+    *,
+    join_timeout_s: float = CONCURRENCY_REQUEST_TIMEOUT_S + 5,
 ) -> list[int]:
     """Отправляет запросы одновременно: барьер отпускает все потоки разом.
+
+    Возвращает HTTP-коды в порядке индексов операций `0..count-1` независимо от
+    порядка завершения потоков, чтобы разнородные группы сверяли ответ именно со
+    своей операцией. Для однородных гонок вызывающий тест проверяет результат
+    через `_assert_single_winner`.
 
     Args:
         send: функция (номер запроса) -> ответ сервера.
         count: сколько запросов отправить.
+        join_timeout_s: общий бюджет времени ожидания завершения всех потоков.
 
     Returns:
-        Отсортированный список HTTP-кодов ответов.
+        Список HTTP-кодов ответов в порядке индексов `0..count-1`.
     """
     barrier = threading.Barrier(count)
-    codes: list[int] = []
+    codes: list[int | None] = [None] * count
     errors: list[Exception] = []
 
     def _worker(index: int) -> None:
         try:
             barrier.wait()
-            codes.append(send(index).status_code)
+            codes[index] = send(index).status_code
         except (requests.RequestException, threading.BrokenBarrierError) as exc:
             errors.append(exc)
             with contextlib.suppress(threading.BrokenBarrierError):
@@ -60,12 +69,32 @@ def _send_together(
     ]
     for thread in threads:
         thread.start()
+    join_deadline = time.monotonic() + join_timeout_s
     for thread in threads:
-        thread.join(timeout=CONCURRENCY_REQUEST_TIMEOUT_S + 5)
+        remaining = max(0.0, join_deadline - time.monotonic())
+        thread.join(timeout=remaining)
     if errors:
         raise errors[0]
     assert all(not thread.is_alive() for thread in threads)
-    return sorted(codes)
+    assert all(code is not None for code in codes)
+    return [code for code in codes if code is not None]
+
+
+def _assert_single_winner(
+    codes: list[int], success_code: int, conflict_code: int = 409
+) -> None:
+    """Проверяет исход однородной гонки без фиксации конкретного победителя.
+
+    Ровно один запрос должен завершиться с `success_code`, все остальные —
+    с `conflict_code`.
+
+    Args:
+        codes: список HTTP-кодов ответов в порядке индексов запросов.
+        success_code: ожидаемый код единственного победителя (например, 201 или 204).
+        conflict_code: ожидаемый код остальных запросов (по умолчанию 409).
+    """
+    assert len(codes) >= 1
+    assert sorted(codes) == sorted([success_code] + [conflict_code] * (len(codes) - 1))
 
 
 def test_users_post_same_username() -> None:
@@ -82,7 +111,7 @@ def test_users_post_same_username() -> None:
         )
 
     # Проверка, что регистрацию выигрывает один запрос, а остальные получают конфликт
-    assert _send_together(_register) == [201] + [409] * (PARALLEL_REQUESTS - 1)
+    _assert_single_winner(_send_together(_register), 201)
 
 
 def test_users_me_email_put_same_email(
@@ -100,7 +129,7 @@ def test_users_me_email_put_same_email(
         )
 
     # Проверка, что email достаётся одному пользователю, а остальные получают конфликт
-    assert _send_together(_change_email) == [204] + [409] * (PARALLEL_REQUESTS - 1)
+    _assert_single_winner(_send_together(_change_email), 204)
 
     emails = [row.email for row in read_all_rows()["users"]]
     assert emails.count("racer@test.test") == 1
@@ -423,7 +452,10 @@ def test_auth_operations_different_users(add_user: AddUserFixture) -> None:
             return _send_revocation("change_password", access_token, password)
         return _send_revocation("delete_user", access_token, password)
 
-    expected = sorted(200 if i % 5 in (0, 1) else 204 for i in range(PARALLEL_REQUESTS))
+    # Каждый индекс операции сверяется со своим ожидаемым кодом без сортировки:
+    # 0=login(200), 1=refresh(200), 2=logout_all(204), 3=change_password(204),
+    # 4=delete_user(204).
+    expected = [200 if i % 5 in (0, 1) else 204 for i in range(PARALLEL_REQUESTS)]
     assert _send_together(_operate) == expected
 
 
@@ -594,7 +626,7 @@ def test_users_post_same_email_different_usernames(
 
     # Проверка, что при параллельной регистрации с разными username и одинаковым email
     # побеждает ровно один запрос, а остальные получают 409 Conflict.
-    assert _send_together(_register) == [201] + [409] * (PARALLEL_REQUESTS - 1)
+    _assert_single_winner(_send_together(_register), 201)
     emails = [row.email for row in read_all_rows()["users"]]
     assert emails.count("racer@test.test") == 1
 
@@ -1191,6 +1223,108 @@ def test_run_ordered_race_bounds_join_wait_and_preserves_failure(
         assert "Timed out waiting for MySQL state" in str(exc_info.value)
         notes = getattr(exc_info.value, "__notes__", [])
         assert any("race-first" in note for note in notes)
+    finally:
+        release_worker.set()
+        for thread in worker_threads:
+            thread.join(timeout=5.0)
+        assert all(not thread.is_alive() for thread in worker_threads)
+
+
+def _response_with_status(status_code: int) -> requests.Response:
+    """Создаёт `requests.Response` с заданным HTTP-кодом для проверки помощника."""
+    response = requests.Response()
+    response.status_code = status_code
+    return response
+
+
+def test_send_together_preserves_operation_order_and_detects_swapped_codes() -> None:
+    """Проверяет, что `_send_together` привязывает HTTP-код к индексу операции:
+    перестановка `login=204` и `logout-all=200` обнаруживается, а правильные коды
+    принимаются даже при обратном порядке завершения потоков.
+    """
+    expected = [200, 204]
+
+    def _swapped(index: int) -> requests.Response:
+        # Индекс 0 — login (ожидался 200), индекс 1 — logout-all (ожидался 204).
+        return _response_with_status(204 if index == 0 else 200)
+
+    swapped_codes = _send_together(_swapped, count=2)
+    assert sorted(swapped_codes) == sorted(expected)
+    assert swapped_codes == [204, 200]
+    assert swapped_codes != expected
+
+    logout_finished = threading.Event()
+
+    def _reversed_completion(index: int) -> requests.Response:
+        if index == 0:
+            assert logout_finished.wait(timeout=5.0)
+            return _response_with_status(200)
+        resp = _response_with_status(204)
+        logout_finished.set()
+        return resp
+
+    assert _send_together(_reversed_completion, count=2) == expected
+
+
+def test_send_together_single_winner_allows_any_winner_and_rejects_extra_success() -> (
+    None
+):
+    """Проверяет, что `_assert_single_winner` принимает любого победителя в
+    однородной гонке, но отклоняет лишний успешный ответ или отсутствие победителя.
+    """
+    for winner_index in range(3):
+
+        def _single_winner(index: int, target: int = winner_index) -> requests.Response:
+            return _response_with_status(201 if index == target else 409)
+
+        _assert_single_winner(_send_together(_single_winner, count=3), 201)
+
+    def _two_winners(index: int) -> requests.Response:
+        return _response_with_status(201 if index < 2 else 409)
+
+    with pytest.raises(AssertionError):
+        _assert_single_winner(_send_together(_two_winners, count=3), 201)
+
+    def _no_winners(_: int) -> requests.Response:
+        return _response_with_status(409)
+
+    with pytest.raises(AssertionError):
+        _assert_single_winner(_send_together(_no_winners, count=3), 201)
+
+
+def test_send_together_propagates_request_exception() -> None:
+    """Проверяет, что `_send_together` пробрасывает `requests.RequestException`
+    из рабочего потока, не маскируя сетевой сбой.
+    """
+
+    def _failing(index: int) -> requests.Response:
+        if index == 1:
+            raise requests.ConnectionError("simulated transport failure")
+        return _response_with_status(200)
+
+    with pytest.raises(requests.ConnectionError, match="simulated transport failure"):
+        _send_together(_failing, count=2)
+
+
+def test_send_together_fails_on_join_timeout() -> None:
+    """Проверяет, что `_send_together` падает при превышении `join_timeout_s`
+    зависшим потоком и не ждёт бесконечно.
+    """
+    release_worker = threading.Event()
+    worker_threads: list[threading.Thread] = []
+
+    def _stalling(index: int) -> requests.Response:
+        worker_threads.append(threading.current_thread())
+        if index == 1:
+            release_worker.wait(timeout=10.0)
+        return _response_with_status(200)
+
+    started_at = time.monotonic()
+    try:
+        with pytest.raises(AssertionError):
+            _send_together(_stalling, count=2, join_timeout_s=0.1)
+        elapsed = time.monotonic() - started_at
+        assert elapsed < 2.0
     finally:
         release_worker.set()
         for thread in worker_threads:
