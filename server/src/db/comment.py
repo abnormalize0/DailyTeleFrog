@@ -48,30 +48,6 @@ def is_comment_not_exist(session: Session, comment_id: int) -> bool:
     return comment is None
 
 
-def is_deleted(session: Session, comment_id: int) -> bool:
-    """Проверяет, отдаётся ли комментарий заглушкой. Комментарий удалённой статьи
-    заглушкой не считается: он скрыт вместе со статьёй.
-
-    Args:
-        session: сессия SQLAlchemy.
-        comment_id: id комментария.
-
-    Returns:
-        `True`, если комментарий удалён, а его статья нет, иначе `False`.
-    """
-    comment = (
-        session.query(scheme.Comment.id)
-        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
-        .where(
-            scheme.Comment.id == comment_id,
-            scheme.Comment.is_deleted.is_(True),
-            scheme.Article.is_deleted.is_(False),
-        )
-        .scalar()
-    )
-    return comment is not None
-
-
 def get_status_and_creation_date(
     session: Session, comment_id: int
 ) -> tuple[request_status.Status, tuple[bool, int] | None]:
@@ -816,35 +792,6 @@ def reaction_counts(
     if check_exists and is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
     return request_status.Status.ok(), _count_reactions(session, comment_id)
-
-
-def creation_date(
-    session: Session, comment_id: int
-) -> tuple[request_status.Status, int | None]:
-    """Возвращает дату создания комментария.
-
-    Args:
-        session: сессия SQLAlchemy.
-        comment_id: id комментария.
-
-    Returns:
-        Кортеж (`Status`, int):
-            - OK и дата создания (мс с 1970 года) — если комментарий найден.
-            - NotFound и `None` — если комментарий не найден.
-    """
-    date = (
-        session.query(scheme.Comment.creation_date)
-        .join(scheme.Article, scheme.Comment.article_id == scheme.Article.id)
-        .where(
-            scheme.Comment.id == comment_id,
-            scheme.Comment.is_deleted.is_(False),
-            scheme.Article.is_deleted.is_(False),
-        )
-        .scalar()
-    )
-    if date is None:
-        return request_status.not_found("comment with id", comment_id), None
-    return request_status.Status.ok(), date
 
 
 def is_liked(

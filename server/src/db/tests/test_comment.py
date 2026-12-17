@@ -182,7 +182,9 @@ def test_delete_errors_and_idempotency(
     )
     assert not comment.delete(session, comment_id, "author").is_error
     assert not comment.delete(session, comment_id, "author").is_error
-    assert comment.is_deleted(session, comment_id)
+    status, header = comment.get_status_and_creation_date(session, comment_id)
+    assert not status.is_error
+    assert header is not None and header[0] is True
 
 
 def test_comment_of_deleted_article_is_hidden_not_stub(
@@ -196,7 +198,15 @@ def test_comment_of_deleted_article_is_hidden_not_stub(
     article.delete(session, article_id, "author")
 
     assert comment.is_comment_not_exist(session, comment_id)
-    assert not comment.is_deleted(session, comment_id)
+    hidden_status, hidden_header = comment.get_status_and_creation_date(
+        session, comment_id
+    )
+    assert_error_status(
+        hidden_status,
+        ErrorType.NotFound,
+        f"Cannot find comment with id: {comment_id}",
+    )
+    assert hidden_header is None
     assert_error_status(
         comment.delete(session, comment_id, "author"),
         ErrorType.NotFound,
@@ -262,7 +272,7 @@ def test_reactions_on_unknown_comment(
         comment.likes_count,
         comment.dislikes_count,
         comment.reaction_counts,
-        comment.creation_date,
+        comment.get_status_and_creation_date,
     ],
 )
 def test_reads_of_unknown_comment(
@@ -510,12 +520,20 @@ def test_delete_allows_only_article_author(
         ErrorType.Forbidden,
         "Only the article author can delete comments",
     )
-    assert not comment.is_deleted(session, comment_id)
+    before_status, before_header = comment.get_status_and_creation_date(
+        session, comment_id
+    )
+    assert not before_status.is_error
+    assert before_header is not None and before_header[0] is False
 
     # Автор статьи может удалить чужой комментарий (включая регистронезависимо)
     # и повторно вызвать удаление идемпотентно.
     assert not comment.delete(session, comment_id, "ARTICLE_AUTHOR").is_error
-    assert comment.is_deleted(session, comment_id)
+    after_status, after_header = comment.get_status_and_creation_date(
+        session, comment_id
+    )
+    assert not after_status.is_error
+    assert after_header is not None and after_header[0] is True
     assert not comment.delete(session, comment_id, "article_author").is_error
 
     # После удаления автор комментария получает NotFound (как любой не-автор статьи).
@@ -597,8 +615,15 @@ def test_from_article_enriches_active_comments_and_keeps_deleted_as_stub(
     assert not comment.like(session, deleted_id, "viewer").is_error
     assert not comment.delete(session, deleted_id, "author").is_error
 
-    root_date = comment.creation_date(session, root_id)[1]
-    reply_date = comment.creation_date(session, reply_id)[1]
+    root_status, root_header = comment.get_status_and_creation_date(session, root_id)
+    assert not root_status.is_error and root_header is not None
+    assert root_header[0] is False
+    root_date = root_header[1]
+
+    reply_status, reply_header = comment.get_status_and_creation_date(session, reply_id)
+    assert not reply_status.is_error and reply_header is not None
+    assert reply_header[0] is False
+    reply_date = reply_header[1]
 
     # Авторизованный пользователь (проверяем также регистронезависимость username).
     status, tree = comment.from_article(session, article_id, "VIEWER")
@@ -731,3 +756,57 @@ def test_from_article_author_preview_active_and_deleted_author(
     assert "author_username" not in deleted_author_node
     assert deleted_author_node["author_preview"] == {"is_deleted": True}
     assert deleted_author_node["text"] == "from deleted"
+
+
+def test_get_status_and_creation_date_covers_all_states(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("commenter")
+    article_id = article.post(session, "t", {}, "author", {})
+
+    _, root_id = comment.add(session, article_id, -1, "root", "author")
+    assert root_id is not None
+    _, reply_id = comment.add(session, article_id, root_id, "reply", "commenter")
+    assert reply_id is not None
+
+    root_row = session.get(scheme.Comment, root_id)
+    reply_row = session.get(scheme.Comment, reply_id)
+    assert root_row is not None and reply_row is not None
+
+    # Активный корневой комментарий и ответ: OK, is_deleted=False, точная дата.
+    root_status, root_header = comment.get_status_and_creation_date(session, root_id)
+    assert not root_status.is_error
+    assert root_header == (False, root_row.creation_date)
+
+    reply_status, reply_header = comment.get_status_and_creation_date(session, reply_id)
+    assert not reply_status.is_error
+    assert reply_header == (False, reply_row.creation_date)
+
+    # Мягко удалённый комментарий при живой статье: OK, is_deleted=True, дата сохранена.
+    assert not comment.delete(session, reply_id, "author").is_error
+    deleted_status, deleted_header = comment.get_status_and_creation_date(
+        session, reply_id
+    )
+    assert not deleted_status.is_error
+    assert deleted_header == (True, reply_row.creation_date)
+
+    # Отсутствующий комментарий -> NotFound.
+    missing_status, missing_header = comment.get_status_and_creation_date(session, 0)
+    assert_error_status(
+        missing_status, ErrorType.NotFound, "Cannot find comment with id: 0"
+    )
+    assert missing_header is None
+
+    # После удаления статьи и активный, и мягко удалённый комментарии скрыты (NotFound).
+    assert not article.delete(session, article_id, "author").is_error
+    for hidden_id in (root_id, reply_id):
+        hidden_status, hidden_header = comment.get_status_and_creation_date(
+            session, hidden_id
+        )
+        assert_error_status(
+            hidden_status,
+            ErrorType.NotFound,
+            f"Cannot find comment with id: {hidden_id}",
+        )
+        assert hidden_header is None

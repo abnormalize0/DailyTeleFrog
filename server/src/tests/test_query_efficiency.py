@@ -461,10 +461,16 @@ def test_comment_single_query_existence_reactions_and_date(
     assert len(_selects_from(sql, "comments")) == 1
 
     with _capture_sql(session) as sql:
-        date_status, date_val = comment.creation_date(session, comment_id)
+        date_status, date_header = comment.get_status_and_creation_date(
+            session, comment_id
+        )
     assert not date_status.is_error
-    assert date_val is not None
+    assert date_header is not None
+    assert date_header[0] is False
+    assert isinstance(date_header[1], int)
+    assert len(sql) == 1
     assert len(_selects_from(sql, "comments")) == 1
+    assert sum("articles" in stmt.lower() for stmt in sql) == 1
 
     # Граничный случай: для гостя (username=None) is_liked/is_disliked не ходят в БД.
     with _capture_sql(session) as sql:
@@ -487,14 +493,18 @@ def test_comment_single_query_existence_reactions_and_date(
     # Негативный случай: комментарий удалённой статьи -> NotFound за 1 SELECT.
     assert not article.delete(session, article_id, "author").is_error
     with _capture_sql(session) as sql:
-        hidden_status, hidden_date = comment.creation_date(session, comment_id)
+        hidden_status, hidden_header = comment.get_status_and_creation_date(
+            session, comment_id
+        )
     assert_error_status(
         hidden_status,
         ErrorType.NotFound,
         f"Cannot find comment with id: {comment_id}",
     )
-    assert hidden_date is None
+    assert hidden_header is None
+    assert len(sql) == 1
     assert len(_selects_from(sql, "comments")) == 1
+    assert sum("articles" in stmt.lower() for stmt in sql) == 1
 
 
 def test_get_article_computes_comments_count_without_count_query(
@@ -675,3 +685,58 @@ def test_get_comment_data_single_existence_check_and_negative_cases(
     )
     assert hidden_data is None
     assert len(_selects_from(hidden_sql, "comments")) == 1
+
+
+def test_get_comment_data_matches_status_and_creation_date_without_extra_reads(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    add_user("author")
+    add_user("commenter")
+    add_user("viewer")
+    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
+    assert comment_id is not None
+    assert not comment.like(session, comment_id, "viewer").is_error
+
+    with _capture_sql(session) as direct_sql:
+        direct_status, direct_header = comment.get_status_and_creation_date(
+            session, comment_id
+        )
+    assert not direct_status.is_error and direct_header is not None
+    assert direct_header[0] is False
+    expected_date = direct_header[1]
+    assert len(direct_sql) == 1
+    assert len(_selects_from(direct_sql, "comments")) == 1
+    assert sum("articles" in stmt.lower() for stmt in direct_sql) == 1
+
+    # Запрос только creation_date: ровно 1 обращение к comments и 1 JOIN articles.
+    with _capture_sql(session) as date_only_sql:
+        date_only_status, date_only_data = backend.get_comment_data(
+            session, comment_id, "viewer", ["creation_date"]
+        )
+    assert not date_only_status.is_error
+    assert date_only_data == {"creation_date": expected_date}
+    assert len(date_only_sql) == 1
+    assert len(_selects_from(date_only_sql, "comments")) == 1
+    assert sum("articles" in stmt.lower() for stmt in date_only_sql) == 1
+
+    # Запрос creation_date вместе с реакциями: по-прежнему 1 обращение к
+    # comments/articles.
+    with _capture_sql(session) as multi_sql:
+        multi_status, multi_data = backend.get_comment_data(
+            session,
+            comment_id,
+            "viewer",
+            ["creation_date", "likes", "dislikes", "rating", "is_liked", "is_disliked"],
+        )
+    assert not multi_status.is_error
+    assert multi_data == {
+        "creation_date": expected_date,
+        "likes": 1,
+        "dislikes": 0,
+        "rating": 1,
+        "is_liked": True,
+        "is_disliked": False,
+    }
+    assert len(_selects_from(multi_sql, "comments")) == 1
+    assert sum("articles" in stmt.lower() for stmt in multi_sql) == 1
