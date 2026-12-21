@@ -7,7 +7,7 @@ scope: [backend]
 areas: [tests, db]
 files: [server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/tests/helpers.py, server/deployment/code_server.dockerfile, server/Makefile, server/AGENTS.md]
 date: 2026-11-01
-updated: 2026-12-14
+updated: 2026-12-21
 superseded_by:
 supersedes: 0006
 ---
@@ -28,7 +28,7 @@ supersedes: 0006
 - E2e-тесты остаются в `tests/routes/`: они проверяют сервер целиком, а не один модуль.
 - Тесты `src/db/` и `src/backend.py` идут на настоящую MySQL без HTTP. Fixture `session` открывает обычную сессию. Эти функции только делают `flush`, поэтому выход из контекста без `commit` откатывает всё, что сделал тест.
 - Тесты обоих слоёв проверяют ошибки вместе с их текстом: `assert_error` в e2e и `assert_error_status` в unit требуют ожидаемый `detail`.
-- `make test-unit` запускает только unit-тесты, `make test` запускает оба слоя и копирует логи в `test_logs/` даже при падении.
+- `make test-unit` запускает только unit-тесты, `make test` запускает оба слоя и копирует логи в `test_logs/` даже при падении (предыдущий комплект заменяется только после успешного копирования, а сбой копирования завершает команду с ошибкой).
 
 ## Почему
 Рядом с модулем тест легко найти, а в отдельной подпапке он не мешает читать код. Настоящая база проверяет то, от чего зависит поведение: сравнение строк без учёта регистра и первичные ключи.

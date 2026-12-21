@@ -22,6 +22,7 @@ TEST_NETWORK ?= test-net
 TEST_DB_CONTAINER ?= db-test
 TEST_SERVER_CONTAINER ?= server-test
 TEST_SERVER_IMAGE ?= code_server:test
+TEST_LOGS_DIR ?= test_logs
 SCOPED_DOCKER_RUN = python3 deployment/scoped_env.py --env-file "$(ENV_FILE)"
 
 .PHONY: build-os
@@ -139,12 +140,50 @@ test: test-env ## Запуск unit- и end-to-end тестов.
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.
+	# Копирование идёт через временный staging-каталог рядом с $(TEST_LOGS_DIR),
+	# чтобы при сбое docker exec/cp предыдущий комплект логов оставался целым,
+	# а сам сбой отражался в итоговом коде завершения.
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v; unit_code=$$?; \
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -v; e2e_code=$$?; \
-	rm -rf test_logs; \
-	test_tmp_dir=$$(docker exec $(TEST_SERVER_CONTAINER) sh -c 'printf %s "$${MVP_PATH:-/app}/test_tmp"'); \
-	docker cp "$(TEST_SERVER_CONTAINER):$$test_tmp_dir" test_logs; \
-	exit $$(( unit_code || e2e_code ))
+	copy_code=0; \
+	logs_dir="$$(printf %s "$(TEST_LOGS_DIR)" | sed 's:/*$$::')"; \
+	if [ -z "$$logs_dir" ]; then \
+		echo "Error: TEST_LOGS_DIR must not be empty or root" >&2; \
+		copy_code=1; \
+	else \
+		test_tmp_dir=$$(docker exec $(TEST_SERVER_CONTAINER) sh -c 'printf %s "$${MVP_PATH:-/app}/test_tmp"') || copy_code=$$?; \
+		if [ $$copy_code -eq 0 ] && [ -n "$$test_tmp_dir" ]; then \
+			mkdir -p "$$(dirname "$$logs_dir")" || copy_code=$$?; \
+		elif [ $$copy_code -eq 0 ]; then \
+			copy_code=1; \
+		fi; \
+		if [ $$copy_code -eq 0 ]; then \
+			staging_dir=$$(mktemp -d "$${logs_dir}.tmp.XXXXXX") || copy_code=$$?; \
+			if [ $$copy_code -eq 0 ]; then \
+				if docker cp "$(TEST_SERVER_CONTAINER):$$test_tmp_dir" "$$staging_dir/logs"; then \
+					if [ -e "$$logs_dir" ] || [ -L "$$logs_dir" ]; then \
+						if mv "$$logs_dir" "$$staging_dir/old"; then \
+							if ! mv "$$staging_dir/logs" "$$logs_dir"; then \
+								mv "$$staging_dir/old" "$$logs_dir" || true; \
+								copy_code=1; \
+							fi; \
+						else \
+							copy_code=1; \
+						fi; \
+					else \
+						mv "$$staging_dir/logs" "$$logs_dir" || copy_code=$$?; \
+					fi; \
+				else \
+					copy_code=$$?; \
+				fi; \
+				rm -rf "$$staging_dir"; \
+			fi; \
+		fi; \
+	fi; \
+	if [ $$copy_code -ne 0 ]; then \
+		echo "Error: failed to copy test logs into $$logs_dir; previous logs preserved" >&2; \
+	fi; \
+	exit $$(( unit_code || e2e_code || copy_code ))
 
 .PHONY: setup-dev
 setup-dev: ## Создать локальное .venv и установить dev-инструменты Quality Gate.
