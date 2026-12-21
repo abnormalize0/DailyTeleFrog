@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Callable, Generator
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -48,14 +48,13 @@ def test_e2e_fixtures_refuse_when_test_matches_production(
     for prod_url in (test_url, other_creds_prod_url):
         monkeypatch.setenv("MVP_DB_URL_PRODUCTION", prod_url)
 
-        created_engine: Engine | None = None
+        engine_gen: Generator[Engine, None, None] = raw_db_engine()
         try:
             with pytest.raises(RuntimeError) as engine_exc:
-                created_engine = raw_db_engine()
+                next(engine_gen)
             assert prod_secret not in str(engine_exc.value)
         finally:
-            if created_engine is not None:
-                created_engine.dispose()
+            engine_gen.close()
 
         server_gen: Generator[subprocess.Popen[bytes], None, None] = raw_server(
             db_engine, request
@@ -94,14 +93,13 @@ def test_e2e_db_engine_refuses_non_test_schema_without_production_url(
     monkeypatch.setenv("MVP_DB_URL_TEST", unsafe_url)
     raw_db_engine = inspect.unwrap(tests_conftest.db_engine)
 
-    created_engine: Engine | None = None
+    engine_gen: Generator[Engine, None, None] = raw_db_engine()
     try:
         with pytest.raises(RuntimeError) as exc_info:
-            created_engine = raw_db_engine()
+            next(engine_gen)
         assert test_secret not in str(exc_info.value)
     finally:
-        if created_engine is not None:
-            created_engine.dispose()
+        engine_gen.close()
 
 
 def test_e2e_db_engine_refuses_invalid_production_url_fail_closed(
@@ -117,11 +115,38 @@ def test_e2e_db_engine_refuses_invalid_production_url_fail_closed(
     )
     raw_db_engine = inspect.unwrap(tests_conftest.db_engine)
 
-    created_engine: Engine | None = None
+    engine_gen: Generator[Engine, None, None] = raw_db_engine()
     try:
         with pytest.raises(RuntimeError) as exc_info:
-            created_engine = raw_db_engine()
+            next(engine_gen)
         assert bad_secret not in str(exc_info.value)
     finally:
-        if created_engine is not None:
+        engine_gen.close()
+
+
+def test_e2e_db_engine_fixture_disposes_pool_on_teardown(db_engine: Engine) -> None:
+    """Сессионная фикстура `tests/conftest.py::db_engine` должна быть генератором
+    и освобождать пул соединений при завершении сессии pytest.
+    """
+    del db_engine
+    raw_db_engine = inspect.unwrap(tests_conftest.db_engine)
+    assert inspect.isgeneratorfunction(raw_db_engine)
+
+    engine_gen: Generator[Engine, None, None] = raw_db_engine()
+    created_engine = next(engine_gen)
+    original_pool = created_engine.pool
+    disposed = False
+
+    def _on_disposed(_engine: Engine) -> None:
+        nonlocal disposed
+        disposed = True
+
+    event.listen(created_engine, "engine_disposed", _on_disposed)
+    try:
+        engine_gen.close()
+        assert disposed is True
+        assert created_engine.pool is not original_pool
+    finally:
+        event.remove(created_engine, "engine_disposed", _on_disposed)
+        if not disposed:
             created_engine.dispose()

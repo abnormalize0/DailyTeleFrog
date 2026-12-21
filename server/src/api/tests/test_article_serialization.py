@@ -20,6 +20,7 @@ from src.api import shared, validation
 from src.api.routes import articles as _articles_route
 from src.api.schemas.articles import ArticlesPostRequest
 from src.api.schemas.base import TEXT_MAX_BYTES
+from src.api.tests.engine_isolation import isolated_shared_engine
 from src.conftest import CommitRows
 from src.db import article, auth, scheme
 from src.tests.helpers import user_row
@@ -92,7 +93,6 @@ def test_post_article_serializes_body_and_preview_once(
     db_engine: Engine,
     commit_rows: CommitRows,
 ) -> None:
-    shared.init_db(os.environ["MVP_DB_URL_TEST"])
     commit_rows(user_row("ser_author"))
     with Session(db_engine) as token_session:
         access_token = auth.create_access_token(token_session, "ser_author")
@@ -124,7 +124,10 @@ def test_post_article_serializes_body_and_preview_once(
         )
         responses.append(resp)
 
-    counts = _count_json_dumps_calls(_run, {"body": body_data, "preview": preview_data})
+    with isolated_shared_engine(os.environ["MVP_DB_URL_TEST"]):
+        counts = _count_json_dumps_calls(
+            _run, {"body": body_data, "preview": preview_data}
+        )
 
     assert len(responses) == 1
     response = responses[0]

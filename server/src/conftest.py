@@ -23,24 +23,24 @@ SERVER_ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture(scope="session")
-def db_engine() -> Engine:
+def db_engine() -> Generator[Engine, None, None]:
     """Загружает `server/.env` (без перезаписи уже заданных переменных),
-    проверяет безопасность цели, создаёт engine к тестовой БД и один раз на
-    прогон пересоздаёт таблицы.
+    проверяет безопасность цели, создаёт engine к тестовой БД, один раз на
+    прогон пересоздаёт таблицы и освобождает пул соединений при завершении
+    сессии pytest.
 
     Args:
         None
 
-    Returns:
+    Yields:
         sqlalchemy.Engine: engine, подключённый к MVP_DB_URL_TEST.
     """
     engine = create_guarded_test_engine(dotenv_path=SERVER_ROOT / ".env")
     try:
         reset_test_schema(engine)
-    except BaseException:
+        yield engine
+    finally:
         engine.dispose()
-        raise
-    return engine
 
 
 @pytest.fixture

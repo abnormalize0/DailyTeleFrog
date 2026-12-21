@@ -10,37 +10,28 @@ import os
 from types import ModuleType
 
 import pytest
-from sqlalchemy import Engine
 
 from src import config
 from src.api import shared, wsgi
-
-
-def _restore_engine(saved_engine: Engine | None) -> None:
-    """Возвращает сохранённый Engine и закрывает временный, созданный в тесте."""
-    current = shared._engine
-    shared._engine = saved_engine
-    if current is not None and current is not saved_engine:
-        current.dispose()
+from src.api.tests.engine_isolation import isolated_shared_engine
 
 
 @pytest.fixture
 def wsgi_module() -> Generator[ModuleType, None, None]:
     """Восстанавливает глобальное состояние Engine, CORS и логгера после теста."""
-    saved_engine = shared._engine
     saved_cors = os.getenv("CORS_ORIGINS")
     logger = logging.getLogger(config.log_server_api.path)
     saved_handlers = list(logger.handlers)
     saved_level = logger.level
-    shared._engine = None
 
-    yield wsgi
-
-    _restore_engine(saved_engine)
-    shared.configure_cors(saved_cors)
-    logger.handlers.clear()
-    logger.handlers.extend(saved_handlers)
-    logger.setLevel(saved_level)
+    with isolated_shared_engine():
+        try:
+            yield wsgi
+        finally:
+            shared.configure_cors(saved_cors)
+            logger.handlers.clear()
+            logger.handlers.extend(saved_handlers)
+            logger.setLevel(saved_level)
 
 
 def test_create_app_test_mode_initializes_db_cors_and_logger(

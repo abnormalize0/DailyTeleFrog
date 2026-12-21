@@ -76,18 +76,22 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 @pytest.fixture(scope="session")
-def db_engine() -> Engine:
+def db_engine() -> Generator[Engine, None, None]:
     """Загружает `server/.env` (без перезаписи уже заданных переменных),
-    проверяет безопасность цели и создаёт SQLAlchemy engine к тестовой БД один
-    раз на сессию.
+    проверяет безопасность цели, создаёт SQLAlchemy engine к тестовой БД один
+    раз на сессию и освобождает пул соединений при её завершении.
 
     Args:
         None
 
-    Returns:
+    Yields:
         sqlalchemy.Engine: engine, подключённый к MVP_DB_URL_TEST.
     """
-    return create_guarded_test_engine(dotenv_path=SERVER_ROOT / ".env")
+    engine = create_guarded_test_engine(dotenv_path=SERVER_ROOT / ".env")
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _wait_for_server(process: subprocess.Popen[bytes], log_path: str) -> None:

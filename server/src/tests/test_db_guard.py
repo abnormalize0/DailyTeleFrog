@@ -3,12 +3,13 @@ Unit-тесты защиты рабочей БД от разрушительно
 (`src/conftest.py`, `src/tests/db_guard.py`).
 """
 
+from collections.abc import Generator
 import inspect
 import os
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, inspect as sa_inspect, select
+from sqlalchemy import Engine, event, inspect as sa_inspect, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -54,14 +55,13 @@ def test_unit_db_engine_refuses_when_test_matches_production(
 
     for prod_url in (test_url, other_creds_prod_url):
         monkeypatch.setenv("MVP_DB_URL_PRODUCTION", prod_url)
-        created_engine: Engine | None = None
+        engine_gen: Generator[Engine, None, None] = raw_db_engine()
         try:
             with pytest.raises(RuntimeError) as exc_info:
-                created_engine = raw_db_engine()
+                next(engine_gen)
             assert prod_secret not in str(exc_info.value)
         finally:
-            if created_engine is not None:
-                created_engine.dispose()
+            engine_gen.close()
 
         with Session(db_engine) as verify_session:
             found = verify_session.scalar(
@@ -88,14 +88,13 @@ def test_unit_db_engine_refuses_non_test_schema_without_production_url(
     monkeypatch.setenv("MVP_DB_URL_TEST", unsafe_url)
     raw_db_engine = inspect.unwrap(src_conftest.db_engine)
 
-    created_engine: Engine | None = None
+    engine_gen: Generator[Engine, None, None] = raw_db_engine()
     try:
         with pytest.raises(RuntimeError) as exc_info:
-            created_engine = raw_db_engine()
+            next(engine_gen)
         assert test_secret not in str(exc_info.value)
     finally:
-        if created_engine is not None:
-            created_engine.dispose()
+        engine_gen.close()
 
 
 def test_reset_test_schema_refuses_matching_prod_and_preserves_row(
@@ -323,3 +322,31 @@ def test_create_guarded_test_engine_loads_prod_url_from_dotenv(
     with pytest.raises(RuntimeError) as exc_info:
         create_guarded_test_engine(dotenv_path=dotenv_file)
     assert prod_secret not in str(exc_info.value)
+
+
+def test_unit_db_engine_fixture_disposes_pool_on_teardown(db_engine: Engine) -> None:
+    """Сессионная фикстура `src/conftest.py::db_engine` должна быть генератором
+    и освобождать пул соединений при завершении сессии pytest.
+    """
+    del db_engine
+    raw_db_engine = inspect.unwrap(src_conftest.db_engine)
+    assert inspect.isgeneratorfunction(raw_db_engine)
+
+    engine_gen: Generator[Engine, None, None] = raw_db_engine()
+    created_engine = next(engine_gen)
+    original_pool = created_engine.pool
+    disposed = False
+
+    def _on_disposed(_engine: Engine) -> None:
+        nonlocal disposed
+        disposed = True
+
+    event.listen(created_engine, "engine_disposed", _on_disposed)
+    try:
+        engine_gen.close()
+        assert disposed is True
+        assert created_engine.pool is not original_pool
+    finally:
+        event.remove(created_engine, "engine_disposed", _on_disposed)
+        if not disposed:
+            created_engine.dispose()
