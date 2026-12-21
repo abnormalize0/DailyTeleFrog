@@ -3,8 +3,8 @@
 ## Локальное окружение и запуск сервера
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r deployment/requirements.txt
 ```
 
