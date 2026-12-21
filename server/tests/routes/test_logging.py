@@ -14,6 +14,7 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
+    STRUCTURE_ERROR,
     assert_error,
     assert_ok,
     auth_headers,
@@ -148,7 +149,10 @@ def test_long_query_truncated_and_error_logged(
         params={"limit": "not_an_int"},
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert err_answer.status_code == 422, err_answer.text
+    assert_error(err_answer, "validation", STRUCTURE_ERROR)
+    assert err_answer.json()["errors"] == [
+        {"pointer": "/limit", "detail": "must be int"}
+    ]
 
     log_text = read_server_log()
     request_lines = [
@@ -308,11 +312,10 @@ def test_request_size_boundary_and_content_type_priority() -> None:
         data=_make_json_payload(json_exact_marker, MAX_CONTENT_LENGTH_BYTES),
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert json_exact.status_code == 422, json_exact.text
-    assert json_exact.headers["Content-Type"] == "application/problem+json"
-    json_exact_problem = json_exact.json()
-    assert json_exact_problem["type"] == "/errors/validation"
-    assert json_exact_problem["status"] == 422
+    assert_error(json_exact, "validation", STRUCTURE_ERROR)
+    assert json_exact.json()["errors"] == [
+        {"pointer": "/username", "detail": "must be at most 1024 characters"}
+    ]
 
     # 5. Синтаксически корректный JSON на 1 байт больше 20 МиБ -> 413 Problem Details.
     json_over = requests.post(

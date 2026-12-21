@@ -101,7 +101,7 @@
 50. ~~[0137](done/0137-assert-auth-results-by-operation.md) — Проверять ответ каждой конкурентной операции Auth (AUD-019).~~
 51. ~~[0138](done/0138-isolate-test-engines.md) — Изолировать глобальное состояние Engine между тестами (AUD-020).~~
 52. ~~[0139](done/0139-remove-wsgi-sqlite-fallback.md) — Устранить SQLite-фолбэк в тестах WSGI (AUD-021).~~
-53. [0140](0140-assert-logging-validation-problem.md) — Проверять Problem Details в тесте логирования ошибки 422 (AUD-022).
+53. ~~[0140](done/0140-assert-logging-validation-problem.md) — Проверять Problem Details в тесте логирования ошибки 422 (AUD-022).~~
 54. [0141](0141-verify-tag-whitespace-contract.md) — Проверять ограничения пробелов в тегах по OpenAPI (AUD-023).
 55. [0142](0142-align-index-skill.md) — Согласовать правила индексирования со схемой и ADR 0002 (AUD-024).
 56. [0143](0143-scope-container-environment.md) — Ограничить набор переменных окружения каждого контейнера (AUD-025).
