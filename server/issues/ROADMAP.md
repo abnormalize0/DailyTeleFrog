@@ -110,18 +110,24 @@
 
 ---
 
+## Разбор REJECT_LOG (2026-12-21)
+
+59. ~~[0146](done/0146-close-reject-log-findings.md) — закрыть открытые замечания из `REJECT_LOG.md` (`0143`, `0090`, `0128`), актуализировать статусы закрытых пунктов и усилить правила агента против мягких ассертов и рассинхрона документации.~~
+
+---
+
 ## Продуктовые фичи
 
-59. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
-60. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
-61. [0005](0005-article-drafts.md) — добавить черновики статей.
-62. [0003](0003-communities.md) — добавить сообщества.
+60. [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}`.
+61. [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора.
+62. [0005](0005-article-drafts.md) — добавить черновики статей.
+63. [0003](0003-communities.md) — добавить сообщества.
 
 ---
 
 ## Опциональный бэклог оптимизаций (только по данным профайлера)
 
-63. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
-64. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
-65. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
-66. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~
+64. ~~[0032](done/0032-unify-db-single-query-existence.md) — унифицировать проверку существования в `src/db/` на одиночный `SELECT`.~~
+65. ~~[0023](done/0023-consistent-reaction-counts.md) — считать лайки, дизлайки и рейтинг согласованно без повторных `COUNT(*)`.~~
+66. ~~[0025](done/0025-avoid-triple-body-serialization.md) — убрать повторную JSON-сериализацию `body` и `preview` при публикации статьи.~~
+67. ~~[0027](done/0027-optimize-user-get-rating.md) — перевести расчёт `user.get_rating` с выгрузки ID и `IN (...)` на SQL `JOIN` + `COUNT`.~~

@@ -38,6 +38,8 @@ max-complexity = 15
 "tests/**/*.py" = ["S101", "S105", "S106"]
 "src/conftest.py" = ["S101", "S105", "S106"]
 "quality/*.py" = ["S603", "S607"]
+# scoped_env.py запускает docker run по абсолютному пути shutil.which("docker") без shell.
+"deployment/scoped_env.py" = ["S603"]
 # Тесты легитимно запускают дочерние процессы через sys.executable.
 "src/tests/test_request_status.py" = ["S603"]
 "tests/conftest.py" = ["S603"]

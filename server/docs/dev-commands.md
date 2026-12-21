@@ -22,7 +22,7 @@ python3 start.py -t --working-directory <dir>       # перейти в <dir> п
 
 ## Сборка Docker и запуск тестов
 
-`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` (multi-stage: `prod` → `code_server:1.0` от `appuser` с `CMD` Gunicorn, `test` → `code_server:test` с `deployment/requirements-test.txt`) начинается с `FROM os_server:1.0` (`python:3.12.3-slim-bookworm`), поэтому сначала собирается `make build-os`, затем `make build-code` (или `make test`). Команда `make run` идемпотентно поднимает сеть `mvp-net`, MySQL с персистентным volume `mvp-mysql-data`, ждёт TCP-готовности БД, вызывает `make init-db` и запускает сервер (проверка готовности — `GET /health`, остановка — `make stop`).
+`make` без аргументов выводит список всех целей. Порядок сборки важен: `code_server.dockerfile` (multi-stage: `prod` → `code_server:1.0` от `appuser` с `CMD` Gunicorn, `test` → `code_server:test` с `deployment/requirements-test.txt`) начинается с `FROM os_server:1.0` (`python:3.12.3-slim-bookworm`), поэтому сначала собирается `make build-os`, затем `make build-code` (или `make test`). Команда `make run` идемпотентно поднимает сеть `mvp-net`, MySQL с персистентным volume `mvp-mysql-data`, ждёт TCP-готовности БД, вызывает `make init-db` и запускает сервер (проверка готовности — `GET /health`, остановка — `make stop`). При обновлении с версии до `0143` существующий контейнер `db` сохраняет прежнее окружение до пересоздания — выполните разово `make stop && make run` (данные в `mvp-mysql-data` сохранятся).
 
 Предварительная настройка локального Quality Gate:
 ```bash

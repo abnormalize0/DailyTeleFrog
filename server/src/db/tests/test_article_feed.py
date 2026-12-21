@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
 
 from src.db import article, article_feed, scheme
+from src.db.scheme.base import ReactionType
 
 
 def _post_with_date(session: Session, author: str, creation_date: int) -> int:
@@ -310,14 +311,26 @@ def _extract_articles_actual_rows(explain_analyze: str) -> int:
     return int(match.group(1))
 
 
+def _extract_reactions_subquery_loops(explain_analyze: str) -> int:
+    """Извлекает число запусков (`loops`) доступа к `article_reactions`."""
+    match = re.search(
+        r"on article_reactions[^\n]*actual time=[^\n]*?loops=(\d+)",
+        explain_analyze,
+    )
+    assert match is not None, f"Unexpected EXPLAIN ANALYZE output:\n{explain_analyze}"
+    return int(match.group(1))
+
+
 def test_feed_cursor_uses_index_range_scan_without_prefix_drift(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
-    """Глубокий курсор в хронологической ленте (с рейтингом и без) использует
-    range-скан по составному индексу без материализации и без сканирования
-    пройденного префикса.
+    """Глубокий курсор в хронологической ленте (с рейтингом и без, в обоих
+    направлениях) использует range-скан по полному составному индексу
+    (`is_deleted`, `creation_date`, `id` -> `key_len == 13`) без материализации,
+    без `Using filesort` и без сканирования пройденного префикса.
     """
     add_user("author")
+    add_user("voter")
     session.execute(
         insert(scheme.Article),
         [
@@ -332,36 +345,91 @@ def test_feed_cursor_uses_index_range_scan_without_prefix_drift(
         ],
     )
     session.flush()
+    article_ids = [
+        row[0]
+        for row in session.query(scheme.Article.id)
+        .order_by(scheme.Article.id.asc())
+        .all()
+    ]
+    # Наполняем `article_reactions`, чтобы подзапрос рейтинга реально выполнялся
+    # по индексу, а не отсекался оптимизатором как пустая таблица.
+    session.execute(
+        insert(scheme.ArticleReaction),
+        [
+            {
+                "article_id": aid,
+                "username": "voter",
+                "reaction_type": ReactionType.LIKE.value,
+            }
+            for aid in article_ids
+        ],
+    )
+    session.flush()
 
     base = session.query(scheme.Article.id).where(scheme.Article.is_deleted == false())
-    deep_cursor = article_feed.FeedCursor(
-        sort_column="creation_date",
-        sort_direction="descending",
-        sort_value=30,
-        article_id=1,
+    # key_len индекса `(is_deleted TINYINT(1), creation_date BIGINT, id INT)`:
+    # 1 + 8 + 4 = 13 байт (все три колонки NOT NULL). Проверка `== 13` ловит
+    # потерю вторичного ключа `id` (при его потере `key_len` падает до 9).
+    full_composite_key_len = 13
+
+    direction_cases: tuple[
+        tuple[article_feed.SortDirection, article_feed.FeedCursor], ...
+    ] = (
+        (
+            "descending",
+            article_feed.FeedCursor(
+                sort_column="creation_date",
+                sort_direction="descending",
+                sort_value=30,
+                article_id=article_ids[29],
+            ),
+        ),
+        (
+            "ascending",
+            article_feed.FeedCursor(
+                sort_column="creation_date",
+                sort_direction="ascending",
+                sort_value=270,
+                article_id=article_ids[269],
+            ),
+        ),
     )
 
-    for lower_rating in (None, 0):
-        query = article_feed.apply_sort_and_bounds(
-            base,
-            sort_column="creation_date",
-            sort_direction="descending",
-            lower_rating=lower_rating,
-            cursor=deep_cursor,
-        ).limit(21)
-        sql = _compile_mysql(query)
+    rating_cases: tuple[tuple[int | None, int | None], ...] = (
+        (None, None),
+        (0, None),
+        (None, 1),
+    )
 
-        explain_rows = session.execute(text(f"EXPLAIN {sql}")).mappings().all()
-        articles_row = next(r for r in explain_rows if r["table"] == "articles")
-        assert articles_row["type"] == "range"
-        assert articles_row["key"] == "ix_articles_is_deleted_creation_date_id"
-        assert int(articles_row["key_len"]) > 1
-        assert all("Using filesort" not in str(r["Extra"] or "") for r in explain_rows)
+    for direction, deep_cursor in direction_cases:
+        for lower_rating, upper_rating in rating_cases:
+            query = article_feed.apply_sort_and_bounds(
+                base,
+                sort_column="creation_date",
+                sort_direction=direction,
+                lower_rating=lower_rating,
+                upper_rating=upper_rating,
+                cursor=deep_cursor,
+            ).limit(21)
+            sql = _compile_mysql(query)
 
-        analyze_text = str(session.execute(text(f"EXPLAIN ANALYZE {sql}")).scalar_one())
-        assert "Materialize" not in analyze_text
-        # Если бы сканировался пройденный префикс (300..30), было бы ~292 строки.
-        assert _extract_articles_actual_rows(analyze_text) <= 21
+            explain_rows = session.execute(text(f"EXPLAIN {sql}")).mappings().all()
+            articles_row = next(r for r in explain_rows if r["table"] == "articles")
+            assert articles_row["type"] == "range"
+            assert articles_row["key"] == "ix_articles_is_deleted_creation_date_id"
+            assert int(articles_row["key_len"]) == full_composite_key_len
+            assert all(
+                "Using filesort" not in str(r["Extra"] or "") for r in explain_rows
+            )
+
+            analyze_text = str(
+                session.execute(text(f"EXPLAIN ANALYZE {sql}")).scalar_one()
+            )
+            assert "Materialize" not in analyze_text
+            # Если бы сканировался пройденный префикс (~270 строк), чтений было бы > 21.
+            assert _extract_articles_actual_rows(analyze_text) <= 21
+            if lower_rating is not None or upper_rating is not None:
+                assert _extract_reactions_subquery_loops(analyze_text) <= 21
 
     # И без курсора с фильтром рейтинга не должно быть материализации всех 300 строк.
     first_page_rated = article_feed.apply_sort_and_bounds(
@@ -377,6 +445,7 @@ def test_feed_cursor_uses_index_range_scan_without_prefix_drift(
     )
     assert "Materialize" not in first_page_analyze
     assert _extract_articles_actual_rows(first_page_analyze) <= 21
+    assert _extract_reactions_subquery_loops(first_page_analyze) <= 21
 
 
 def test_feed_cursor_stability_with_duplicate_dates_and_boundary_filters(
@@ -476,6 +545,16 @@ def test_feed_cursor_stability_with_duplicate_dates_and_boundary_filters(
             )
             == expected_filtered
         )
+
+        # 2.1. Одиночный фильтр `upper_rating` без `lower_rating`.
+        expected_upper_only = [
+            aid
+            for aid, _, r in sorted(
+                created, key=lambda item: (item[1], item[0]), reverse=reverse
+            )
+            if r <= 0
+        ]
+        assert _collect_all(direction, 2, upper_rating=0) == expected_upper_only
 
         # 3. Граничный негативный сценарий: диапазон без совпадений даёт пустой ответ.
         assert _collect_all(direction, 5, lower_rating=10, upper_rating=20) == []

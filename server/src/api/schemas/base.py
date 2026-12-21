@@ -27,6 +27,7 @@ from ...db import scheme
 from ...db.article import SerializedJson
 from ..text_rules import (
     MAX_JSON_DEPTH,
+    contains_invalid_text,
     contains_non_finite_float,
     exceeds_max_depth,
     has_edge_whitespace,
@@ -251,22 +252,38 @@ def unwrap_annotation(ann: object) -> object:
         return current
 
 
-def _coerce_strict_enum(value: object, enum_cls: type[Enum]) -> object:
-    """Приводит примитив точного типа к `Enum` в `strict=True` без неявных кастов."""
+def _coerce_strict_enum(
+    value: object,
+    enum_cls: type[Enum],
+    *,
+    raise_on_invalid: bool = True,
+) -> object:
+    """Приводит примитив точного типа к `Enum` в `strict=True` без неявных кастов.
+
+    При `raise_on_invalid=False` (для элементов `list[Enum]`) невалидное значение
+    оставляется без изменения, чтобы Pydantic провалидировал его на уровне элемента
+    с сохранением индекса в `loc`.
+    """
     if isinstance(value, enum_cls):
         return value
     if any(type(value) is type(member.value) for member in enum_cls):
         try:
             return enum_cls(value)
         except ValueError:
-            raise PydanticCustomError("enum", "invalid enum value") from None
+            if raise_on_invalid:
+                raise PydanticCustomError("enum", "invalid enum value") from None
     return value
 
 
 class _StrictInputModel(BaseModel):
     """Общая база входных моделей API: строгие типы, запрет `null`, NUL и NaN."""
 
-    model_config = ConfigDict(strict=True, extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+        populate_by_name=True,
+        allow_inf_nan=False,
+    )
 
     @field_validator("*", mode="before")
     @classmethod
@@ -287,7 +304,7 @@ class _StrictInputModel(BaseModel):
                 raise ValueError(f"must not exceed {MAX_JSON_DEPTH} nesting levels")
             if contains_non_finite_float(value):
                 raise ValueError("must not contain NaN or Infinity")
-            if any(isinstance(item, str) and not is_valid_text(item) for item in value):
+            if contains_invalid_text(value):
                 raise ValueError("must be valid Unicode text")
         elif isinstance(value, dict):
             if exceeds_max_depth(value):
@@ -307,7 +324,10 @@ class _StrictInputModel(BaseModel):
                 item_args = get_args(target)
                 item_target = unwrap_annotation(item_args[0]) if item_args else object
                 if isinstance(item_target, type) and issubclass(item_target, Enum):
-                    return [_coerce_strict_enum(item, item_target) for item in value]
+                    return [
+                        _coerce_strict_enum(item, item_target, raise_on_invalid=False)
+                        for item in value
+                    ]
         return value
 
     @field_validator("*", mode="after")

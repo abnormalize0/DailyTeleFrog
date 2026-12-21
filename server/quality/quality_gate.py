@@ -34,7 +34,17 @@ def check_strict_tools(python_bin: str) -> list[str]:
     errors: list[str] = []
 
     black_proc = run_tool(
-        [python_bin, "-m", "black", "--check", "src", "tests", "start.py", "quality"]
+        [
+            python_bin,
+            "-m",
+            "black",
+            "--check",
+            "src",
+            "tests",
+            "start.py",
+            "quality",
+            "deployment/scoped_env.py",
+        ]
     )
     if black_proc.returncode != 0:
         err_text = f"{black_proc.stdout.strip()}\n{black_proc.stderr.strip()}".strip()

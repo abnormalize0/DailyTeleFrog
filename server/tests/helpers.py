@@ -40,7 +40,8 @@ LOCALHOST = "http://127.0.0.1:5000"
 REQUEST_TIMEOUT_S = 10
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 # При локальном запуске MVP_PATH обычно не задан, поэтому используется корень
-# server/; в Docker переменная задана через --env-file .env и указывает на /app.
+# server/; в Docker переменная передаётся роли server-test через
+# deployment/scoped_env.py и указывает на /app.
 WORKDIR = str(Path(os.getenv("MVP_PATH") or SERVER_ROOT) / "test_tmp")
 
 # Вид ошибки -> HTTP-код. Таблица повторяет api/errors.py::ERROR_HTTP_MAP намеренно:

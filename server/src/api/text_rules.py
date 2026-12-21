@@ -120,6 +120,28 @@ def is_valid_text(value: object) -> bool:
     return serialize_valid_json(value) is not None
 
 
+def contains_invalid_text(value: object) -> bool:
+    """Итеративно проверяет, содержит ли структура строку с NUL или суррогатами.
+
+    В отличие от `is_valid_text`, не вызывает `json.dumps`, поэтому безопасно
+    работает на списках с произвольными Python-объектами (например, `Enum`)
+    и покрывает вложенные `list[list[str]]` и `list[dict[str, JsonValue]]`.
+    """
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if not is_valid_text(current):
+                return True
+        elif isinstance(current, list):
+            stack.extend(current)
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                stack.append(key)
+                stack.append(item)
+    return False
+
+
 def _is_invisible_or_blank_char(char: str) -> bool:
     """Проверяет, является ли символ пробельным, управляющим или заполнителем."""
     return char in _INVISIBLE_CHARS or unicodedata.category(char) in _BLANK_CATEGORIES

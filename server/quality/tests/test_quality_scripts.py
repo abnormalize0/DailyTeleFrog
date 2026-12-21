@@ -1047,7 +1047,10 @@ def test_collect_mypy_checks_quality_dir_separately(
     monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
 
     findings = quality_checks.collect_mypy_findings(sys.executable)
-    assert [call[3:] for call in calls] == [["src", "start.py", "tests"], ["quality"]]
+    assert [call[3:] for call in calls] == [
+        ["src", "start.py", "tests", "deployment/scoped_env.py"],
+        ["quality"],
+    ]
     assert findings == [
         Finding(
             "quality/audit_prep.py",
@@ -1120,7 +1123,17 @@ def test_collect_vulture_does_not_duplicate_whitelist(
     monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
 
     assert quality_checks.collect_vulture_findings(sys.executable) == []
-    assert captured == [[sys.executable, "-m", "vulture", "src", "start.py", "quality"]]
+    assert captured == [
+        [
+            sys.executable,
+            "-m",
+            "vulture",
+            "src",
+            "start.py",
+            "quality",
+            "deployment/scoped_env.py",
+        ]
+    ]
 
 
 def test_audit_prep_checks_requirements_test_and_allows_gunicorn(

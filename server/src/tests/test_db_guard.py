@@ -304,8 +304,8 @@ def test_create_guarded_test_engine_loads_prod_url_from_dotenv(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Если локально экспортирован только `MVP_DB_URL_TEST`, функция
-    `create_guarded_test_engine` подтягивает `MVP_DB_URL_PRODUCTION` из `.env`
-    (`override=False`) и блокирует совпадение до подключения к БД.
+    `create_guarded_test_engine` читает `MVP_DB_URL_PRODUCTION` из `.env`
+    без изменения `os.environ` и блокирует совпадение до подключения к БД.
     """
     test_url = os.environ["MVP_DB_URL_TEST"]
     prod_secret = "dotenv_prod_secret_888"
@@ -322,6 +322,7 @@ def test_create_guarded_test_engine_loads_prod_url_from_dotenv(
     with pytest.raises(RuntimeError) as exc_info:
         create_guarded_test_engine(dotenv_path=dotenv_file)
     assert prod_secret not in str(exc_info.value)
+    assert "MVP_DB_URL_PRODUCTION" not in os.environ
 
 
 def test_unit_db_engine_fixture_disposes_pool_on_teardown(db_engine: Engine) -> None:

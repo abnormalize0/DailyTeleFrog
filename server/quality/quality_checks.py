@@ -86,6 +86,14 @@ def run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _deployment_targets() -> list[str]:
+    """Возвращает Python-скрипты из `deployment/` для проверок Quality Gate."""
+    scoped_env_path = SERVER_ROOT / "deployment" / "scoped_env.py"
+    if scoped_env_path.is_file():
+        return ["deployment/scoped_env.py"]
+    return []
+
+
 def collect_ruff_findings(python_bin: str) -> list[Finding]:
     """Запускает ruff и собирает все предупреждения и ошибки.
 
@@ -106,6 +114,7 @@ def collect_ruff_findings(python_bin: str) -> list[Finding]:
             "tests",
             "start.py",
             "quality",
+            *_deployment_targets(),
         ]
     )
     if proc.returncode not in (0, 1):
@@ -142,7 +151,10 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
         Список нарушений `Finding`.
     """
     findings: list[Finding] = []
-    for targets in (["src", "start.py", "tests"], ["quality"]):
+    for targets in (
+        ["src", "start.py", "tests", *_deployment_targets()],
+        ["quality"],
+    ):
         proc = run_tool([python_bin, "-m", "mypy", *targets])
         target_findings: list[Finding] = []
         unparsed_errors: list[str] = []
@@ -191,6 +203,7 @@ def collect_vulture_findings(python_bin: str) -> list[Finding]:
             "src",
             "start.py",
             "quality",
+            *_deployment_targets(),
         ]
     )
     # У vulture: 0 — чисто, 3 — найден мёртвый код, 1 — синтаксическая/входная ошибка.
@@ -218,6 +231,9 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
         Отсортированный список путей к `.py` файлам.
     """
     files: list[Path] = [SERVER_ROOT / "start.py"]
+    scoped_env_path = SERVER_ROOT / "deployment" / "scoped_env.py"
+    if scoped_env_path.is_file():
+        files.append(scoped_env_path)
     roots = [SERVER_ROOT / "src", SERVER_ROOT / "quality"]
     if include_tests:
         roots.append(SERVER_ROOT / "tests")

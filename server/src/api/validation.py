@@ -164,7 +164,13 @@ def _map_single_error(model_cls: type[BaseModel], err: ErrorDetails) -> dict[str
 
     pointer, is_list_item = _format_loc_pointer(loc)
     detail = _map_error_detail(
-        model_cls, loc, err_type, err.get("msg", ""), ctx, is_list_item
+        model_cls,
+        loc,
+        err_type,
+        err.get("msg", ""),
+        ctx,
+        is_list_item,
+        err.get("input"),
     )
     return {"pointer": pointer, "detail": detail}
 
@@ -199,12 +205,22 @@ def _map_error_detail(
     raw_msg: str,
     ctx: dict[str, object],
     is_list_item: bool,
+    raw_input: object = None,
 ) -> str:
     """Формирует человекочитаемый `detail` для одного `ErrorDetails`."""
     if err_type == "missing":
         return "is required"
     if err_type in ("null_not_allowed", "is_instance_of"):
-        label = _annotation_type_label(_resolve_loc_annotation(model_cls, loc))
+        target_ann = _resolve_loc_annotation(model_cls, loc)
+        unwrapped = unwrap_annotation(target_ann)
+        if (
+            err_type == "is_instance_of"
+            and isinstance(unwrapped, type)
+            and issubclass(unwrapped, Enum)
+            and any(type(raw_input) is type(member.value) for member in unwrapped)
+        ):
+            return f"must be one of {[member.value for member in unwrapped]}"
+        label = _annotation_type_label(target_ann)
         return f"must contain {label}" if is_list_item else f"must be {label}"
     if err_type in _SCALAR_TYPE_ERROR_LABELS:
         label = _SCALAR_TYPE_ERROR_LABELS[err_type]

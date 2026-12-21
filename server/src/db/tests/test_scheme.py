@@ -249,7 +249,8 @@ def test_explain_uses_composite_indexes(
     cursor_plan = _explain_captured(session, *cursor_queries[0])
     assert cursor_plan["type"] == "range"
     assert cursor_plan["key"] == "ix_articles_is_deleted_creation_date_id"
-    assert int(str(cursor_plan["key_len"])) > 1
+    # 1 (is_deleted) + 8 (creation_date) + 4 (id) = 13 байт: используется весь ключ.
+    assert int(str(cursor_plan["key_len"])) == 13
     assert "Using filesort" not in str(cursor_plan["Extra"] or "")
 
     # 3. Статьи автора для расчёта рейтинга (`user.get_rating`): покрывающий
