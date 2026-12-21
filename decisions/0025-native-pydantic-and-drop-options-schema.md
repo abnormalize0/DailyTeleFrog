@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/schemas/, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/openapi.py, server/src/api/api.py, server/openapi.json, server/src/api/tests/test_native_pydantic_validation.py, server/src/api/tests/test_openapi.py, server/src/api/tests/test_cors.py, server/src/api/tests/test_shared.py, server/tests/helpers.py, server/tests/routes/test_cors.py]
 date: 2026-12-08
-updated: 2026-12-14
+updated: 2026-12-21
 superseded_by:
 supersedes: 0020
 ---
@@ -37,7 +37,7 @@ supersedes: 0020
    - `not_blank`, `no_edge_whitespace`, `max_bytes` и однократная JSON-сериализация `dict`-полей (`body`/`preview` → `SerializedJson`) реализованы через `BeforeValidator`/`AfterValidator` + `ValidationInfo.context`, поэтому прямой `Model.model_validate(...)` применяет все правила.
 3. **Тонкий маппер ошибок (`src/api/validation.py`):**
    - `validation.py` вызывает `model_cls.model_validate(...)` и переводит `pydantic.ValidationError` в RFC 9457 `[{"pointer", "detail"}]` с сохранением прежних человекочитаемых текстов (включая `PATTERN_REASONS`) и поддержкой вложенных моделей (RFC 6901 JSON Pointer `/block/text`, `/blocks/1/text`), `Enum` и `Literal`;
-   - для элементов плоских списков примитивов (`tags`, `indexes`, `requested_data`) сохранён совместимый `pointer` уровня поля (`/tags`, `/indexes`, `/requested_data`).
+   - для элементов плоских списков примитивов (`tags`, `indexes`, `requested_data`) изначально сохранялся `pointer` уровня поля (`/tags`, `/indexes`, `/requested_data`); пересмотрено в [0031](0031-list-item-json-pointer-index.md) на полный RFC 6901 с индексом (`/tags/1`, `/indexes/0`, `/requested_data/0`).
 4. **Чистый OpenAPI 3.1 (`server/openapi.json`):**
    - legacy-ключи `OPTIONS` полностью удалены;
    - `max_bytes`, `not_blank` и `no_edge_whitespace` отражены стандартными OpenAPI-расширениями `x-max-bytes`, `x-not-blank` и `x-no-edge-whitespace`;
@@ -59,4 +59,4 @@ supersedes: 0020
 - [x] Перевести `tests/helpers.py::check_endpoint_structure` на `GET /openapi.json` и обновить `quality/verify.sh` и документацию.
 
 ## Условия пересмотра
-- Если потребуется отдавать индекс ошибочного элемента и для плоских списков примитивов (`/tags/1` вместо `/tags`), пересмотреть правило `_format_loc_pointer` в `src/api/validation.py` синхронно с клиентской обработкой ошибок и e2e-тестами.
+- Переход на индекс ошибочного элемента в `pointer` для плоских списков примитивов (`/tags/1` вместо `/tags`) выполнен в [0031](0031-list-item-json-pointer-index.md).

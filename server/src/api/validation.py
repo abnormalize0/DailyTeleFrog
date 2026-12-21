@@ -129,22 +129,21 @@ def _allowed_values_for_loc(
 
 
 def _format_loc_pointer(loc: tuple[int | str, ...]) -> tuple[str, bool]:
-    """Строит JSON Pointer для `loc` и определяет, относится ли ошибка к элементу
-    плоского списка примитивов (для сохранения обратной совместимости `/tags`).
+    """Строит RFC 6901 JSON Pointer для `loc` (включая индекс элемента списка,
+    например `/tags/1`) и определяет, относится ли ошибка к элементу плоского
+    списка примитивов (для сохранения формулировки `detail`).
+    См. decisions/0031-list-item-json-pointer-index.md.
     """
     if not loc:
         return "", False
-    if len(loc) == 2 and isinstance(loc[0], str) and isinstance(loc[1], int):
-        key = loc[0]
-        pointer = f"/{escape_pointer_segment(key)}" if is_valid_text(key) else ""
-        return pointer, True
+    is_list_item = len(loc) == 2 and isinstance(loc[0], str) and isinstance(loc[1], int)
     segments: list[str] = []
     for part in loc:
         text = str(part)
         if not is_valid_text(text):
             return "", False
         segments.append(escape_pointer_segment(text))
-    return "/" + "/".join(segments), False
+    return "/" + "/".join(segments), is_list_item
 
 
 def _map_single_error(model_cls: type[BaseModel], err: ErrorDetails) -> dict[str, str]:

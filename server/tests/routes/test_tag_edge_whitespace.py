@@ -38,7 +38,13 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
 
     # Попытка опубликовать статью с дубликатом через пробел ["RPG", "RPG "]
     # или с невидимым символом по краю отклоняется с 422.
-    for bad_tags in (["RPG", "RPG "], ["RPG "], [" RPG"], ["RPG\u200b"], ["\u3164RPG"]):
+    for bad_tags, expected_index in (
+        (["RPG", "RPG "], 1),
+        (["RPG "], 0),
+        ([" RPG"], 0),
+        (["RPG\u200b"], 0),
+        (["\u3164RPG"], 0),
+    ):
         resp = requests.post(
             LOCALHOST + "/articles",
             json={
@@ -53,7 +59,7 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
         assert_error(resp, "validation", "Wrong request parameters structure")
         assert resp.json()["errors"] == [
             {
-                "pointer": "/tags",
+                "pointer": f"/tags/{expected_index}",
                 "detail": "items must not have leading or trailing whitespace",
             }
         ]
@@ -132,7 +138,7 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
             assert_error(resp, "validation", "Wrong request parameters structure")
             assert resp.json()["errors"] == [
                 {
-                    "pointer": f"/{param_name}",
+                    "pointer": f"/{param_name}/0",
                     "detail": "items must not have leading or trailing whitespace",
                 }
             ]

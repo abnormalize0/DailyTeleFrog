@@ -138,7 +138,7 @@ def test_articles_post(
         )
         assert_error(answer, "validation", "Wrong request parameters structure")
         assert answer.json()["errors"] == [
-            {"pointer": "/tags", "detail": "items must not be blank"}
+            {"pointer": "/tags/1", "detail": "items must not be blank"}
         ]
     articles_after = len(
         requests.get(LOCALHOST + ENDPOINT, timeout=REQUEST_TIMEOUT_S).json()["articles"]

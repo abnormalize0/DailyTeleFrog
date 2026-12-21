@@ -52,7 +52,7 @@ def test_articles_post_rejects_edge_whitespace_tags(bad_tag: str) -> None:
     assert parsed is None
     assert errors == [
         {
-            "pointer": "/tags",
+            "pointer": "/tags/1",
             "detail": "items must not have leading or trailing whitespace",
         }
     ]
@@ -87,7 +87,7 @@ def test_articles_get_filters_reject_edge_whitespace_tags(
     assert parsed is None
     assert errors == [
         {
-            "pointer": f"/{field_name}",
+            "pointer": f"/{field_name}/1",
             "detail": "items must not have leading or trailing whitespace",
         }
     ]

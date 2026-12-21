@@ -329,6 +329,7 @@ def _assert_rejected(
     name: str,
     reason: str,
     extra: dict[str, dict[str, object]] | None = None,
+    pointer: str | None = None,
 ) -> None:
     """Отправляет запрос и проверяет, что сервер отверг параметр name с кодом 422 и
     объяснил причину.
@@ -342,6 +343,7 @@ def _assert_rejected(
         reason: начало ожидаемой причины; целиком она зависит от ограничений поля.
         extra: дополнительные аргументы для requests.request (например, лишнее тело
             или query-параметры в пару к основному контейнеру).
+        pointer: ожидаемый JSON Pointer ошибки; по умолчанию `/{name}`.
 
     Returns:
         None
@@ -362,7 +364,42 @@ def _assert_rejected(
     )
     assert_error(answer, "validation", STRUCTURE_ERROR)
     details = {error["pointer"]: error["detail"] for error in answer.json()["errors"]}
-    assert details.get(f"/{name}", "").startswith(reason), answer.text
+    expected_pointer = pointer if pointer is not None else f"/{name}"
+    assert details.get(expected_pointer, "").startswith(reason), answer.text
+
+
+def _assert_field_accepted(
+    endpoint: str,
+    method: str,
+    key: str,
+    params: dict[str, object],
+    name: str,
+) -> None:
+    """Проверяет, что значение поля не вызывает ошибку валидации 422 по этому полю.
+
+    Запрос отправляется без авторизации, поэтому защищённые ручки вернут 401,
+    а ручки с другими синтетическими query-полями (например, `cursor`) могут
+    вернуть 422 на другое поле — главное, чтобы в `errors` не было `/{name}`
+    и `/{name}/...`.
+    """
+    raw_query = params if key == "params" else None
+    json_body = params if key == "json" else None
+    answer = requests.request(
+        method,
+        LOCALHOST + endpoint,
+        params=_as_query_params(raw_query),
+        json=json_body,
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    if answer.status_code == 422:
+        assert_error(answer, "validation", STRUCTURE_ERROR)
+        pointers = {error["pointer"] for error in answer.json()["errors"]}
+        prefix = f"/{name}/"
+        assert f"/{name}" not in pointers and not any(
+            p.startswith(prefix) for p in pointers
+        ), answer.text
+        return
+    assert answer.status_code < 500 and answer.status_code != 400, answer.text
 
 
 def _wrong_value_reason(field: dict[str, object], is_query: bool) -> str:
@@ -415,6 +452,68 @@ def _check_body_is_required(endpoint: str, method: str) -> None:
         assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
 
+def _edge_whitespace_scenarios(
+    field: dict[str, object],
+) -> tuple[list[tuple[object, str, str]], list[object]]:
+    """Строит список сценариев `x-no-edge-whitespace` для поля из OpenAPI.
+
+    Returns:
+        Пара `(rejected_cases, accepted_values)`, где каждый элемент
+        `rejected_cases` — `(bad_value, expected_pointer, expected_reason)`,
+        а `accepted_values` — допустимые значения с внутренним пробелом.
+    """
+    name = str(field["name"])
+    rejected: list[tuple[object, str, str]] = []
+    accepted: list[object] = []
+    if field.get("no_edge_whitespace"):
+        for bad_value in (" tag", "tag "):
+            rejected.append(
+                (
+                    bad_value,
+                    f"/{name}",
+                    "must not have leading or trailing whitespace",
+                )
+            )
+        accepted.append("tag name")
+    if field.get("item_no_edge_whitespace"):
+        for bad_item in (" tag", "tag "):
+            rejected.append(
+                (
+                    ["tag", bad_item],
+                    f"/{name}/1",
+                    "items must not have leading or trailing whitespace",
+                )
+            )
+        accepted.append(["tag", "tag name"])
+    return rejected, accepted
+
+
+def _check_edge_whitespace_rules(
+    endpoint: str,
+    method: str,
+    key: str,
+    valid: dict[str, object],
+    field: dict[str, object],
+    name: str,
+) -> None:
+    """Проверяет `x-no-edge-whitespace` для строки и элемента списка (левый/правый
+    край отклоняются с 422, внутренний пробел допустим).
+    """
+    rejected, accepted = _edge_whitespace_scenarios(field)
+    for bad_value, expected_pointer, reason in rejected:
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: bad_value},
+            name,
+            reason,
+            pointer=expected_pointer,
+        )
+    for ok_value in accepted:
+        _assert_field_accepted(endpoint, method, key, {**valid, name: ok_value}, name)
+
+
 def _check_field_rules(
     endpoint: str,
     method: str,
@@ -440,20 +539,32 @@ def _check_field_rules(
     name = str(field["name"])
     field_type = str(field["type"])
     wrong = _wrong_query_value(field) if is_query else WRONG_BODY_VALUES[field_type]
+    wrong_pointer = (
+        f"/{name}/0"
+        if is_query and (field.get("structure") or field.get("item_type") == "int")
+        else None
+    )
     too_long_reason = (
         "items must be at most" if "item_max_length" in field else "must be at most"
     )
+    too_long_pointer = f"/{name}/0" if "item_max_length" in field else None
     # В query-строке суррогата быть не может: её декодирует сам Flask.
     invalid_text = None if is_query else INVALID_TEXT_VALUES.get(field_type)
-    for bad_value, reason in (
-        (wrong, _wrong_value_reason(field, is_query)),
-        (_too_long_value(field), too_long_reason),
-        (invalid_text, "must be valid Unicode text"),
-        (NUL_TEXT_VALUES.get(field_type), "must be valid Unicode text"),
+    for bad_value, reason, pointer in (
+        (wrong, _wrong_value_reason(field, is_query), wrong_pointer),
+        (_too_long_value(field), too_long_reason, too_long_pointer),
+        (invalid_text, "must be valid Unicode text", None),
+        (NUL_TEXT_VALUES.get(field_type), "must be valid Unicode text", None),
     ):
         if bad_value is not None:
             _assert_rejected(
-                endpoint, method, key, {**valid, name: bad_value}, name, reason
+                endpoint,
+                method,
+                key,
+                {**valid, name: bad_value},
+                name,
+                reason,
+                pointer=pointer,
             )
     if field.get("not_blank"):
         blank = BLANK_TEXT if field_type == "str" else {}
@@ -468,7 +579,9 @@ def _check_field_rules(
             {**valid, name: ["tag", BLANK_TEXT]},
             name,
             "items must not be blank",
+            pointer=f"/{name}/1",
         )
+    _check_edge_whitespace_rules(endpoint, method, key, valid, field, name)
     min_length = field.get("min_length")
     if isinstance(min_length, int):
         _assert_rejected(
@@ -516,6 +629,7 @@ def _check_field_rules(
             {**valid, name: ["tag", PATTERN_MISMATCH]},
             name,
             str(field["item_pattern_reason"]),
+            pointer=f"/{name}/1",
         )
     max_items = field.get("max_items")
     if isinstance(max_items, int):
@@ -538,6 +652,7 @@ def _check_field_rules(
             {**valid, name: [item_min - 1]},
             name,
             f"items must be at least {item_min}",
+            pointer=f"/{name}/0",
         )
     if "allowed" in field:
         bogus = "bogus_value" if field_type == "str" else -999999
@@ -630,6 +745,8 @@ def _apply_list_schema_fields(
         field["item_max_length"] = items["maxLength"]
     if items.get("x-not-blank"):
         field["item_not_blank"] = True
+    if items.get("x-no-edge-whitespace"):
+        field["item_no_edge_whitespace"] = True
     item_pattern = items.get("pattern")
     if isinstance(item_pattern, str):
         field["item_pattern"] = item_pattern
@@ -668,6 +785,8 @@ def _json_schema_to_field(
         field["max_value"] = prop["maximum"]
     if prop.get("x-not-blank"):
         field["not_blank"] = True
+    if prop.get("x-no-edge-whitespace"):
+        field["no_edge_whitespace"] = True
     if isinstance(prop.get("x-max-bytes"), int):
         field["max_bytes"] = prop["x-max-bytes"]
     pattern = prop.get("pattern")

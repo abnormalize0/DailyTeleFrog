@@ -182,7 +182,7 @@ def test_check_limits() -> None:
     assert _collect_field_errors(_LimitsModel, {"items": ["ab"]}) == []
     errs = _collect_field_errors(_LimitsModel, {"items": ["abc"]})
     assert errs == [
-        {"pointer": "/items", "detail": "items must be at most 2 characters"}
+        {"pointer": "/items/0", "detail": "items must be at most 2 characters"}
     ]
 
 
@@ -282,7 +282,7 @@ def test_check_limits_item_not_blank() -> None:
     assert _collect_field_errors(_ItemsNotBlankModel, {"items": []}) == []
     for item in ("", "   ", "\u200b"):
         assert _collect_field_errors(_ItemsNotBlankModel, {"items": ["tag", item]}) == [
-            {"pointer": "/items", "detail": "items must not be blank"}
+            {"pointer": "/items/1", "detail": "items must not be blank"}
         ]
 
 
@@ -315,13 +315,13 @@ def test_check_limits_item_pattern() -> None:
     # Якоря `^...$`: допустимое начало не должно маскировать управляющий символ в конце.
     assert _collect_field_errors(_ItemPatternModel, {"items": ["ok", "bad\n"]}) == [
         {
-            "pointer": "/items",
+            "pointer": "/items/1",
             "detail": "items must not contain control characters",
         }
     ]
     assert _collect_field_errors(_ItemPatternModel, {"items": ["ok", "bad\x7f"]}) == [
         {
-            "pointer": "/items",
+            "pointer": "/items/1",
             "detail": "items must not contain control characters",
         }
     ]
@@ -340,10 +340,10 @@ def test_check_limits_reports_item_length_and_blank_before_item_pattern() -> Non
         ]
 
     assert _collect_field_errors(_ItemOrderModel, {"items": ["\t"]}) == [
-        {"pointer": "/items", "detail": "items must not be blank"}
+        {"pointer": "/items/0", "detail": "items must not be blank"}
     ]
     assert _collect_field_errors(_ItemOrderModel, {"items": ["!!!"]}) == [
-        {"pointer": "/items", "detail": "items must be at most 2 characters"}
+        {"pointer": "/items/0", "detail": "items must be at most 2 characters"}
     ]
 
 
@@ -356,12 +356,17 @@ def _field_schema(model_cls: type[BaseModel], key: str) -> dict[str, object]:
 
 
 def _check_model_field(
-    model_cls: type[BaseModel], key: str, value: object
+    model_cls: type[BaseModel],
+    key: str,
+    value: object,
+    *,
+    pointer: str | None = None,
 ) -> str | None:
     """Проверяет значение поля через нативную валидацию Pydantic-модели."""
+    expected_pointer = pointer if pointer is not None else f"/{key}"
     errors = _collect_field_errors(model_cls, {key: value})
     for err in errors:
-        if err["pointer"] == f"/{key}":
+        if err["pointer"] == expected_pointer:
             return err["detail"]
     return None
 
@@ -519,7 +524,7 @@ def test_tags_reject_control_chars(model_cls: type[BaseModel], name: str) -> Non
     assert _check_model_field(model_cls, name, ["rpg", "инди-игры"]) is None
     for bad in ("tag\n", "tag\t", "tag\x01", "tag\x7f"):
         assert (
-            _check_model_field(model_cls, name, ["ok", bad])
+            _check_model_field(model_cls, name, ["ok", bad], pointer=f"/{name}/1")
             == "items must not contain control characters"
         )
 
@@ -717,7 +722,10 @@ def test_collect_field_errors_list_allowed_values() -> None:
         _RequestedDataModel, {"requested_data": ["password"]}
     )
     assert errors == [
-        {"pointer": "/requested_data", "detail": "must be one of ['nickname', 'email']"}
+        {
+            "pointer": "/requested_data/0",
+            "detail": "must be one of ['nickname', 'email']",
+        }
     ]
 
 
@@ -742,7 +750,7 @@ def test_collect_field_errors_list_item_type() -> None:
 
     assert _collect_field_errors(_TagsModel, {"tags": ["a"]}) == []
     assert _collect_field_errors(_TagsModel, {"tags": [1]}) == [
-        {"pointer": "/tags", "detail": "must contain str"}
+        {"pointer": "/tags/0", "detail": "must contain str"}
     ]
 
 
@@ -1127,9 +1135,12 @@ def test_collect_field_errors_list_max_items_and_item_min() -> None:
     ]
 
     # item_min == 0 не должен игнорироваться как falsy.
-    for bad_indexes in ([-1], [0, -2]):
+    for bad_indexes, expected_index in (([-1], 0), ([0, -2], 1)):
         assert _collect_field_errors(_IndexesModel, {"indexes": bad_indexes}) == [
-            {"pointer": "/indexes", "detail": "items must be at least 0"}
+            {
+                "pointer": f"/indexes/{expected_index}",
+                "detail": "items must be at least 0",
+            }
         ]
 
     # Приоритет проверок: длина проверяется раньше минимального значения элементов,
@@ -1138,7 +1149,7 @@ def test_collect_field_errors_list_max_items_and_item_min() -> None:
         {"pointer": "/indexes", "detail": "must contain at most 10 items"}
     ]
     assert _collect_field_errors(_IndexesModel, {"indexes": ["abc"]}) == [
-        {"pointer": "/indexes", "detail": "must contain int"}
+        {"pointer": "/indexes/0", "detail": "must contain int"}
     ]
 
 
