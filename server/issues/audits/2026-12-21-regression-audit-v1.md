@@ -87,7 +87,7 @@
 - **Причина пропуска:** в `0126` проверялись только штатные записи через API (`RelationType.value`), а в `0133` аналог `user_relations`/`tag_relations` был сознательно оставлен за границами тикета.
 - **Критерий устранения:** задать `collation="utf8mb4_0900_bin"` на `relation_type` в `UserRelation` и `TagRelation`, перенести классификацию в `_get_relation_pair` на сторону SQL (как в `0133`), синхронизировать [0021-unified-subscription-blacklist-tables.md](../../decisions/0021-unified-subscription-blacklist-tables.md).
 - **Проверка от повторения:** unit-тесты в MySQL по образцу [test_canonical_reaction_types.py](../../src/db/tests/test_canonical_reaction_types.py) (отказ неканонических вариантов в обеих таблицах + согласованность на унаследованной `utf8mb4_0900_ai_ci` схеме между одиночными, парными чтениями и `feed_get`).
-- **Решение:** `BACKLOG` (обязательный P2; задача [0147](../0147-canonical-relation-types.md)).
+- **Решение:** `BACKLOG` (обязательный P2; задача [0147](../done/0147-canonical-relation-types.md)).
 
 ### `AUD-20261221-574fa5f-002` — Принятый ADR `0028` продолжает предписывать кортежный keyset-предикат, заменённый в `0128`
 
@@ -130,7 +130,7 @@
 
 Блокеров P0 и P1 нет — можно переходить к продуктовой фиче `0086`. Два оставшихся P2 обязательны к исправлению и независимы друг от друга (могут выполняться параллельно с продуктовыми фичами):
 
-1. **`AUD-20261221-574fa5f-001` (P2, без зависимостей, задача [0147](../0147-canonical-relation-types.md)):** привести `user_relations.relation_type` и `tag_relations.relation_type` к `utf8mb4_0900_bin`, перенести классификацию в `_get_relation_pair` в SQL, добавить MySQL-тесты по образцу `0133` и обновить ADR `0021`.
+1. **`AUD-20261221-574fa5f-001` (P2, без зависимостей, задача [0147](../done/0147-canonical-relation-types.md)):** привести `user_relations.relation_type` и `tag_relations.relation_type` к `utf8mb4_0900_bin`, перенести классификацию в `_get_relation_pair` в SQL, добавить MySQL-тесты по образцу `0133` и обновить ADR `0021`.
    - *AC:* MySQL отклоняет неканонические значения регистра/диакритики/пробелов в обеих таблицах; на унаследованной CI-схеме одиночные, парные чтения и `feed_get` (`include_nonsub=True/False`) возвращают одинаковый результат.
 2. **`AUD-20261221-574fa5f-002` (P2, без зависимостей, задача [0148](../0148-sync-adr-0028-feed-cursor.md)):** актуализировать [0028-articles-feed-filters-and-cursor-pagination.md](../../decisions/0028-articles-feed-filters-and-cursor-pagination.md) под реализацию `0128` (дизъюнктивный предикат курсора и отсутствие `rated_articles` при `sort_column="creation_date"`).
    - *AC:* текст ADR `0028` соответствует `src/db/article_feed.py`, не упоминает кортежный keyset-предикат как действующую реализацию.

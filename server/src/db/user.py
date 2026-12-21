@@ -1176,16 +1176,26 @@ def _get_relation_pair(
     username = username.lower()
     if check_exists and is_user_not_exist(session=session, username=username):
         return request_status.not_found("user with username", username), None
+    # Классификация relation_type выполняется в SQL по collation колонки,
+    # чтобы парное чтение всегда совпадало с одиночными фильтрами и
+    # article_feed.apply_exclude_filters (в том числе на унаследованной
+    # CI-схеме до её обновления).
     rows = (
-        session.query(target_column, type_column).where(owner_column == username).all()
+        session.query(
+            target_column,
+            type_column == RelationType.SUBSCRIPTION.value,
+            type_column == RelationType.BLACKLIST.value,
+        )
+        .where(owner_column == username)
+        .all()
     )
     subscriptions: list[str] = []
     blocked: list[str] = []
-    for raw_target, relation_type in rows:
+    for raw_target, is_subscription, is_blacklist in rows:
         target = raw_target.lower() if lowercase_values else raw_target
-        if relation_type == RelationType.SUBSCRIPTION.value:
+        if bool(is_subscription):
             subscriptions.append(target)
-        elif relation_type == RelationType.BLACKLIST.value:
+        elif bool(is_blacklist):
             blocked.append(target)
     return request_status.Status.ok(), (subscriptions, blocked)
 

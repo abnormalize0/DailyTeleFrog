@@ -34,8 +34,14 @@ class UserRelation(Base):
     )
 
     # String(16) с запасом вмещает значения RelationType ('subscription',
-    # 'blacklist'); допустимые значения закреплены CHECK-ограничением ниже.
-    relation_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    # 'blacklist'). Явный utf8mb4_0900_bin (бинарное NO PAD сравнение) нужен,
+    # чтобы CHECK и SQL-запросы не наследовали utf8mb4_0900_ai_ci: иначе MySQL
+    # пропускает 'SUBSCRIPTION', 'BLACKLIST', 'blácklist' и т.п., которые
+    # расходятся с точными значениями RelationType. Глобальный collation таблицы
+    # и колонок username / target_username при этом не меняется.
+    relation_type: Mapped[str] = mapped_column(
+        String(16, collation="utf8mb4_0900_bin"), nullable=False
+    )
 
     __table_args__ = (
         CheckConstraint(
