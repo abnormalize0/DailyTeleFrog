@@ -16,13 +16,21 @@ pip install -r deployment/requirements.txt
 
 ## Конфигурация
 
-Настройки задаются через переменные окружения (в Docker и при запуске `pytest` они подхватываются из файла `.env` в корне `server/`; шаблон — `.env.example`):
+Настройки задаются через переменные окружения (шаблон — `.env.example`). В Docker `Makefile` не передаёт `.env` целиком: `deployment/scoped_env.py` отбирает переменные строго по роли каждого контейнера:
+
+- `db` — `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`;
+- `init-db` — `MVP_DB_URL_PRODUCTION`;
+- `server` — `MVP_DB_URL_PRODUCTION` и опционально `CORS_ORIGINS` (без `MYSQL_ROOT_PASSWORD` и тестовых параметров);
+- `db-test` — `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` (из `MYSQL_TEST_DATABASE`, при её отсутствии — из `MYSQL_DATABASE`) и `MYSQL_RANDOM_ROOT_PASSWORD=1` (без рабочего `MYSQL_ROOT_PASSWORD`);
+- `server-test` — `MVP_DB_URL_TEST` и опционально `MVP_PATH` (без `MVP_DB_URL_PRODUCTION`, `MYSQL_*` и `CORS_ORIGINS`).
+
+Назначение переменных:
 
 - `MVP_DB_URL_PRODUCTION` — SQLAlchemy DB URL для продакшн-режима (например, схема `dailytelefrog`).
-- `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов. Должен указывать на отдельную тестовую схему с маркером `test` в имени (`test`, `*_test`, `test_*`, например `dailytelefrog_test`) и отличаться от `MVP_DB_URL_PRODUCTION` по серверу или схеме. Тестовые фикстуры проверяют оба условия (включая `SELECT DATABASE()`) до любого `drop_all`/`create_all` и работают в том числе при отсутствии `MVP_DB_URL_PRODUCTION` (а при непарсящейся `MVP_DB_URL_PRODUCTION` отказывают fail-closed).
-- `MVP_PATH` — корень рабочей директории для e2e-тестов (внутри Docker-контейнеров — `/app`).
+- `MVP_DB_URL_TEST` — SQLAlchemy DB URL для тестового режима и тестов. Должен указывать на отдельную тестовую схему с маркером `test` в имени (`test`, `*_test`, `test_*`, например `dailytelefrog_test`) и отличаться от `MVP_DB_URL_PRODUCTION` по серверу или схеме. Тестовые фикстуры проверяют оба условия (включая `SELECT DATABASE()`) до любого `drop_all`/`create_all` и работают в том числе при отсутствии `MVP_DB_URL_PRODUCTION` в `server-test` (а при непарсящейся `MVP_DB_URL_PRODUCTION` отказывают fail-closed).
+- `MVP_PATH` — корень рабочей директории для e2e-тестов (внутри `server-test` — `/app`).
 - `CORS_ORIGINS` — список разрешённых origin для CORS через запятую (например, `http://localhost:5173`). Если переменная не задана или пуста, CORS закрыт для всех внешних origin (fail-closed); при локальной разработке и деплое нужно явно прописать origin фронтенда в `.env`.
-- `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_TEST_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнеров `mysql:1.0` (`make run` создаёт схему `MYSQL_DATABASE`, `make test-env` для `db-test` использует `MYSQL_TEST_DATABASE`, при её отсутствии — `MYSQL_DATABASE`).
+- `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_TEST_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнеров `mysql:1.0` (`db` использует `MYSQL_DATABASE` и `MYSQL_ROOT_PASSWORD`; `db-test` использует `MYSQL_TEST_DATABASE` и случайный root-пароль).
 
 При локальном запуске вне Docker на `127.0.0.1` держите рабочую и тестовую схемы раздельными (`dailytelefrog` и `dailytelefrog_test`, предварительно создав обе схемы в локальном MySQL и выдав пользователю права на тестовую схему). Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте рабочие таблицы идемпотентной командой `python3 -m src.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы только в проверенной тестовой схеме).
 

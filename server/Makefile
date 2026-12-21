@@ -18,6 +18,11 @@ SERVER_CONTAINER ?= server
 SERVER_IMAGE ?= code_server:1.0
 SERVER_PORT ?= 5000
 SERVER_DOCKERFILE ?= deployment/code_server.dockerfile
+TEST_NETWORK ?= test-net
+TEST_DB_CONTAINER ?= db-test
+TEST_SERVER_CONTAINER ?= server-test
+TEST_SERVER_IMAGE ?= code_server:test
+SCOPED_DOCKER_RUN = python3 deployment/scoped_env.py --env-file "$(ENV_FILE)"
 
 .PHONY: build-os
 build-os: ## Собрать образы системы с необходимыми утилитами для всех контенеров.
@@ -34,7 +39,8 @@ build-db: ## Собрать образ базы данных.
 # Продакшн-образ code_server:1.0 сам задаёт CMD с Gunicorn (без --preload)
 # и работает от непривилегированного пользователя appuser
 # (см. decisions/0023-gunicorn-wsgi-server.md).
-RUN_SERVER = docker run --env-file $(ENV_FILE) -dp 127.0.0.1:$(SERVER_PORT):5000 --name=$(SERVER_CONTAINER) --network=$(RUN_NETWORK) $(SERVER_IMAGE)
+# Контейнер получает только переменные своей роли (MVP_DB_URL_PRODUCTION, CORS_ORIGINS).
+RUN_SERVER = $(SCOPED_DOCKER_RUN) --role server -- -dp 127.0.0.1:$(SERVER_PORT):5000 --name=$(SERVER_CONTAINER) --network=$(RUN_NETWORK) $(SERVER_IMAGE)
 
 # Ждём готовности HTTP-эндпоинта /health (поднимаются воркеры Gunicorn и пул БД).
 define WAIT_SERVER_HEALTH
@@ -51,7 +57,7 @@ endef
 
 .PHONY: init-db
 init-db: ## Идемпотентно создать таблицы БД с нуля (без pytest).
-	docker run --rm --env-file $(ENV_FILE) --network=$(RUN_NETWORK) $(SERVER_IMAGE) python3 -m src.db.init_db
+	$(SCOPED_DOCKER_RUN) --role init-db -- --rm --network=$(RUN_NETWORK) $(SERVER_IMAGE) python3 -m src.db.init_db
 
 .PHONY: run
 run: ## Поднять с нуля (или перезапустить) БД с volume, проинициализировать схему и запустить сервер.
@@ -64,7 +70,7 @@ run: ## Поднять с нуля (или перезапустить) БД с v
 	elif docker container inspect $(DB_CONTAINER) >/dev/null 2>&1; then \
 		docker start $(DB_CONTAINER); \
 	else \
-		docker run --env-file $(ENV_FILE) -dp 127.0.0.1:$(DB_PORT):3306 -v $(DB_VOLUME):/var/lib/mysql --name=$(DB_CONTAINER) --network=$(RUN_NETWORK) $(DB_IMAGE); \
+		$(SCOPED_DOCKER_RUN) --role db -- -dp 127.0.0.1:$(DB_PORT):3306 -v $(DB_VOLUME):/var/lib/mysql --name=$(DB_CONTAINER) --network=$(RUN_NETWORK) $(DB_IMAGE); \
 	fi
 	# Ждём реального TCP-подключения к целевой БД: временный init-сервер MySQL
 	# запускается с --skip-networking, поэтому --protocol=TCP отсекает ложную готовность.
@@ -97,62 +103,47 @@ restart-server: ## Обновляет код сервера и перезапу�
 
 .PHONY: test-env
 test-env: ## Поднять чистые контейнеры с MySQL и кодом сервера для тестов.
-	@docker rm -f db-test server-test >/dev/null 2>&1 || true
-	@docker network rm test-net >/dev/null 2>&1 || true
-	docker network create test-net
-	docker build -t mysql\:1.0 -f deployment/code_mysql.dockerfile .
-	docker build --target test -t code_server\:test -f deployment/code_server.dockerfile .
+	@docker rm -f $(TEST_DB_CONTAINER) $(TEST_SERVER_CONTAINER) >/dev/null 2>&1 || true
+	@docker network rm $(TEST_NETWORK) >/dev/null 2>&1 || true
+	docker network create $(TEST_NETWORK)
+	docker build -t $(DB_IMAGE) -f deployment/code_mysql.dockerfile .
+	docker build --target test -t $(TEST_SERVER_IMAGE) -f $(SERVER_DOCKERFILE) .
 	# Флаг разрешает пользователю без SUPER создавать триггеры: ими тесты атомарности
 	# вызывают настоящий сбой записи (см. decisions/0009-api-atomicity.md).
 	# Порты на хост не публикуются: тесты запускаются внутри test-net через docker exec,
 	# поэтому make test не конфликтует с make run по 3306/5000.
-	# Если задана MYSQL_TEST_DATABASE (в окружении или .env), переопределяем
-	# MYSQL_DATABASE внутри db-test, чтобы тестовая схема совпадала с
-	# MVP_DB_URL_TEST и не смешивалась с рабочей MYSQL_DATABASE.
-	@test_db="$${MYSQL_TEST_DATABASE:-}"; \
-	if [ -z "$$test_db" ] && [ -f .env ]; then \
-		test_db=$$(sed -n 's/^[[:space:]]*MYSQL_TEST_DATABASE[[:space:]]*=[[:space:]]*//p' .env | tail -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//'); \
-		test_db="$${test_db%\"}"; test_db="$${test_db#\"}"; \
-		test_db="$${test_db%\'}"; test_db="$${test_db#\'}"; \
-	fi; \
-	if [ -n "$$test_db" ]; then \
-		docker run --env-file .env -e "MYSQL_DATABASE=$$test_db" -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1; \
-	else \
-		docker run --env-file .env -d --name=db-test --network=test-net mysql\:1.0 --log-bin-trust-function-creators=1; \
-	fi
-	docker run \
-	--env-file .env \
-	-d \
-	--name=server-test \
-	--network=test-net \
-	code_server\:test
+	# Роли db-test и server-test получают только тестовые реквизиты (без рабочего
+	# MYSQL_ROOT_PASSWORD и MVP_DB_URL_PRODUCTION); схема db-test берётся из
+	# MYSQL_TEST_DATABASE (при отсутствии — из MYSQL_DATABASE).
+	$(SCOPED_DOCKER_RUN) --role db-test -- -d --name=$(TEST_DB_CONTAINER) --network=$(TEST_NETWORK) $(DB_IMAGE) --log-bin-trust-function-creators=1
+	$(SCOPED_DOCKER_RUN) --role server-test -- -d --name=$(TEST_SERVER_CONTAINER) --network=$(TEST_NETWORK) $(TEST_SERVER_IMAGE)
 	# Ждём реального TCP-подключения к целевой БД: временный init-сервер MySQL
 	# запускается с --skip-networking, поэтому --protocol=TCP отсекает ложную готовность.
 	@i=0; while [ $$i -lt 60 ]; do \
-		if docker exec db-test sh -c 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 --connect-timeout=2 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then \
+		if docker exec $(TEST_DB_CONTAINER) sh -c 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 --connect-timeout=2 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then \
 			exit 0; \
 		fi; \
 		i=$$((i + 1)); \
 		sleep 1; \
 	done; \
-	echo "Error: MySQL (db-test) did not become ready within 60 seconds" >&2; \
+	echo "Error: MySQL ($(TEST_DB_CONTAINER)) did not become ready within 60 seconds" >&2; \
 	exit 1
 
 .PHONY: test-unit
 test-unit: test-env ## Запуск только unit-тестов (без сервера, но с MySQL).
-	docker exec -w /app server-test python3 -m pytest src -v
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v
 
 .PHONY: test
 test: test-env ## Запуск unit- и end-to-end тестов.
-	docker cp ./tests server-test:/app/tests
+	docker cp ./tests $(TEST_SERVER_CONTAINER):/app/tests
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.
-	docker exec -w /app server-test python3 -m pytest src -v; unit_code=$$?; \
-	docker exec -w /app server-test python3 -m pytest tests -v; e2e_code=$$?; \
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v; unit_code=$$?; \
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -v; e2e_code=$$?; \
 	rm -rf test_logs; \
-	test_tmp_dir=$$(docker exec server-test sh -c 'printf %s "$${MVP_PATH:-/app}/test_tmp"'); \
-	docker cp "server-test:$$test_tmp_dir" test_logs; \
+	test_tmp_dir=$$(docker exec $(TEST_SERVER_CONTAINER) sh -c 'printf %s "$${MVP_PATH:-/app}/test_tmp"'); \
+	docker cp "$(TEST_SERVER_CONTAINER):$$test_tmp_dir" test_logs; \
 	exit $$(( unit_code || e2e_code ))
 
 .PHONY: setup-dev

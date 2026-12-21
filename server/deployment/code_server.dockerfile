@@ -9,7 +9,7 @@ RUN find /app/src -type d -name tests -prune -exec rm -rf {} + \
 
 # Продакшн-образ: только код сервера поверх базового os_server:1.0 без тестовых
 # зависимостей, unit-тестов, dev-скрипта start.py и файла .env
-# (секреты передаются через --env-file при docker run).
+# (переменные роли передаются при запуске через deployment/scoped_env.py).
 # Процессы Gunicorn работают от непривилегированного пользователя appuser;
 # без --preload, чтобы каждый воркер создавал собственный пул SQLAlchemy после fork
 # (см. decisions/0023-gunicorn-wsgi-server.md).

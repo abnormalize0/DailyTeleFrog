@@ -104,7 +104,7 @@
 53. ~~[0140](done/0140-assert-logging-validation-problem.md) — Проверять Problem Details в тесте логирования ошибки 422 (AUD-022).~~
 54. ~~[0141](done/0141-verify-tag-whitespace-contract.md) — Проверять ограничения пробелов в тегах по OpenAPI (AUD-023).~~
 55. ~~[0142](done/0142-align-index-skill.md) — Согласовать правила индексирования со схемой и ADR 0002 (AUD-024).~~
-56. [0143](0143-scope-container-environment.md) — Ограничить набор переменных окружения каждого контейнера (AUD-025).
+56. ~~[0143](done/0143-scope-container-environment.md) — Ограничить набор переменных окружения каждого контейнера (AUD-025).~~
 57. [0144](0144-preserve-test-logs-on-copy-error.md) — Сохранять предыдущие логи при ошибке копирования результатов (AUD-026).
 58. [0145](0145-align-local-venv-docs.md) — Унифицировать путь локального виртуального окружения (AUD-027).
 

@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NoReturn
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
@@ -335,13 +335,14 @@ def create_guarded_test_engine(
     dotenv_path: Path,
     env: Mapping[str, str] | None = None,
 ) -> Engine:
-    """Загружает `.env` (если `env` не передан), валидирует цель и создаёт Engine.
+    """Читает `.env` (если `env` не передан), валидирует цель и создаёт Engine.
 
     Args:
-        dotenv_path: путь к файлу `.env` (`override=False` сохраняет приоритет
-            уже заданных переменных окружения из Docker или shell).
+        dotenv_path: путь к файлу `.env` (читается через `dotenv_values` без
+            мутации `os.environ`; приоритет у уже заданных переменных из Docker
+            или shell).
         env: явный словарь окружения для изолированных проверок (или `None` для
-            загрузки `.env` и чтения `os.environ`).
+            чтения `.env` поверх `os.environ`).
 
     Returns:
         Проверенный SQLAlchemy `Engine`, подключённый к тестовой схеме MySQL.
@@ -351,12 +352,15 @@ def create_guarded_test_engine(
     """
     __tracebackhide__ = True
     if env is None:
-        # override=False сохраняет приоритет переменных окружения (--env-file в
-        # Docker или явный export в shell), но подтягивает MVP_DB_URL_PRODUCTION
-        # из локального .env для сверки, если пользователь переопределил только
-        # MVP_DB_URL_TEST.
-        load_dotenv(dotenv_path=dotenv_path, override=False)
-        environ: Mapping[str, str] = os.environ
+        # Читаем .env в локальный словарь без мутации os.environ, чтобы
+        # MVP_DB_URL_PRODUCTION из .env не утекала в окружение тестового процесса
+        # (включая контейнер server-test без MVP_DB_URL_PRODUCTION).
+        file_env = {
+            key: val
+            for key, val in dotenv_values(dotenv_path=dotenv_path).items()
+            if val is not None
+        }
+        environ: Mapping[str, str] = {**file_env, **os.environ}
     else:
         environ = env
 
@@ -364,13 +368,20 @@ def create_guarded_test_engine(
     if not raw_test_url.strip():
         _fail_guard(f"{TEST_DB_ENV_VAR} is not set")
 
-    validate_test_db_url(raw_test_url, env=environ)
-    engine = create_engine(raw_test_url.strip())
+    cleaned_test_url = raw_test_url.strip()
+    validate_test_db_url(cleaned_test_url, env=environ)
+    engine = create_engine(cleaned_test_url)
     try:
         assert_safe_test_engine(engine, env=environ)
     except BaseException:
         engine.dispose()
         raise
+
+    # Для локального запуска pytest вне Docker без предварительного `export`
+    # прокидываем только проверенный MVP_DB_URL_TEST, если его ещё нет в os.environ.
+    if env is None and not os.environ.get(TEST_DB_ENV_VAR):
+        os.environ[TEST_DB_ENV_VAR] = cleaned_test_url
+
     return engine
 
 
