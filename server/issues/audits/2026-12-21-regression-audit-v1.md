@@ -103,7 +103,7 @@
 - **Аналогичные места:** проверены затронутые diff ADR (`0002`, `0010`, `0011`, `0021`, `0022`, `0023`, `0025`, `0026`, `0027`, `0029`, `0030`, `0031`) — иных противоречащих коду предписаний не выявлено (косметическое дополнение по `0021` покрывается в рамках `AUD-20261221-574fa5f-001`).
 - **Критерий устранения:** обновить раздел «Решение» и дату `updated` в [0028-articles-feed-filters-and-cursor-pagination.md](../../decisions/0028-articles-feed-filters-and-cursor-pagination.md) (явная дизъюнкция для range-скана MySQL 8.4 и коррелированный фильтр рейтинга без материализации при `sort_column="creation_date"`).
 - **Проверка от повторения:** правило `AGENTS.md` п. 8 (обязательный `grep` и синхронизация ADR при смене механизма, усилено в `0146`).
-- **Решение:** `BACKLOG` (обязательный P2; задача [0148](../0148-sync-adr-0028-feed-cursor.md)).
+- **Решение:** `BACKLOG` (обязательный P2; задача [0148](../done/0148-sync-adr-0028-feed-cursor.md)).
 
 ---
 
@@ -132,7 +132,7 @@
 
 1. **`AUD-20261221-574fa5f-001` (P2, без зависимостей, задача [0147](../done/0147-canonical-relation-types.md)):** привести `user_relations.relation_type` и `tag_relations.relation_type` к `utf8mb4_0900_bin`, перенести классификацию в `_get_relation_pair` в SQL, добавить MySQL-тесты по образцу `0133` и обновить ADR `0021`.
    - *AC:* MySQL отклоняет неканонические значения регистра/диакритики/пробелов в обеих таблицах; на унаследованной CI-схеме одиночные, парные чтения и `feed_get` (`include_nonsub=True/False`) возвращают одинаковый результат.
-2. **`AUD-20261221-574fa5f-002` (P2, без зависимостей, задача [0148](../0148-sync-adr-0028-feed-cursor.md)):** актуализировать [0028-articles-feed-filters-and-cursor-pagination.md](../../decisions/0028-articles-feed-filters-and-cursor-pagination.md) под реализацию `0128` (дизъюнктивный предикат курсора и отсутствие `rated_articles` при `sort_column="creation_date"`).
+2. **`AUD-20261221-574fa5f-002` (P2, без зависимостей, задача [0148](../done/0148-sync-adr-0028-feed-cursor.md)):** актуализировать [0028-articles-feed-filters-and-cursor-pagination.md](../../decisions/0028-articles-feed-filters-and-cursor-pagination.md) под реализацию `0128` (дизъюнктивный предикат курсора и отсутствие `rated_articles` при `sort_column="creation_date"`).
    - *AC:* текст ADR `0028` соответствует `src/db/article_feed.py`, не упоминает кортежный keyset-предикат как действующую реализацию.
 
 ---

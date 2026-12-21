@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, articles, feeds]
 files: [server/src/api/routes/articles.py, server/src/api/schemas/articles.py, server/src/api/validation.py, server/src/backend.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/config.py, server/openapi.json]
 date: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-21
 superseded_by:
 supersedes:
 ---
@@ -15,7 +15,7 @@ supersedes:
 # 0028. Расцепление фильтров, доступ гостя к `include_nonsub` и cursor-пагинация `GET /articles`
 
 ## Правило для агента
-В `GET /articles` всегда применяй `lower_date`/`upper_date` (к `articles.creation_date`, до вычисления рейтинга при `sort_column="rating"`) и `lower_rating`/`upper_rating` независимо от `sort_column` с включительными границами (`>=`/`<=`) и ошибкой `422` при `lower > upper`. При `include_nonsub=false` требуй валидный access-токен (`401 /errors/invalid-token` для гостя). Пагинацию ленты веди через keyset/cursor (`limit` 1..50, по умолчанию 20; `cursor`) с ответом `{articles, next_cursor, has_more}` без `OFFSET` и без словаря `pages`.
+В `GET /articles` всегда применяй `lower_date`/`upper_date` (к `articles.creation_date`, до вычисления рейтинга при `sort_column="rating"`) и `lower_rating`/`upper_rating` независимо от `sort_column` с включительными границами (`>=`/`<=`) и ошибкой `422` при `lower > upper`. При `include_nonsub=false` требуй валидный access-токен (`401 /errors/invalid-token` для гостя). Пагинацию ленты веди через дизъюнктивный keyset/cursor (`limit` 1..50, по умолчанию 20; `cursor`) с ответом `{articles, next_cursor, has_more}` без `OFFSET`, без словаря `pages` и без производной таблицы `rated_articles` при `sort_column="creation_date"`.
 
 ## Контекст
 В исходном контракте `GET /articles` накопилось три концептуальных дефекта (задача `0083`):
@@ -25,8 +25,8 @@ supersedes:
 
 ## Решение
 1. **Расцепление фильтров и включительные границы:**
-   - `lower_date` и `upper_date` применяются к `articles.creation_date` при любом `sort_column` (`creation_date >= lower_date`, `creation_date <= upper_date`). При `sort_column="rating"` фильтр дат применяется **до** подзапроса расчёта рейтинга, чтобы сузить выборку через индекс `ix_articles_is_deleted_creation_date_id`.
-   - `lower_rating` и `upper_rating` применяются к рейтингу при любом `sort_column` (`rating >= lower_rating`, `rating <= upper_rating`). При `sort_column="creation_date"` подзапрос расчёта рейтинга строится только если задан хотя бы один из `lower_rating`/`upper_rating`.
+   - `lower_date` и `upper_date` применяются к `articles.creation_date` при любом `sort_column` (`creation_date >= lower_date`, `creation_date <= upper_date`). При `sort_column="rating"` фильтр дат применяется **до** производной таблицы расчёта рейтинга (`rated_articles`), чтобы сузить выборку через индекс `ix_articles_is_deleted_creation_date_id`.
+   - `lower_rating` и `upper_rating` применяются к рейтингу при любом `sort_column` (`rating >= lower_rating`, `rating <= upper_rating`). При `sort_column="rating"` рейтинг вычисляется один раз на отфильтрованную строку в производной таблице `rated_articles`, после чего применяются границы рейтинга и курсор. При `sort_column="creation_date"` производная таблица `rated_articles` не строится: если задан хотя бы один из `lower_rating`/`upper_rating`, границы применяются напрямую в `WHERE` через коррелированный скалярный подзапрос (`rating_expression()`: `BETWEEN` при обеих границах для сохранения одного подзапроса либо `>=`/`<=` при одной границе), что сохраняет обход по `ix_articles_is_deleted_creation_date_id` с позиции курсора без материализации и `Using filesort`.
    - Инвертированные диапазоны (`lower_date > upper_date` или `lower_rating > upper_rating`) отклоняются на уровне валидации query-схемы с `422 /errors/validation`.
 2. **Доступ к `include_nonsub=false`:**
    - При `include_nonsub=false` эндпоинт `GET /articles` использует `require_auth`: запрос без валидного access-токена получает `401 /errors/invalid-token`.
@@ -35,7 +35,7 @@ supersedes:
    - Параметр `indexes` и настройка `config.articles_per_page` удаляются.
    - В `ArticlesGetQuery` добавляются `limit: int = 20` (`1 <= limit <= 50`) и `cursor: str | None = None` (`max_length=256`).
    - `cursor` — opaque base64url-строка, кодирующая JSON `{"s": sort_column, "d": sort_direction, "v": sort_value, "id": article_id}`. Некорректный формат или несовпадение `s`/`d` с параметрами текущего запроса отклоняются с `422 /errors/validation` по `/cursor`.
-   - SQL-запрос применяет keyset-условие `(order_expr, id_expr) < (v, id)` (для `descending`) или `(order_expr, id_expr) > (v, id)` (для `ascending`) и читает `LIMIT limit + 1` строк для вычисления `has_more` и `next_cursor`.
+   - SQL-запрос применяет keyset-условие в явной дизъюнктивной форме: `order_expr < v OR (order_expr = v AND id_expr < id)` (для `descending`) и `order_expr > v OR (order_expr = v AND id_expr > id)` (для `ascending`), затем сортирует по `order_expr` и вторичному ключу `id_expr` в том же направлении и читает `LIMIT limit + 1` строк для вычисления `has_more` и `next_cursor`. Явная дизъюнкция обязательна для MySQL 8.4: кортежное сравнение в паре с `is_deleted = FALSE` не сворачивается оптимизатором в range-скан (план остаётся `type=ref`, `key_len=1` с перебором пройденного префикса), тогда как дизъюнкция переводит план в `type=range` (`key_len=13`) по составному индексу `ix_articles_is_deleted_creation_date_id`.
    - Ответ `200 OK` (`ArticlesFeedResponse`): `{"articles": [...], "next_cursor": str | None, "has_more": bool}`. Если `has_more == False`, `next_cursor` равен `None`.
 
 ## Почему
