@@ -46,11 +46,28 @@ register_contract(
 def api_comments_like_put(comment_id: int) -> ResponseReturnValue:
     """Ставит лайк авторизованного пользователя на комментарий.
 
-    Args:
-        comment_id: id комментария.
+    Принимает:
+        - comment_id (int, в пути) — id комментария.
 
-    Returns:
+        Заголовок Authorization: Bearer <access_token> (обязательно) —
+        определяет, кто ставит лайк.
+
+    Отдает:
         204 без тела.
+
+    Ошибки:
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
+        - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
+          токен не найден или истёк.
+        - 403 /errors/forbidden — если вызывающий является автором комментария.
+        - 404 /errors/not-found — если комментария не существует или он удалён
+          (либо удалена его статья).
+
+    Контракт:
+        Идемпотентен: повторный вызов ничего не меняет и тоже отдаёт 204.
+        Существующий дизлайк этого же пользователя снимается автоматически
+        (лайк и дизлайк взаимоисключающие).
     """
     error = require_no_params()
     if error:
@@ -77,11 +94,26 @@ def api_comments_like_put(comment_id: int) -> ResponseReturnValue:
 def api_comments_like_delete(comment_id: int) -> ResponseReturnValue:
     """Снимает лайк авторизованного пользователя с комментария.
 
-    Args:
-        comment_id: id комментария.
+    Принимает:
+        - comment_id (int, в пути) — id комментария.
 
-    Returns:
+        Заголовок Authorization: Bearer <access_token> (обязательно) —
+        определяет, чей лайк снимается.
+
+    Отдает:
         204 без тела.
+
+    Ошибки:
+        - 422 /errors/validation — если переданы лишние query-параметры или тело
+          запроса.
+        - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
+          токен не найден или истёк.
+        - 404 /errors/not-found — если комментария не существует или он удалён
+          (либо удалена его статья).
+
+    Контракт:
+        Идемпотентен: если лайка нет, это не ошибка, ответ тоже 204.
+        Снятие лайка не затрагивает дизлайк, если он стоит.
     """
     error = require_no_params()
     if error:
