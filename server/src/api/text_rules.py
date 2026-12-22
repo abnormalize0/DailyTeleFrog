@@ -11,12 +11,26 @@ import math
 import unicodedata
 
 from flask import request
+from pydantic_core import SchemaValidator, ValidationError, core_schema
 
 # Максимальная глубина вложенности JSON-структур (dict/list) на входе API.
 # 64 уровней с запасом хватает для любых блоков редактора статей, но при этом
 # гарантированно ниже лимитов рекурсии `pydantic_core` (~128–255) и `json.dumps`
 # в Python, поэтому принятый JSON безопасно сериализуется в БД и при отдаче.
 MAX_JSON_DEPTH = 64
+
+# Rust-валидатор синтаксиса JSON-объекта без аллокации Python-дерева:
+# `extra_behavior="ignore"` заставляет `pydantic_core` (`jiter`) проверять
+# верхнеуровневый `{...}` и синтаксис всех вложенных значений на стороне Rust
+# с ~0 байт на Python-куче (без `json.loads` и рекурсивного `JsonValue`).
+_JSON_OBJECT_VALIDATOR = SchemaValidator(
+    core_schema.typed_dict_schema({}, extra_behavior="ignore"),
+)
+
+# Размер чанка при кодировании больших строк в UTF-8: у UCS-2 строк (кириллица)
+# одиночный `str.encode("utf-8")` в CPython резервирует временный буфер 3× длины
+# строки; чанкование по 256 КБ удерживает пиковую память на уровне ~2× UTF-8.
+_UTF8_ENCODE_CHUNK_CHARS = 262_144
 
 _BLANK_CATEGORIES = {"Zs", "Zl", "Zp", "Cc", "Cf"}
 _INVISIBLE_CHARS = (
@@ -105,6 +119,97 @@ def serialize_valid_json(value: object) -> tuple[str, int] | None:
     except (UnicodeEncodeError, ValueError, RecursionError):
         return None
     return serialized, len(encoded)
+
+
+def _encode_utf8_chunked(text: str) -> bytes:
+    """Кодирует строку в UTF-8 без пикового 3× буфера CPython для UCS-2 строк."""
+    if len(text) <= _UTF8_ENCODE_CHUNK_CHARS:
+        return text.encode("utf-8")
+    return b"".join(
+        text[offset : offset + _UTF8_ENCODE_CHUNK_CHARS].encode("utf-8")
+        for offset in range(0, len(text), _UTF8_ENCODE_CHUNK_CHARS)
+    )
+
+
+def _count_unescaped_quotes(data: bytes, start: int, end: int) -> int:
+    """Считает количество неэкранированных кавычек `"` в срезе `data[start:end]`."""
+    quotes = data.count(b'"', start, end)
+    escaped = 0
+    esc_start = start
+    while (esc := data.find(b'\\"', esc_start, end)) != -1:
+        # Кавычка экранирована тогда и только тогда, когда перед ней идёт
+        # нечётное число подряд идущих обратных слэшей (в т.ч. на границе среза).
+        backslashes = 1
+        idx = esc - 1
+        while idx >= 0 and data[idx] == 92:
+            backslashes += 1
+            idx -= 1
+        if backslashes % 2 == 1:
+            escaped += 1
+        esc_start = esc + 2
+    return quotes - escaped
+
+
+def _has_bare_non_finite_token(data: bytes) -> bool:
+    """Проверяет наличие голых `NaN`/`Infinity` вне JSON-строк в валидном JSON.
+
+    `pydantic_core` при пропуске лишних ключей (`extra_behavior="ignore"`)
+    допускает токены `NaN`/`Infinity` в пропущенных значениях, поэтому делаем
+    дополнительный O(1)-по-памяти скан подстрок и проверяем чётность
+    неэкранированных кавычек только при их наличии.
+    """
+    positions: list[int] = []
+    for token in (b"NaN", b"Infinity"):
+        start = 0
+        while (pos := data.find(token, start)) != -1:
+            positions.append(pos)
+            start = pos + len(token)
+    if not positions:
+        return False
+    positions.sort()
+    in_string = False
+    cursor = 0
+    for pos in positions:
+        if _count_unescaped_quotes(data, cursor, pos) % 2 == 1:
+            in_string = not in_string
+        if not in_string:
+            return True
+        cursor = pos
+    return False
+
+
+def validate_raw_json_object_bytes(raw: object, *, field_name: str) -> bytes:
+    """Проверяет сырую JSON-строку из БД как валидный JSON-объект (RFC 8259)
+    и возвращает её UTF-8 байты без построения Python-дерева (`json.loads`).
+
+    Используется на горячих путях чтения статей (`GET /articles/{id}`,
+    `GET /articles`), чтобы гарантированно не отдавать клиенту синтаксически
+    битый HTTP JSON при повреждении данных в БД, но при этом не тратить CPU и
+    память на десериализацию и повторную сериализацию многомегабайтного `body`
+    или пакета `preview_content`.
+
+    Args:
+        raw: сырая строка JSON из БД (`SerializedJson`).
+        field_name: имя поля для диагностического сообщения исключения.
+
+    Returns:
+        Валидные UTF-8 байты JSON-объекта, готовые к прямой вставке в HTTP-ответ.
+
+    Raises:
+        TypeError: если значение не является строкой.
+        ValueError: если строка не является корректным JSON-объектом по RFC 8259
+            (включая `NaN`/`Infinity`, не-объекты, обрезанный JSON или суррогаты).
+    """
+    if not isinstance(raw, str):
+        raise TypeError(f"{field_name} must be a serialized JSON string")
+    encoded = _encode_utf8_chunked(raw)
+    try:
+        _JSON_OBJECT_VALIDATOR.validate_json(encoded)
+    except ValidationError as exc:
+        raise ValueError(f"{field_name} must be a valid JSON object") from exc
+    if _has_bare_non_finite_token(encoded):
+        raise ValueError(f"{field_name} must not contain NaN or Infinity")
+    return encoded
 
 
 def is_valid_text(value: object) -> bool:

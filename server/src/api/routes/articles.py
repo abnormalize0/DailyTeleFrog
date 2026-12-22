@@ -3,6 +3,10 @@
 (POST) и лента статей с превью (GET).
 """
 
+from collections.abc import Mapping
+import json
+
+from flask import Response
 from flask.typing import ResponseReturnValue
 
 from ..decorators import log_request, safe_api
@@ -24,6 +28,7 @@ from ..shared import (
     problem_response,
     require_auth,
 )
+from ..text_rules import validate_raw_json_object_bytes
 
 register_contract(
     RouteContract(
@@ -132,6 +137,72 @@ def api_articles_post() -> ResponseReturnValue:
             mode="json"
         )
         return response_body, 201, {"Location": f"/articles/{article_id}"}
+
+
+def _build_feed_response(feed: Mapping[str, object]) -> Response:
+    """Валидирует метаданные ленты через `ArticlesFeedResponse` и собирает JSON
+    без повторной десериализации/сериализации `preview_content`.
+
+    Каждый `preview_content` проверяется как синтаксически валидный JSON-объект
+    (RFC 8259) без построения Python-дерева и встраивается в итоговый ответ
+    готовыми UTF-8 байтами, тогда как все остальные поля элементов и пагинации
+    проходят строгую Pydantic-валидацию (`extra="forbid"`).
+
+    Args:
+        feed: словарь ленты из `backend.feed_get(..., raw_json=True)`.
+
+    Returns:
+        HTTP-ответ `200 application/json`.
+    """
+    raw_articles = feed.get("articles")
+    if not isinstance(raw_articles, list):
+        raise TypeError("Feed articles must be a list")
+
+    preview_chunks: list[bytes] = []
+    meta_articles: list[dict[str, object]] = []
+    for item in raw_articles:
+        if not isinstance(item, dict):
+            raise TypeError("Feed article item must be a dict")
+        preview_chunks.append(
+            validate_raw_json_object_bytes(
+                item.get("preview_content"), field_name="preview_content"
+            )
+        )
+        meta_articles.append({**item, "preview_content": {}})
+
+    validated = ArticlesFeedResponse.model_validate(
+        {**feed, "articles": meta_articles}
+    ).model_dump(mode="json")
+
+    chunks: list[bytes] = [b'{"articles":[']
+    for idx, (article_meta, preview_bytes) in enumerate(
+        zip(validated["articles"], preview_chunks, strict=True)
+    ):
+        if idx > 0:
+            chunks.append(b",")
+        article_meta.pop("preview_content")
+        item_head = json.dumps(article_meta, ensure_ascii=False, allow_nan=False)[
+            :-1
+        ].encode("utf-8")
+        chunks.append(item_head)
+        chunks.append(b',"preview_content":')
+        chunks.append(preview_bytes)
+        chunks.append(b"}")
+
+    tail = json.dumps(
+        {
+            "next_cursor": validated["next_cursor"],
+            "has_more": validated["has_more"],
+        },
+        ensure_ascii=False,
+        allow_nan=False,
+    )[1:].encode("utf-8")
+    chunks.append(b"],")
+    chunks.append(tail)
+
+    response = Response(chunks, status=200, content_type="application/json")
+    response.content_length = sum(len(chunk) for chunk in chunks)
+    return response
 
 
 @app.route("/articles", methods=["GET"])
@@ -251,6 +322,7 @@ def api_articles_get() -> ResponseReturnValue:
             upper_date=query.upper_date,
             lower_rating=query.lower_rating,
             upper_rating=query.upper_rating,
+            raw_json=True,
         )
         if status.is_error:
             session.rollback()
@@ -259,5 +331,4 @@ def api_articles_get() -> ResponseReturnValue:
             raise RuntimeError("Unreachable")
 
         session.commit()
-        response_model = ArticlesFeedResponse.model_validate(feed)
-        return response_model.model_dump(mode="json")
+        return _build_feed_response(feed)

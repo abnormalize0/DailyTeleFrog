@@ -3,6 +3,7 @@
 о статье (GET) и её удаление автором (DELETE).
 """
 
+from collections.abc import Mapping
 import json
 
 from flask import Response
@@ -22,6 +23,7 @@ from ..shared import (
     require_auth,
     require_no_params,
 )
+from ..text_rules import validate_raw_json_object_bytes
 
 register_contract(
     RouteContract(
@@ -109,6 +111,51 @@ def _dump_comment_tree_json(raw_roots: object) -> str:
     return "".join(parts)
 
 
+def _build_article_item_response(article: Mapping[str, object]) -> Response:
+    """Валидирует метаданные статьи через `ArticleItemResponse` и собирает JSON
+    без повторной десериализации/сериализации `body` и `preview`.
+
+    Сырые `body` и `preview` проверяются как синтаксически валидные JSON-объекты
+    (RFC 8259) без построения Python-дерева и встраиваются в HTTP-ответ готовыми
+    UTF-8 чанками без дополнительного копирования многомегабайтного `body`.
+
+    Args:
+        article: словарь данных статьи из `backend.get_article(..., raw_json=True)`.
+
+    Returns:
+        HTTP-ответ `200 application/json`.
+    """
+    body_bytes = validate_raw_json_object_bytes(article.get("body"), field_name="body")
+    preview_bytes = validate_raw_json_object_bytes(
+        article.get("preview"), field_name="preview"
+    )
+    response_body = ArticleItemResponse.model_validate(
+        {"article": {**article, "body": {}, "preview": {}, "comments": []}}
+    ).model_dump(mode="json", exclude_unset=True)
+    article_body = response_body["article"]
+    article_body.pop("body")
+    article_body.pop("preview")
+    article_body.pop("comments")
+    comments_bytes = _dump_comment_tree_json(article["comments"]).encode("utf-8")
+    article_head = json.dumps(article_body, ensure_ascii=False, allow_nan=False)[
+        :-1
+    ].encode("utf-8")
+    chunks = [
+        b'{"article":',
+        article_head,
+        b',"body":',
+        body_bytes,
+        b',"preview":',
+        preview_bytes,
+        b',"comments":',
+        comments_bytes,
+        b"}}",
+    ]
+    response = Response(chunks, status=200, content_type="application/json")
+    response.content_length = sum(len(chunk) for chunk in chunks)
+    return response
+
+
 @app.route("/articles/<int:article_id>", methods=["GET"])
 @log_request
 @log.timer(config.log_server_api)
@@ -166,7 +213,9 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
         username, auth_error = optional_auth(session)
         if auth_error:
             return auth_error
-        status, article = backend.get_article(session, article_id, username)
+        status, article = backend.get_article(
+            session, article_id, username, raw_json=True
+        )
         if status.is_error:
             session.rollback()
             return problem_response(status)
@@ -174,17 +223,7 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             raise RuntimeError("Unreachable")
 
         session.commit()
-        response_body = ArticleItemResponse.model_validate(
-            {"article": {**article, "comments": []}}
-        ).model_dump(mode="json", exclude_unset=True)
-        article_body = response_body["article"]
-        article_body.pop("comments")
-        comments_json = _dump_comment_tree_json(article["comments"])
-        article_head = json.dumps(article_body, ensure_ascii=False, allow_nan=False)[
-            :-1
-        ]
-        payload_json = f'{{"article":{article_head},"comments":{comments_json}}}}}'
-        return Response(payload_json, status=200, content_type="application/json")
+        return _build_article_item_response(article)
 
 
 @app.route("/articles/<int:article_id>", methods=["DELETE"])

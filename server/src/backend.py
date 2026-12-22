@@ -97,7 +97,13 @@ def _pair_accessors(
     }
 
 
-def get_article(session: Session, article_id: int, username: str | None) -> _StatusDict:
+def get_article(
+    session: Session,
+    article_id: int,
+    username: str | None,
+    *,
+    raw_json: bool = False,
+) -> _StatusDict:
     """Собирает полную информацию о статье для страницы статьи.
 
     Args:
@@ -105,6 +111,9 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
         article_id: id статьи.
         username: пользователь, от чьего имени просматривается статья
             (используется для is_liked/is_disliked).
+        raw_json: если `True`, возвращает поля `body` и `preview` как сырые
+            строки `SerializedJson` без `json.loads` (для прямой вставки в
+            HTTP-ответ без повторной пересериализации).
 
     Returns:
         Кортеж (`Status`, dict): OK и данные статьи, либо ERROR и `None`.
@@ -144,14 +153,21 @@ def get_article(session: Session, article_id: int, username: str | None) -> _Sta
         if isinstance(answers_list, list):
             stack.extend(answers_list)
 
+    body_value: object = (
+        article.SerializedJson(article_info.body)
+        if raw_json
+        else json.loads(article_info.body)
+    )
     data: dict[str, object] = {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
-        "body": json.loads(article_info.body),
+        "body": body_value,
     }
     accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
-        "preview": lambda: article.preview(session, article_id, check_exists=False),
+        "preview": lambda: article.preview(
+            session, article_id, check_exists=False, raw_json=raw_json
+        ),
         "likes": lambda: (request_status.Status.ok(), likes_val),
         "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
         "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
@@ -661,6 +677,7 @@ def feed_get(
     upper_date: int | None = None,
     lower_rating: int | None = None,
     upper_rating: int | None = None,
+    raw_json: bool = False,
 ) -> _StatusDict:
     """Собирает порцию ленты статей с keyset/cursor-пагинацией и пакетной загрузкой
     превью.
@@ -679,6 +696,8 @@ def feed_get(
         upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
         lower_rating: нижняя включительная граница `rating` или `None`.
         upper_rating: верхняя включительная граница `rating` или `None`.
+        raw_json: если `True`, оставляет `preview_content` в элементах ленты в
+            виде `SerializedJson` без `json.loads` для прямой вставки в HTTP-ответ.
 
     Returns:
         Кортеж (`Status`, dict) — OK и словарь
@@ -700,7 +719,9 @@ def feed_get(
         upper_rating=upper_rating,
     )
 
-    previews_by_id = article.previews_by_ids(session, article_ids, username)
+    previews_by_id = article.previews_by_ids(
+        session, article_ids, username, raw_json=raw_json
+    )
     # Статьи, мягко удалённые под READ COMMITTED между выборкой ID и пакетной
     # загрузкой превью, отсутствуют в previews_by_id и пропускаются без 404.
     articles = [

@@ -520,17 +520,23 @@ def get(
 
 
 def preview(
-    session: Session, article_id: int, *, check_exists: bool = True
-) -> tuple[request_status.Status, dict[str, object] | None]:
+    session: Session,
+    article_id: int,
+    *,
+    check_exists: bool = True,
+    raw_json: bool = False,
+) -> tuple[request_status.Status, dict[str, object] | SerializedJson | None]:
     """Возвращает содержимое предпоказа статьи.
 
     Args:
         session: сессия SQLAlchemy.
         article_id: id статьи.
         check_exists: проверять ли существование статьи.
+        raw_json: если `True`, возвращает сырую строку `SerializedJson` из БД
+            без `json.loads` для прямой вставки в HTTP-ответ.
 
     Returns:
-        Кортеж (`Status`, dict):
+        Кортеж (`Status`, dict | SerializedJson):
             - OK и содержимое предпоказа — если статья найдена.
             - NotFound и `None` — если статья не найдена.
     """
@@ -543,6 +549,8 @@ def preview(
     )
     if preview_raw is None:
         return request_status.not_found("article with id", article_id), None
+    if raw_json:
+        return request_status.Status.ok(), SerializedJson(preview_raw)
     if not isinstance(loaded := json.loads(preview_raw), dict):
         raise TypeError("Article preview must be a JSON object")
     return request_status.Status.ok(), loaded
@@ -860,7 +868,11 @@ def feed_get(
 
 
 def previews_by_ids(
-    session: Session, article_ids: Sequence[int], username: str | None
+    session: Session,
+    article_ids: Sequence[int],
+    username: str | None,
+    *,
+    raw_json: bool = False,
 ) -> dict[int, dict[str, object]]:
     """Загружает превью статей пакетом за константное число SQL-запросов O(1).
 
@@ -874,6 +886,8 @@ def previews_by_ids(
         article_ids: список id статей.
         username: пользователь, от чьего имени просматриваются превью
             (для `is_liked`/`is_disliked`), либо `None` для гостя.
+        raw_json: если `True`, оставляет `preview_content` в виде сырой строки
+            `SerializedJson` без `json.loads` для прямой вставки в HTTP-ответ.
 
     Returns:
         Словарь `{article_id: preview_dict}` только для существующих
@@ -983,8 +997,14 @@ def previews_by_ids(
     result: dict[int, dict[str, object]] = {}
     for row in article_rows:
         art_id = int(row.id)
-        if not isinstance(loaded_preview := json.loads(row.preview_content), dict):
-            raise TypeError("Article preview must be a JSON object")
+        preview_content: object
+        if raw_json:
+            preview_content = SerializedJson(row.preview_content)
+        else:
+            loaded_preview = json.loads(row.preview_content)
+            if not isinstance(loaded_preview, dict):
+                raise TypeError("Article preview must be a JSON object")
+            preview_content = loaded_preview
         author_preview = user.author_preview(
             username=str(row.username),
             nickname=row.nickname,
@@ -999,7 +1019,7 @@ def previews_by_ids(
             "title": row.title,
             "creation_date": row.creation_date,
             "author_preview": author_preview,
-            "preview_content": loaded_preview,
+            "preview_content": preview_content,
             "likes": likes_val,
             "dislikes": dislikes_val,
             "rating": likes_val - dislikes_val,
