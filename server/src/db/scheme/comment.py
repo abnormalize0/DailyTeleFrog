@@ -34,9 +34,10 @@ class Comment(Base):
     # FK на users.username — у комментария всегда есть автор, обязательное
     # поле. ondelete не задан (по умолчанию RESTRICT) — та же причина, что и у
     # Article.author_username: аккаунт удаляется мягко, строка users остаётся.
-    author_username: Mapped[str] = mapped_column(
-        ForeignKey("users.username"), index=True
-    )
+    # Отдельный index=True не нужен: author_username — лидирующая колонка
+    # составного индекса ix_comments_author_username_is_deleted_article_id,
+    # которым InnoDB покрывает и внешний ключ, и расчёт рейтинга комментариев.
+    author_username: Mapped[str] = mapped_column(ForeignKey("users.username"))
 
     # Текст комментария ограничен 2048 символами (кодовыми точками Unicode)
     # на уровне колонки и API-схемы (см.
@@ -83,5 +84,18 @@ class Comment(Base):
             "article_id",
             "creation_date",
             "id",
+        ),
+        # Покрывает подзапрос комментариев в `user.get_rating`
+        # (`WHERE author_username = ? AND is_deleted = FALSE` + JOIN по
+        # `article_id` и `id`) планом `Using index` с `ref=const,const` без
+        # обращений к clustered index (InnoDB автоматически дописывает PK `id`
+        # в хвост вторичного индекса), а ведущей колонкой `author_username`
+        # обслуживает FK на users.username (см.
+        # decisions/0002-db-write-pattern-and-indexes.md).
+        Index(
+            "ix_comments_author_username_is_deleted_article_id",
+            "author_username",
+            "is_deleted",
+            "article_id",
         ),
     )

@@ -860,8 +860,9 @@ def get_rating(
     # и получаем оба значения на одном MVCC-снимке даже под READ COMMITTED
     # (см. decisions/0002, 0005, 0026).
     # `== false()`, а не `.is_(False)`: в MySQL 8 `IS false` не позволяет
-    # использовать вторую колонку составного индекса
-    # `ix_articles_author_username_is_deleted_creation_date_id` для ref-поиска.
+    # использовать вторую колонку составных индексов
+    # `ix_articles_author_username_is_deleted_creation_date_id` и
+    # `ix_comments_author_username_is_deleted_article_id` для ref-поиска.
     article_rating = (
         select(
             func.count(
