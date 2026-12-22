@@ -50,8 +50,8 @@ class Article(Base):
     # строка users остаётся, а статьи автора продолжают отображаться (см.
     # decisions/0005-soft-delete.md). Отдельный index=True не нужен:
     # author_username — лидирующая колонка составного индекса
-    # ix_articles_author_username_is_deleted, которым InnoDB покрывает и FK, и
-    # выборки статей автора.
+    # ix_articles_author_username_is_deleted_creation_date_id, которым InnoDB
+    # покрывает и FK, и выборки ленты автора, и расчёт рейтинга.
     author_username: Mapped[str] = mapped_column(ForeignKey("users.username"))
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): удалённая статья не видна
@@ -71,12 +71,17 @@ class Article(Base):
             "creation_date",
             "id",
         ),
-        # Покрывает подсчёт рейтинга автора (`user.get_rating`: `WHERE
-        # author_username = ? AND is_deleted = FALSE`), фильтры по автору и FK
-        # на users.username (см. decisions/0002-db-write-pattern-and-indexes.md).
+        # Покрывает ленту одного автора (`article.feed_get` с
+        # `include_authors=[single]`: `WHERE author_username = ? AND
+        # is_deleted = FALSE ORDER BY creation_date, id` и курсорный range-скан)
+        # без `Using filesort`, а ведущим префиксом `(author_username,
+        # is_deleted)` — покрывающий план `Using index` в `user.get_rating` и
+        # FK на users.username (см. decisions/0002-db-write-pattern-and-indexes.md).
         Index(
-            "ix_articles_author_username_is_deleted",
+            "ix_articles_author_username_is_deleted_creation_date_id",
             "author_username",
             "is_deleted",
+            "creation_date",
+            "id",
         ),
     )

@@ -108,9 +108,13 @@ def test_composite_indexes_exist_in_mysql(db_engine: Engine) -> None:
         "creation_date",
         "id",
     )
-    assert article_indexes.get("ix_articles_author_username_is_deleted") == (
+    assert article_indexes.get(
+        "ix_articles_author_username_is_deleted_creation_date_id"
+    ) == (
         "author_username",
         "is_deleted",
+        "creation_date",
+        "id",
     )
     assert ("author_username",) not in article_indexes.values()
     assert ("creation_date",) not in article_indexes.values()
@@ -164,7 +168,8 @@ def test_explain_uses_composite_indexes(
             )
         )
     # Наполняем таблицу реакций статей, чтобы при JOIN в `user.get_rating`
-    # оптимизатор начинал с `articles` по `ix_articles_author_username_is_deleted`,
+    # оптимизатор начинал с `articles` по
+    # `ix_articles_author_username_is_deleted_creation_date_id`,
     # а не с пустой таблицы `article_reactions`.
     for i, art in enumerate(articles):
         session.add(
@@ -271,12 +276,13 @@ def test_explain_uses_composite_indexes(
         row
         for row in rating_rows
         if row["table"] == "articles"
-        and row["key"] == "ix_articles_author_username_is_deleted"
+        and row["key"] == "ix_articles_author_username_is_deleted_creation_date_id"
     ]
     assert len(article_index_rows) == 1
     for row in article_index_rows:
         assert row["type"] == "ref"
         assert row["ref"] == "const,const"
+        assert "Using index" in str(row["Extra"] or "")
 
 
 def test_is_deleted_server_default_allows_raw_sql_insert(session: Session) -> None:

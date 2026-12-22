@@ -6,6 +6,8 @@
 
 import base64
 from collections.abc import Callable
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import json
 import re
 from typing import cast
@@ -13,10 +15,13 @@ from typing import cast
 import pytest
 from sqlalchemy import event, false, insert, text
 from sqlalchemy.dialects import mysql
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.query import RowReturningQuery
 
 from src.db import article, article_feed, scheme
+from src.db import user
 from src.db.scheme.base import ReactionType
 
 
@@ -582,3 +587,270 @@ def test_feed_cursor_stability_with_duplicate_dates_and_boundary_filters(
     assert batch == []
     assert next_cursor is None
     assert has_more is False
+
+
+_SqlParams = Sequence[object] | Mapping[str, object] | None
+
+
+@contextmanager
+def _capture_feed_sql(session: Session) -> Iterator[list[tuple[str, _SqlParams]]]:
+    """Перехватывает SQL и параметры реальных запросов `article.feed_get`."""
+    captured: list[tuple[str, _SqlParams]] = []
+
+    def _before_cursor_execute(
+        _conn: Connection,
+        _cursor: DBAPICursor,
+        statement: str,
+        parameters: _SqlParams,
+        _context: ExecutionContext | None,
+        _executemany: bool,
+    ) -> None:
+        captured.append((statement, parameters))
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", _before_cursor_execute)
+    try:
+        yield captured
+    finally:
+        event.remove(bind, "before_cursor_execute", _before_cursor_execute)
+
+
+def _explain_sql_rows(
+    session: Session, statement: str, parameters: _SqlParams
+) -> list[dict[str, object]]:
+    """Выполняет `EXPLAIN` для перехваченного параметризованного SQL-запроса."""
+    raw_conn = session.connection().connection
+    cursor = raw_conn.cursor()
+    try:
+        cursor.execute(f"EXPLAIN {statement}", parameters)
+        assert cursor.description is not None
+        columns = [str(col[0]) for col in cursor.description]
+        rows = cursor.fetchall()
+        assert rows
+        return [dict(zip(columns, row, strict=True)) for row in rows]
+    finally:
+        cursor.close()
+
+
+def _explain_analyze_sql(
+    session: Session, statement: str, parameters: _SqlParams
+) -> str:
+    """Выполняет `EXPLAIN ANALYZE` для перехваченного параметризованного SQL-запроса."""
+    raw_conn = session.connection().connection
+    cursor = raw_conn.cursor()
+    try:
+        cursor.execute(f"EXPLAIN ANALYZE {statement}", parameters)
+        row = cursor.fetchone()
+        assert row is not None
+        return str(row[0])
+    finally:
+        cursor.close()
+
+
+def _extract_index_actual_rows(explain_analyze: str, index_name: str) -> int:
+    """Извлекает число фактически прочитанных строк `articles` по индексу."""
+    match = re.search(
+        rf"on articles using {re.escape(index_name)}[^\n]*"
+        r"actual time=[^\n]*?rows=(\d+)",
+        explain_analyze,
+    )
+    assert match is not None, f"Unexpected EXPLAIN ANALYZE output:\n{explain_analyze}"
+    return int(match.group(1))
+
+
+def test_author_feed_uses_composite_index_without_filesort(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """Лента одного автора (`include_authors=[single]`) на 1-й и глубокой
+    курсорной страницах в обоих направлениях сортировки по `creation_date`
+    использует составной индекс
+    `ix_articles_author_username_is_deleted_creation_date_id` без
+    `Using filesort` и читает не более `limit + 1` строк.
+    """
+    for i in range(6):
+        add_user(f"author_{i}")
+
+    # 300 статей: 90 у `author_0` (75 активных + 15 удалённых) и 210 у прочих
+    # авторов. Часть дат совпадает, чтобы задействовать tie-breaker `id`.
+    rows_to_insert: list[dict[str, object]] = []
+    for i in range(90):
+        rows_to_insert.append(
+            {
+                "title": f"author_0_art_{i}",
+                "creation_date": 10_000 + (i // 2) * 10,
+                "body": "[]",
+                "article_preview": '{"text":"p","image":""}',
+                "author_username": "author_0",
+                "is_deleted": (i % 6 == 0),
+            }
+        )
+    for i in range(210):
+        rows_to_insert.append(
+            {
+                "title": f"other_art_{i}",
+                "creation_date": 10_000 + i * 5,
+                "body": "[]",
+                "article_preview": '{"text":"p","image":""}',
+                "author_username": f"author_{1 + (i % 5)}",
+                "is_deleted": (i % 7 == 0),
+            }
+        )
+    session.execute(insert(scheme.Article), rows_to_insert)
+    session.flush()
+
+    active_author0 = [
+        (int(row[0]), int(row[1]))
+        for row in session.query(scheme.Article.id, scheme.Article.creation_date)
+        .where(
+            scheme.Article.author_username == "author_0",
+            scheme.Article.is_deleted == false(),
+        )
+        .all()
+    ]
+    assert len(active_author0) == 75
+
+    index_name = "ix_articles_author_username_is_deleted_creation_date_id"
+    # author_username VARCHAR(32) utf8mb4 (2 + 32*4 = 130) + is_deleted TINYINT(1) (1).
+    prefix_key_len = 131
+    # Полный ключ: 131 + creation_date BIGINT (8) + id INT (4) = 143 байта.
+    full_key_len = 143
+    limit = 10
+
+    for direction in cast(
+        tuple[article_feed.SortDirection, ...], ("descending", "ascending")
+    ):
+        reverse = direction == "descending"
+        ordered = sorted(
+            active_author0, key=lambda item: (item[1], item[0]), reverse=reverse
+        )
+
+        # 1. Первая страница без курсора: ref/range-скан по индексу автора без filesort.
+        with _capture_feed_sql(session) as captured:
+            first_batch, first_cursor, first_has_more = article.feed_get(
+                session,
+                username=None,
+                limit=limit,
+                cursor=None,
+                include_nonsub=True,
+                sort_column="creation_date",
+                sort_direction=direction,
+                include={"authors": ["author_0"]},
+                exclude={},
+            )
+        assert first_batch == [aid for aid, _ in ordered[:limit]]
+        assert first_has_more is True
+        assert first_cursor is not None
+
+        first_queries = [
+            item
+            for item in captured
+            if "FROM articles" in item[0] and "ORDER BY" in item[0]
+        ]
+        assert len(first_queries) == 1
+        first_explain = _explain_sql_rows(session, *first_queries[0])
+        first_art_row = next(r for r in first_explain if r["table"] == "articles")
+        assert all("Using filesort" not in str(r["Extra"] or "") for r in first_explain)
+        assert first_art_row["key"] == index_name
+        assert first_art_row["type"] in ("ref", "range")
+        assert int(str(first_art_row["key_len"])) >= prefix_key_len
+
+        first_analyze = _explain_analyze_sql(session, *first_queries[0])
+        assert "Sort:" not in first_analyze
+        assert "Using filesort" not in first_analyze
+        assert _extract_index_actual_rows(first_analyze, index_name) <= limit + 1
+
+        # 2. Глубокая курсорная страница (после 50-й статьи автора): range-скан
+        # по полному ключу (143 байта), без filesort и без чтения пройденного префикса.
+        cursor_aid, cursor_dt = ordered[49]
+        deep_cursor = article_feed.FeedCursor(
+            sort_column="creation_date",
+            sort_direction=direction,
+            sort_value=cursor_dt,
+            article_id=cursor_aid,
+        )
+        with _capture_feed_sql(session) as captured:
+            deep_batch, deep_cursor_next, deep_has_more = article.feed_get(
+                session,
+                username=None,
+                limit=limit,
+                cursor=deep_cursor,
+                include_nonsub=True,
+                sort_column="creation_date",
+                sort_direction=direction,
+                include={"authors": ["author_0"]},
+                exclude={},
+            )
+        assert deep_batch == [aid for aid, _ in ordered[50 : 50 + limit]]
+        assert deep_has_more is True
+        assert deep_cursor_next is not None
+
+        deep_queries = [
+            item
+            for item in captured
+            if "FROM articles" in item[0] and "ORDER BY" in item[0]
+        ]
+        assert len(deep_queries) == 1
+        deep_explain = _explain_sql_rows(session, *deep_queries[0])
+        deep_art_row = next(r for r in deep_explain if r["table"] == "articles")
+        assert all("Using filesort" not in str(r["Extra"] or "") for r in deep_explain)
+        assert deep_art_row["key"] == index_name
+        assert deep_art_row["type"] == "range"
+        assert int(str(deep_art_row["key_len"])) == full_key_len
+
+        deep_analyze = _explain_analyze_sql(session, *deep_queries[0])
+        assert "Sort:" not in deep_analyze
+        assert "Using filesort" not in deep_analyze
+        assert _extract_index_actual_rows(deep_analyze, index_name) <= limit + 1
+
+
+def test_author_feed_boundary_deleted_and_missing_authors(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """Граничные и негативные сценарии ленты автора: мягко удалённый автор,
+    несуществующий автор и курсор за пределами публикаций автора.
+    """
+    add_user("active_author")
+    add_user("deleted_author")
+    _post_with_date(session, "active_author", 5_000)
+    _post_with_date(session, "deleted_author", 6_000)
+    assert not user.delete(session, "deleted_author").is_error
+
+    # Мягко удалённый автор не раскрывает свои статьи через include_authors.
+    assert article.feed_get(
+        session,
+        username=None,
+        limit=10,
+        cursor=None,
+        include_nonsub=True,
+        sort_column="creation_date",
+        sort_direction="descending",
+        include={"authors": ["deleted_author"]},
+        exclude={},
+    ) == ([], None, False)
+
+    # Несуществующий автор даёт пустую ленту.
+    assert article.feed_get(
+        session,
+        username=None,
+        limit=10,
+        cursor=None,
+        include_nonsub=True,
+        sort_column="creation_date",
+        sort_direction="descending",
+        include={"authors": ["ghost_author"]},
+        exclude={},
+    ) == ([], None, False)
+
+    # Курсор за пределами всех дат активного автора даёт пустую страницу.
+    past_end = article_feed.FeedCursor("creation_date", "descending", 1, 1)
+    assert article.feed_get(
+        session,
+        username=None,
+        limit=10,
+        cursor=past_end,
+        include_nonsub=True,
+        sort_column="creation_date",
+        sort_direction="descending",
+        include={"authors": ["active_author"]},
+        exclude={},
+    ) == ([], None, False)

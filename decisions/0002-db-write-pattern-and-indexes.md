@@ -7,7 +7,7 @@ scope: [backend]
 areas: [db]
 files: [server/src/db/scheme/, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/comment.py, server/src/db/user.py]
 date: 2026-09-27
-updated: 2026-12-14
+updated: 2026-12-22
 superseded_by:
 supersedes:
 ---
@@ -58,7 +58,7 @@ supersedes:
 - [x] Добавить `index=True` на `TagSubscription.username` и `TagBlacklist.username` — составной PK там `(tag_name, username)`, `username` не лидирующая колонка, поэтому «теги, на которые подписан/которые заблокировал пользователь» (`get_sub_tag`, `get_blacklist_tag`, `article.feed_get`) не были покрыты индексом, хотя именно этот запрос — основной для этих таблиц.
 - [x] Добавить `index=True` на `ArticleTag.article_id` — составной PK там `(tag_name, article_id)`, а `article.tags()` ищет по `article_id` (не лидирующая колонка).
 - [x] Добавить составной индекс `Comment(article_id, creation_date, id)` (`ix_comments_article_id_creation_date_id`) вместо одиночного `Comment.article_id` — убирает `Using filesort` в `comment.from_article()` и покрывает FK.
-- [x] Добавить составные индексы `Article(is_deleted, creation_date, id)` (`ix_articles_is_deleted_creation_date_id`) и `Article(author_username, is_deleted)` (`ix_articles_author_username_is_deleted`) вместо одиночных `Article.creation_date` и `Article.author_username` — покрывают ленту по умолчанию (`article.feed_get`) без `filesort`, `user.get_rating()` и FK на `users.username`.
+- [x] Добавить составные индексы `Article(is_deleted, creation_date, id)` (`ix_articles_is_deleted_creation_date_id`) и `Article(author_username, is_deleted, creation_date, id)` (`ix_articles_author_username_is_deleted_creation_date_id`) вместо одиночных `Article.creation_date` и `Article.author_username` — покрывают ленту по умолчанию и ленту одного автора (`article.feed_get` с `include_authors`, включая keyset-курсор) без `Using filesort`, а также `user.get_rating()` (`Using index`) и FK на `users.username`.
 - [x] Добавить `server_default=false()` к `is_deleted` в `User`, `Article` и `Comment`, чтобы прямые SQL-вставки в строгом `sql_mode` не падали без явного `is_deleted`.
 - [ ] Денормализованный кэш `likes`/`dislikes`/`rating` (вариант C) — отложено, не в ближайшее время. Не начинать без отдельной задачи.
 

@@ -861,7 +861,7 @@ def get_rating(
     # (см. decisions/0002, 0005, 0026).
     # `== false()`, а не `.is_(False)`: в MySQL 8 `IS false` не позволяет
     # использовать вторую колонку составного индекса
-    # `ix_articles_author_username_is_deleted` для ref-поиска.
+    # `ix_articles_author_username_is_deleted_creation_date_id` для ref-поиска.
     article_rating = (
         select(
             func.count(
