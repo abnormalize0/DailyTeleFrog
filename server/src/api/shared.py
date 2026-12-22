@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from flask import Flask, Response, g, request
 from flask.json.provider import DefaultJSONProvider
@@ -38,12 +39,18 @@ from .validation import (
 
 
 class _Int32Converter(IntegerConverter):
-    """Ограничивает `<int:...>` в URL диапазоном MySQL 32-bit `INT` (`0..INT32_MAX`).
+    """Ограничивает `<int:...>` в URL каноническими ASCII-цифрами и диапазоном
+    MySQL 32-bit `INT` (`0..INT32_MAX`).
 
-    Стандартный `IntegerConverter` в Werkzeug не задаёт `max` и пропускает до
-    4300 цифр, которые через `mysqlclient` уходят в SQL как числовой литерал
+    Стандартный `IntegerConverter` в Werkzeug использует regex `\\d+` без
+    `re.ASCII` и не задаёт `max`, поэтому пропускает не-ASCII цифры
+    (`/articles/١`), ведущие нули (`/articles/001`) и числа до 4300 цифр
     (`>= 10**309` → MySQL `ER_ILLEGAL_VALUE_FOR_TYPE (1367)` → `500`).
     """
+
+    # Канонические ASCII-цифры: `0` или `[1-9][0-9]*` без ведущих нулей и
+    # не-ASCII цифр (Werkzeug компилирует regex без `re.ASCII`, поэтому `[0-9]`).
+    regex = r"(?:0|[1-9][0-9]*)"
 
     def __init__(
         self,
@@ -62,8 +69,14 @@ class _Int32Converter(IntegerConverter):
             max=max,
             signed=signed,
         )
+        if signed:
+            # Переопределяем regex для `signed=True`, чтобы запретить `-0`.
+            self.regex = r"(?:0|-?[1-9][0-9]*)"
+        self._value_re = re.compile(self.regex)
 
     def to_python(self, value: str) -> int:
+        if self._value_re.fullmatch(value) is None:
+            raise RoutingValidationError()
         try:
             result = super().to_python(value)
         except ValueError:

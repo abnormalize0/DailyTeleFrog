@@ -31,7 +31,6 @@
 
 | Приоритет | Задача | Зависимости | Старт | Клиент |
 |---|---|---|---|---|
-| P2 | [0152](0152-strict-int-query-and-path-parsing.md) — ужесточить строгий ASCII-парсинг целых чисел в query и path (`AUD-20261221-0456784-004`) | — | `auto` | `none` |
 | P2 | [0153](0153-comments-like-route-docstrings.md) — дополнить докстринги `api_comments_like_put` и `api_comments_like_delete` по ADR `0004` (`AUD-20261221-0456784-005`) | — | `auto` | `none` |
 
 ---

@@ -7,6 +7,7 @@ Details. См. decisions/0025-native-pydantic-and-drop-options-schema.md.
 from __future__ import annotations
 
 from enum import Enum
+import re
 from typing import Literal, TypeVar, get_args, get_origin
 
 from flask import Response, request
@@ -345,6 +346,15 @@ def parse_body(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]
     return parsed, None
 
 
+# Каноническая ASCII-запись целого числа для query-параметров: `0` либо
+# опциональный `-` с ведущей ненулевой ASCII-цифрой и остальными ASCII-цифрами.
+# Используется с `fullmatch` (в отличие от `^...$`, который допускает финальный `\n`),
+# чтобы исключить пробелы, управляющие символы, `_`, `+`, ведущие нули (`0010`),
+# `-0` и не-ASCII цифры (`١٠`, `１０`), выравнивая строгость с `bool` в query
+# и `strict=True` в JSON-теле.
+_STRICT_ASCII_INT_RE = re.compile(r"0|-?[1-9][0-9]*")
+
+
 def parse_query_value(value: str, type_name: str) -> int | bool | str:
     """Приводит строку из query-строки к ожидаемому типу (int, bool, str)."""
     if type_name == "bool":
@@ -354,6 +364,8 @@ def parse_query_value(value: str, type_name: str) -> int | bool | str:
             return False
         return value
     if type_name == "int":
+        if _STRICT_ASCII_INT_RE.fullmatch(value) is None:
+            return value
         try:
             return int(value)
         except ValueError:
