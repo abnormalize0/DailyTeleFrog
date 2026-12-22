@@ -27,7 +27,13 @@ def test_concurrent_article_like_and_dislike_mutually_exclusive(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         setup_session.commit()
 
     rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
@@ -91,7 +97,13 @@ def test_concurrent_comment_like_and_dislike_mutually_exclusive(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
         assert comment_id is not None
         setup_session.commit()
@@ -157,7 +169,13 @@ def test_reaction_type_check_constraint_rejects_invalid_values(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -188,7 +206,13 @@ def test_remove_reaction_deletes_only_matching_type(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -223,7 +247,13 @@ def test_comment_from_article_counts_reactions_in_single_snapshot(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
         assert comment_id is not None
         assert not comment.like(setup_session, comment_id, "reader").is_error

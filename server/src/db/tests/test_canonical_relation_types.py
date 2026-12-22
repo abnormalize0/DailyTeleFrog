@@ -160,17 +160,43 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
     add_user("author_neutral")
 
     art_sub_author = article.post(
-        session, "Sub author", {"b": 1}, "author_sub", {"p": 1}
+        session,
+        "Sub author",
+        [{"type": "text", "content": "b"}],
+        "author_sub",
+        {"text": "p", "image": ""},
     )
     art_blk_author = article.post(
-        session, "Blk author", {"b": 1}, "author_blk", {"p": 1}
+        session,
+        "Blk author",
+        [{"type": "text", "content": "b"}],
+        "author_blk",
+        {"text": "p", "image": ""},
     )
     assert not article.add_tags(session, ["tag_sub"], art_blk_author).is_error
-    art_sub_tag = article.post(session, "Sub tag", {"b": 1}, "author_neutral", {"p": 1})
+    art_sub_tag = article.post(
+        session,
+        "Sub tag",
+        [{"type": "text", "content": "b"}],
+        "author_neutral",
+        {"text": "p", "image": ""},
+    )
     assert not article.add_tags(session, ["tag_sub"], art_sub_tag).is_error
-    art_blk_tag = article.post(session, "Blk tag", {"b": 1}, "author_sub", {"p": 1})
+    art_blk_tag = article.post(
+        session,
+        "Blk tag",
+        [{"type": "text", "content": "b"}],
+        "author_sub",
+        {"text": "p", "image": ""},
+    )
     assert not article.add_tags(session, ["tag_blk"], art_blk_tag).is_error
-    art_other = article.post(session, "Other", {"b": 1}, "author_neutral", {"p": 1})
+    art_other = article.post(
+        session,
+        "Other",
+        [{"type": "text", "content": "b"}],
+        "author_neutral",
+        {"text": "p", "image": ""},
+    )
     assert not article.add_tags(session, ["other"], art_other).is_error
 
     assert not user.sub_user(session, "reader", "author_sub").is_error
@@ -330,39 +356,77 @@ def test_legacy_ci_noncanonical_relation_row_consistent_across_readers(
             s.flush()
 
             art_sub_author = article.post(
-                s, "Sub upper", {"b": 1}, "author_sub_upper", {"p": 1}
+                s,
+                "Sub upper",
+                [{"type": "text", "content": "b"}],
+                "author_sub_upper",
+                {"text": "p", "image": ""},
             )
             art_sub_author_diacritic = article.post(
-                s, "Sub diacritic", {"b": 1}, "author_sub_diacritic", {"p": 1}
+                s,
+                "Sub diacritic",
+                [{"type": "text", "content": "b"}],
+                "author_sub_diacritic",
+                {"text": "p", "image": ""},
             )
             art_blk_author = article.post(
-                s, "Blk upper", {"b": 1}, "author_blk_upper", {"p": 1}
+                s,
+                "Blk upper",
+                [{"type": "text", "content": "b"}],
+                "author_blk_upper",
+                {"text": "p", "image": ""},
             )
             assert not article.add_tags(s, ["tag_sub_upper"], art_blk_author).is_error
             art_blk_author_diacritic = article.post(
-                s, "Blk diacritic", {"b": 1}, "author_blk_diacritic", {"p": 1}
+                s,
+                "Blk diacritic",
+                [{"type": "text", "content": "b"}],
+                "author_blk_diacritic",
+                {"text": "p", "image": ""},
             )
             art_sub_tag = article.post(
-                s, "Sub tag upper", {"b": 1}, "author_neutral", {"p": 1}
+                s,
+                "Sub tag upper",
+                [{"type": "text", "content": "b"}],
+                "author_neutral",
+                {"text": "p", "image": ""},
             )
             assert not article.add_tags(s, ["tag_sub_upper"], art_sub_tag).is_error
             art_sub_tag_diacritic = article.post(
-                s, "Sub tag diacritic", {"b": 1}, "author_neutral", {"p": 1}
+                s,
+                "Sub tag diacritic",
+                [{"type": "text", "content": "b"}],
+                "author_neutral",
+                {"text": "p", "image": ""},
             )
             assert not article.add_tags(
                 s, ["tag_sub_diacritic"], art_sub_tag_diacritic
             ).is_error
             art_blk_tag = article.post(
-                s, "Blk tag upper", {"b": 1}, "author_sub_upper", {"p": 1}
+                s,
+                "Blk tag upper",
+                [{"type": "text", "content": "b"}],
+                "author_sub_upper",
+                {"text": "p", "image": ""},
             )
             assert not article.add_tags(s, ["tag_blk_upper"], art_blk_tag).is_error
             art_blk_tag_diacritic = article.post(
-                s, "Blk tag diacritic", {"b": 1}, "author_sub_diacritic", {"p": 1}
+                s,
+                "Blk tag diacritic",
+                [{"type": "text", "content": "b"}],
+                "author_sub_diacritic",
+                {"text": "p", "image": ""},
             )
             assert not article.add_tags(
                 s, ["tag_blk_diacritic"], art_blk_tag_diacritic
             ).is_error
-            art_other = article.post(s, "Other", {"b": 1}, "author_neutral", {"p": 1})
+            art_other = article.post(
+                s,
+                "Other",
+                [{"type": "text", "content": "b"}],
+                "author_neutral",
+                {"text": "p", "image": ""},
+            )
             assert not article.add_tags(s, ["other_tag"], art_other).is_error
 
             expected_sub_users = ["author_sub_diacritic", "author_sub_upper"]

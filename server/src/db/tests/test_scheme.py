@@ -143,7 +143,8 @@ def test_explain_uses_composite_indexes(
         article = scheme.Article(
             title=f"Article {i}",
             creation_date=10_000 + i,
-            body="{}",
+            body="[]",
+            article_preview='{"text": "p", "image": ""}',
             author_username=f"author_{i % 3}",
             is_deleted=(i % 5 == 0),
         )
@@ -295,8 +296,10 @@ def test_is_deleted_server_default_allows_raw_sql_insert(session: Session) -> No
 
     session.execute(
         text(
-            "INSERT INTO articles (title, creation_date, body, author_username) "
-            "VALUES ('Raw article', 2000, '{}', 'raw_user')"
+            "INSERT INTO articles "
+            "(title, creation_date, body, article_preview, author_username) "
+            'VALUES (\'Raw article\', 2000, \'[]\', \'{"text":"p","image":""}\', '
+            "'raw_user')"
         )
     )
     article_id, article_deleted = session.execute(
@@ -343,16 +346,20 @@ def test_is_deleted_rejects_null_on_raw_sql_insert(session: Session) -> None:
         session.execute(
             text(
                 "INSERT INTO articles "
-                "(title, creation_date, body, author_username, is_deleted) "
-                "VALUES ('Null art', 2000, '{}', 'ok_user', NULL)"
+                "(title, creation_date, body, article_preview, author_username, "
+                "is_deleted) "
+                'VALUES (\'Null art\', 2000, \'[]\', \'{"text":"p","image":""}\', '
+                "'ok_user', NULL)"
             )
         )
 
     session.execute(
         text(
             "INSERT INTO articles "
-            "(title, creation_date, body, author_username, is_deleted) "
-            "VALUES ('Ok art', 2000, '{}', 'ok_user', FALSE)"
+            "(title, creation_date, body, article_preview, author_username, "
+            "is_deleted) "
+            'VALUES (\'Ok art\', 2000, \'[]\', \'{"text":"p","image":""}\', '
+            "'ok_user', FALSE)"
         )
     )
     article_id = session.execute(

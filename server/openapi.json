@@ -1,6 +1,62 @@
 {
   "components": {
     "schemas": {
+      "ArticleBlock": {
+        "additionalProperties": false,
+        "description": "Входной структурированный блок тела статьи (см. decisions/0032).",
+        "properties": {
+          "content": {
+            "maxLength": 2048,
+            "title": "Content",
+            "type": "string",
+            "x-not-blank": true
+          },
+          "type": {
+            "enum": [
+              "text",
+              "heading",
+              "rating",
+              "video",
+              "image"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "content"
+        ],
+        "title": "ArticleBlock",
+        "type": "object"
+      },
+      "ArticleBlockResponse": {
+        "additionalProperties": false,
+        "description": "Структурированный блок тела статьи в ответе `GET /articles/{id}`.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "heading",
+              "rating",
+              "video",
+              "image"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "content"
+        ],
+        "title": "ArticleBlockResponse",
+        "type": "object"
+      },
       "ArticleCreateResponse": {
         "additionalProperties": false,
         "description": "Ответ 201 POST /articles.",
@@ -63,6 +119,9 @@
         "additionalProperties": false,
         "description": "Полные данные статьи в GET /articles/{id}.",
         "properties": {
+          "article_preview": {
+            "$ref": "#/components/schemas/ArticlePreviewPayload"
+          },
           "author_preview": {
             "anyOf": [
               {
@@ -75,11 +134,11 @@
             "title": "Author Preview"
           },
           "body": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
+            "items": {
+              "$ref": "#/components/schemas/ArticleBlockResponse"
             },
             "title": "Body",
-            "type": "object"
+            "type": "array"
           },
           "comments": {
             "items": {
@@ -112,13 +171,6 @@
             "title": "Likes",
             "type": "integer"
           },
-          "preview": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
-            "title": "Preview",
-            "type": "object"
-          },
           "rating": {
             "title": "Rating",
             "type": "integer"
@@ -140,7 +192,7 @@
           "title",
           "body",
           "author_preview",
-          "preview",
+          "article_preview",
           "likes",
           "dislikes",
           "rating",
@@ -167,10 +219,33 @@
         "title": "ArticleItemResponse",
         "type": "object"
       },
+      "ArticlePreviewPayload": {
+        "additionalProperties": false,
+        "description": "Собранное сервером превью статьи (`article_preview`).",
+        "properties": {
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "image"
+        ],
+        "title": "ArticlePreviewPayload",
+        "type": "object"
+      },
       "ArticlePreviewResponse": {
         "additionalProperties": false,
         "description": "Элемент ленты статей в GET /articles.",
         "properties": {
+          "article_preview": {
+            "$ref": "#/components/schemas/ArticlePreviewPayload"
+          },
           "author_preview": {
             "anyOf": [
               {
@@ -210,13 +285,6 @@
             "title": "Likes",
             "type": "integer"
           },
-          "preview_content": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
-            "title": "Preview Content",
-            "type": "object"
-          },
           "rating": {
             "title": "Rating",
             "type": "integer"
@@ -238,7 +306,7 @@
           "title",
           "creation_date",
           "author_preview",
-          "preview_content",
+          "article_preview",
           "likes",
           "dislikes",
           "rating",
@@ -261,7 +329,7 @@
             "type": "integer"
           },
           "text": {
-            "maxLength": 512,
+            "maxLength": 2048,
             "title": "Text",
             "type": "string",
             "x-not-blank": true
@@ -314,21 +382,27 @@
         "description": "Тело запроса POST /articles.",
         "properties": {
           "body": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
+            "items": {
+              "$ref": "#/components/schemas/ArticleBlock"
             },
+            "maxItems": 64,
+            "minItems": 1,
             "title": "Body",
-            "type": "object",
-            "x-max-bytes": 16777215,
-            "x-not-blank": true
+            "type": "array"
           },
-          "preview": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
-            "title": "Preview",
-            "type": "object",
-            "x-max-bytes": 65535
+          "preview_image": {
+            "default": "",
+            "maxLength": 2048,
+            "pattern": "^(?:|https?://(?:localhost|[^\\s\\x00-\\x1f\\x7f/?#:@.]+(?:\\.[^\\s\\x00-\\x1f\\x7f/?#:@.]+)+)(?::\\d{1,5})?(?:[/?#][^\\s\\x00-\\x1f\\x7f]*)?)$",
+            "title": "Preview Image",
+            "type": "string"
+          },
+          "preview_text": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Preview Text",
+            "type": "string",
+            "x-not-blank": true
           },
           "tags": {
             "items": {
@@ -343,7 +417,7 @@
             "type": "array"
           },
           "title": {
-            "maxLength": 512,
+            "maxLength": 256,
             "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Title",
             "type": "string",
@@ -352,8 +426,7 @@
         },
         "required": [
           "title",
-          "body",
-          "preview"
+          "body"
         ],
         "title": "ArticlesPostRequest",
         "type": "object"
@@ -976,13 +1049,13 @@
         "description": "Тело запроса PATCH /users/me.",
         "properties": {
           "avatar": {
-            "maxLength": 4096,
-            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "maxLength": 2048,
+            "pattern": "^(?:|https?://(?:localhost|[^\\s\\x00-\\x1f\\x7f/?#:@.]+(?:\\.[^\\s\\x00-\\x1f\\x7f/?#:@.]+)+)(?::\\d{1,5})?(?:[/?#][^\\s\\x00-\\x1f\\x7f]*)?)$",
             "title": "Avatar",
             "type": "string"
           },
           "description": {
-            "maxLength": 256,
+            "maxLength": 1024,
             "title": "Description",
             "type": "string"
           },
@@ -1003,14 +1076,14 @@
         "properties": {
           "avatar": {
             "default": "",
-            "maxLength": 4096,
-            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "maxLength": 2048,
+            "pattern": "^(?:|https?://(?:localhost|[^\\s\\x00-\\x1f\\x7f/?#:@.]+(?:\\.[^\\s\\x00-\\x1f\\x7f/?#:@.]+)+)(?::\\d{1,5})?(?:[/?#][^\\s\\x00-\\x1f\\x7f]*)?)$",
             "title": "Avatar",
             "type": "string"
           },
           "description": {
             "default": "",
-            "maxLength": 256,
+            "maxLength": 1024,
             "title": "Description",
             "type": "string"
           },

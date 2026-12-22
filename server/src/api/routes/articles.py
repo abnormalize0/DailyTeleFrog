@@ -15,6 +15,7 @@ from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
 from ..schemas import (
     ArticleCreateResponse,
+    ArticlePreviewPayload,
     ArticlesFeedResponse,
     ArticlesGetQuery,
     ArticlesPostRequest,
@@ -69,15 +70,21 @@ def api_articles_post() -> ResponseReturnValue:
     """Публикует новую статью от имени авторизованного пользователя.
 
     Принимает (JSON-тело запроса, см. schemas.ArticlesPostRequest):
-        - title (str, обязательно) — заголовок статьи.
-        - body (dict, обязательно) — тело статьи в произвольной, определяемой
-          frontend'ом структуре. Сервер не заглядывает внутрь и не меняет её,
-          только сериализует в JSON-строку для хранения и разбирает обратно
-          при чтении.
-        - preview (dict, обязательно) — контент для предпоказа статьи в ленте,
-          также произвольной структуры и без интерпретации сервером.
+        - title (str, обязательно) — заголовок статьи (до 256 символов,
+          без управляющих символов).
+        - body (list[dict], обязательно) — структурированный массив из 1–64
+          блоков `{"type", "content"}` (до 2048 символов в `content`; допустимые
+          типы: `text`, `heading`, `rating`, `video`, `image`; для `video` и
+          `image` — валидный HTTP(S) URL).
+        - preview_text (str, опционально, по умолчанию "") — текст превью статьи
+          в ленте (до 2048 символов; не может состоять только из пробельных или
+          невидимых символов).
+        - preview_image (str, опционально, по умолчанию "") — HTTP(S) URL
+          картинки-превью статьи (до 2048 символов; пустая строка допустима).
+          Хотя бы одно из `preview_text` или `preview_image` должно быть непустым.
         - tags (list, опционально, по умолчанию []) — список тегов статьи
-          (каждый тег без ведущих и хвостовых пробельных/невидимых символов).
+          (до 30 тегов × 64 символа, без ведущих и хвостовых пробельных/невидимых
+          символов).
 
         Заголовок Authorization: Bearer <access_token> (обязательно) —
         определяет автора статьи.
@@ -90,17 +97,19 @@ def api_articles_post() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          schemas.ArticlesPostRequest, либо в tags есть одинаковые теги (одинаковость
+          schemas.ArticlesPostRequest (включая отсутствие обоих `preview_text` и
+          `preview_image`), либо в tags есть одинаковые теги (одинаковость
           определяет БД: сейчас теги, которые отличаются только регистром, тоже
           считаются одинаковыми).
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
 
     Контракт:
-        Статья создается в таблице articles с author_username = владелец токена и
-        creation_date, выставленным сервером (текущее время в мс с 1970 года).
-        preview сохраняется в отдельной таблице article_preview. Для каждого тега из
-        tags создается отдельная строка в article_tags; порядок тегов не сохраняется.
+        Статья создается в таблице articles с author_username = владелец токена,
+        creation_date, выставленным сервером (текущее время в мс с 1970 года), и
+        предсобранным сервером превью `article_preview = {"text", "image"}` в
+        колонке `articles.article_preview`. Для каждого тега из tags создается
+        отдельная строка в article_tags; порядок тегов не сохраняется.
         Если теги повторяются, статья не создаётся.
         Метод ничего не проверяет насчет уникальности title и не ограничивает
         количество статей на пользователя.
@@ -117,13 +126,21 @@ def api_articles_post() -> ResponseReturnValue:
         if username is None:
             raise RuntimeError("Unreachable")
         serialized_body = payload.get_serialized_json("body")
-        serialized_preview = payload.get_serialized_json("preview")
+        serialized_preview = payload.get_serialized_json("article_preview")
         status, article_id = backend.post_article(
             session,
             username,
             payload.title,
-            serialized_body if serialized_body is not None else payload.body,
-            serialized_preview if serialized_preview is not None else payload.preview,
+            (
+                serialized_body
+                if serialized_body is not None
+                else [block.model_dump(mode="python") for block in payload.body]
+            ),
+            (
+                serialized_preview
+                if serialized_preview is not None
+                else {"text": payload.preview_text, "image": payload.preview_image}
+            ),
             payload.tags,
         )
         if status.is_error:
@@ -141,9 +158,9 @@ def api_articles_post() -> ResponseReturnValue:
 
 def _build_feed_response(feed: Mapping[str, object]) -> Response:
     """Валидирует метаданные ленты через `ArticlesFeedResponse` и собирает JSON
-    без повторной десериализации/сериализации `preview_content`.
+    без повторной десериализации/сериализации `article_preview`.
 
-    Каждый `preview_content` проверяется как синтаксически валидный JSON-объект
+    Каждый `article_preview` проверяется как синтаксически валидный JSON-объект
     (RFC 8259) без построения Python-дерева и встраивается в итоговый ответ
     готовыми UTF-8 байтами, тогда как все остальные поля элементов и пагинации
     проходят строгую Pydantic-валидацию (`extra="forbid"`).
@@ -165,10 +182,12 @@ def _build_feed_response(feed: Mapping[str, object]) -> Response:
             raise TypeError("Feed article item must be a dict")
         preview_chunks.append(
             validate_raw_json_object_bytes(
-                item.get("preview_content"), field_name="preview_content"
+                item.get("article_preview"), field_name="article_preview"
             )
         )
-        meta_articles.append({**item, "preview_content": {}})
+        meta_articles.append(
+            {**item, "article_preview": ArticlePreviewPayload(text="", image="")}
+        )
 
     validated = ArticlesFeedResponse.model_validate(
         {**feed, "articles": meta_articles}
@@ -180,12 +199,12 @@ def _build_feed_response(feed: Mapping[str, object]) -> Response:
     ):
         if idx > 0:
             chunks.append(b",")
-        article_meta.pop("preview_content")
+        article_meta.pop("article_preview")
         item_head = json.dumps(article_meta, ensure_ascii=False, allow_nan=False)[
             :-1
         ].encode("utf-8")
         chunks.append(item_head)
-        chunks.append(b',"preview_content":')
+        chunks.append(b',"article_preview":')
         chunks.append(preview_bytes)
         chunks.append(b"}")
 
@@ -250,8 +269,8 @@ def api_articles_get() -> ResponseReturnValue:
         - articles (list) — список превью статей в порядке сортировки. Превью
           статьи содержит: id, title, creation_date, author_preview (avatar,
           nickname, description, username, is_deleted; у удалённого аккаунта только
-          is_deleted), preview_content, likes, dislikes, rating, comments_count,
-          tags, is_liked, is_disliked.
+          is_deleted), article_preview ({"text", "image"}), likes, dislikes,
+          rating, comments_count, tags, is_liked, is_disliked.
         - next_cursor (str | None) — курсор для следующей порции ленты; `None`,
           если `has_more` равен `False`.
         - has_more (bool) — есть ли ещё статьи после текущей порции.

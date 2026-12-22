@@ -287,28 +287,36 @@ def add_article(server: subprocess.Popen[bytes]) -> AddArticleFixture:
         server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
-        Функция (access_token, tags=None, preview=None) -> article_id;
-        автор статьи — владелец access_token.
+        Функция (access_token, tags=None, preview_text=None, preview_image=None,
+        body=None) -> article_id; автор статьи — владелец access_token.
     """
 
     def _add_article(
         access_token: str,
         tags: Sequence[str] | None = None,
-        preview: Mapping[str, object] | None = None,
+        preview_text: str | None = None,
+        preview_image: str | None = None,
+        body: Sequence[Mapping[str, object]] | None = None,
     ) -> int:
         # is None, а не `not`: явно переданные пустые значения нельзя подменять.
-        if preview is None:
-            preview = {"type": "image", "data": "ref"}
+        if preview_text is None and preview_image is None:
+            preview_text = "test preview"
         if tags is None:
             tags = ["tag1", "tag2"]
+        if body is None:
+            body = [{"type": "text", "content": "text"}]
+        payload: dict[str, object] = {
+            "title": "test_name",
+            "tags": list(tags),
+            "body": [dict(block) for block in body],
+        }
+        if preview_text is not None:
+            payload["preview_text"] = preview_text
+        if preview_image is not None:
+            payload["preview_image"] = preview_image
         response = requests.post(
             LOCALHOST + "/articles",
-            json={
-                "title": "test_name",
-                "preview": dict(preview),
-                "tags": list(tags),
-                "body": {"block1": "text"},
-            },
+            json=payload,
             headers=auth_headers(access_token),
             timeout=REQUEST_TIMEOUT_S,
         )

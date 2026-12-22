@@ -17,7 +17,6 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    JsonValue,
     PrivateAttr,
     field_validator,
 )
@@ -36,19 +35,18 @@ from ..text_rules import (
     serialize_valid_json,
 )
 
-JsonObject = dict[str, JsonValue]
-
-# Предел колонки TEXT в MySQL. Проверяем на границе API, потому что запись
-# большего значения падает с ошибкой БД (500).
-TEXT_MAX_BYTES = 65_535
-# Предел колонки MEDIUMTEXT (scheme.Article.body).
-ARTICLE_BODY_MAX_BYTES = 16_777_215
-
 # Однострочные поля не должны принимать ASCII-управляющие символы (\x00-\x1f, \x7f).
 # Якоря `^...$` обязательны: `Field(pattern=...)` в Pydantic v2 и JSON Schema
 # проверяет совпадение по подстроке (`search`), а не `fullmatch`.
 NO_CONTROL_CHARS_PATTERN = r"^[^\x00-\x1f\x7f]+$"
 NO_CONTROL_CHARS_REASON = "must not contain control characters"
+
+# Лимиты структурированного контента статей (степени двойки, см.
+# decisions/0032-content-limits-blocks-and-server-preview.md).
+ARTICLE_BODY_MAX_BLOCKS = 64
+ARTICLE_BLOCK_CONTENT_MAX_LENGTH = 2048
+ARTICLE_PREVIEW_TEXT_MAX_LENGTH = 2048
+ARTICLE_PREVIEW_IMAGE_MAX_LENGTH = 2048
 
 
 def _col_length(column: object) -> int:
@@ -73,15 +71,25 @@ USERNAME_PATTERN = r"^[a-z0-9_-]+$"
 USERNAME_PATTERN_REASON = "must contain only lowercase Latin letters, digits, _ and -"
 EMAIL_PATTERN = r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$"
 EMAIL_PATTERN_REASON = "must be a valid email address"
-AVATAR_PATTERN = r"^[^\x00-\x1f\x7f]*$"
+# HTTP(S) URL с доменом (минимум одна точка, без крайних/двойных точек) либо
+# localhost, опциональным портом и произвольными path/query/fragment без
+# пробелов и управляющих символов; совместим с JS RegExp и Rust regex.
+_URL_BODY = (
+    r"https?://(?:localhost|[^\s\x00-\x1f\x7f/?#:@.]+(?:\.[^\s\x00-\x1f\x7f/?#:@.]+)+)"
+    r"(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?"
+)
+URL_PATTERN = rf"^{_URL_BODY}$"
+OPTIONAL_URL_PATTERN = rf"^(?:|{_URL_BODY})$"
+URL_PATTERN_REASON = "must be a valid http(s) URL"
+AVATAR_PATTERN = OPTIONAL_URL_PATTERN
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 
 # Единый защитный потолок длины строковых полей аутентификации и проверки
 # текущего пароля (login/refresh/logout, удаление аккаунта, смена email/пароля).
-# Нужен из-за глобального MAX_CONTENT_LENGTH = 20 MB (для articles.body), чтобы
-# многомегабайтные строки не доходили до hashlib/PBKDF2 и MySQL, при этом не
-# раскрывая форматные ограничения и не ломая вход старых аккаунтов.
+# Нужен из-за глобального MAX_CONTENT_LENGTH = 2 МиБ (для articles.body), чтобы
+# крупные строки не доходили до hashlib/PBKDF2 и MySQL, при этом не раскрывая
+# форматные ограничения и не ломая вход старых аккаунтов.
 # См. decisions/0007-input-rules.md.
 AUTH_FIELD_MAX_LENGTH = 1024
 
@@ -91,7 +99,8 @@ PATTERN_REASONS: dict[str, str] = {
     USERNAME_PATTERN: USERNAME_PATTERN_REASON,
     EMAIL_PATTERN: EMAIL_PATTERN_REASON,
     NO_CONTROL_CHARS_PATTERN: NO_CONTROL_CHARS_REASON,
-    AVATAR_PATTERN: NO_CONTROL_CHARS_REASON,
+    URL_PATTERN: URL_PATTERN_REASON,
+    OPTIONAL_URL_PATTERN: URL_PATTERN_REASON,
 }
 
 
@@ -99,12 +108,16 @@ def make_not_blank_validator(
     *,
     max_length: int | None = None,
     item_level: bool = False,
+    allow_empty: bool = False,
 ) -> Callable[[object], object]:
     """Создаёт `BeforeValidator`, запрещающий пустые и невидимые строки.
 
     Выполняется до `Field(pattern=...)`, чтобы строка из пробелов/переводов
     строки (`BLANK_TEXT`) давала `"must not be blank"`, а не ошибку паттерна,
     при этом сохраняя приоритет проверки типа, UTF-8/NUL и `max_length`.
+    При `allow_empty=True` пустая строка `""` допускается (как явное отсутствие
+    значения в опциональном текстовом поле вроде `preview_text`), но непустые
+    невидимые строки по-прежнему отклоняются.
     """
 
     def _validate(value: object) -> object:
@@ -113,6 +126,8 @@ def make_not_blank_validator(
         if not is_valid_text(value):
             raise ValueError("must be valid Unicode text")
         if max_length is not None and len(value) > max_length:
+            return value
+        if allow_empty and value == "":
             return value
         if is_blank(value):
             raise ValueError(
@@ -156,40 +171,6 @@ class _ValidationInfo(Protocol):
     @property
     def context(self) -> object:
         """Пользовательский контекст валидации."""
-
-
-def make_json_object_validator(
-    *,
-    not_blank: bool = False,
-    max_bytes: int | None = None,
-) -> BeforeValidator:
-    """Создаёт `BeforeValidator` для `dict`-полей с однократной JSON-сериализацией.
-
-    Выполняется после `_StrictInputModel._validate_input_invariants` (где уже
-    проверены `exceeds_max_depth` и `contains_non_finite_float`) и до
-    рекурсивного разбора `JsonValue`, проверяет NUL/суррогаты, `not_blank` и
-    `max_bytes`, а при передаче `context={"serialized_json": ...}` сохраняет
-    готовый `SerializedJson`, чтобы не повторять `json.dumps` при записи в БД.
-    """
-
-    def _validate(value: object, info: _ValidationInfo) -> object:
-        if not isinstance(value, dict):
-            return value
-        serialized_result = serialize_valid_json(value)
-        if serialized_result is None:
-            raise ValueError("must be valid Unicode text")
-        serialized_str, byte_size = serialized_result
-        if not_blank and not value:
-            raise ValueError("must not be blank")
-        if max_bytes is not None and byte_size > max_bytes:
-            raise ValueError(f"must be at most {max_bytes} bytes")
-        if isinstance(info.context, dict) and info.field_name:
-            bucket = info.context.get("serialized_json")
-            if isinstance(bucket, dict):
-                bucket[info.field_name] = SerializedJson(serialized_str)
-        return value
-
-    return BeforeValidator(_validate)
 
 
 # Переиспользуемые типы тега: для элементов списка (`POST /articles`), для
@@ -335,8 +316,8 @@ class _StrictInputModel(BaseModel):
     def _validate_plain_dict_unicode(
         cls, value: object, info: _ValidationInfo
     ) -> object:
-        """Гарантирует проверку UTF-8/NUL для произвольных `dict`-полей без
-        `make_json_object_validator`, не сериализуя повторно уже проверенные поля.
+        """Гарантирует проверку UTF-8/NUL для произвольных `dict`-полей,
+        не сериализуя повторно уже проверенные поля.
         """
         if not isinstance(value, dict):
             return value

@@ -21,7 +21,6 @@ from src.api.schemas.base import (
     NO_CONTROL_CHARS_PATTERN,
     StrictBodyModel,
     StrictQueryModel,
-    make_json_object_validator,
     make_not_blank_validator,
 )
 from src.conftest import CommitRows
@@ -213,29 +212,15 @@ def test_check_limits_min_length() -> None:
         "\u3164\uffa0",  # символы-заполнители хангыля
         "\u2800",  # пустой символ Брайля
         "\ufe0f",  # селектор варианта
-        {},
     ],
 )
-def test_check_limits_blank(value: str | dict[str, object]) -> None:
-    if isinstance(value, dict):
+def test_check_limits_blank(value: str) -> None:
+    class _BlankStrModel(StrictBodyModel):
+        field: Annotated[str, BeforeValidator(make_not_blank_validator())]
 
-        class _BlankDictModel(StrictBodyModel):
-            field: Annotated[
-                dict[str, object],
-                make_json_object_validator(not_blank=True),
-            ]
-
-        assert _collect_field_errors(_BlankDictModel, {"field": value}) == [
-            {"pointer": "/field", "detail": "must not be blank"}
-        ]
-    else:
-
-        class _BlankStrModel(StrictBodyModel):
-            field: Annotated[str, BeforeValidator(make_not_blank_validator())]
-
-        assert _collect_field_errors(_BlankStrModel, {"field": value}) == [
-            {"pointer": "/field", "detail": "must not be blank"}
-        ]
+    assert _collect_field_errors(_BlankStrModel, {"field": value}) == [
+        {"pointer": "/field", "detail": "must not be blank"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -249,25 +234,13 @@ def test_check_limits_blank(value: str | dict[str, object]) -> None:
         "🐸",
         "\u200ba\u200b",
         "\U0001fae0",  # эмодзи новее базы Unicode в Python 3.10
-        {"block": "text"},
     ],
 )
-def test_check_limits_not_blank(value: str | dict[str, object]) -> None:
-    if isinstance(value, dict):
+def test_check_limits_not_blank(value: str) -> None:
+    class _NotBlankStrModel(StrictBodyModel):
+        field: Annotated[str, BeforeValidator(make_not_blank_validator())]
 
-        class _NotBlankDictModel(StrictBodyModel):
-            field: Annotated[
-                dict[str, object],
-                make_json_object_validator(not_blank=True),
-            ]
-
-        assert _collect_field_errors(_NotBlankDictModel, {"field": value}) == []
-    else:
-
-        class _NotBlankStrModel(StrictBodyModel):
-            field: Annotated[str, BeforeValidator(make_not_blank_validator())]
-
-        assert _collect_field_errors(_NotBlankStrModel, {"field": value}) == []
+    assert _collect_field_errors(_NotBlankStrModel, {"field": value}) == []
 
 
 def test_check_limits_item_not_blank() -> None:
@@ -504,10 +477,13 @@ def test_avatar_rules(model_cls: type[BaseModel]) -> None:
     # Пустая строка допустима: позволяет сбросить аватар.
     assert _check_model_field(model_cls, "avatar", "") is None
     assert _check_model_field(model_cls, "avatar", "https://example.com/a.png") is None
-    for bad in ("a\nb", "a\tb", "a\x01b", "a\x7fb"):
+    assert (
+        _check_model_field(model_cls, "avatar", "http://localhost:9000/a.png") is None
+    )
+    for bad in ("a\nb", "a\tb", "a\x01b", "a\x7fb", "not-a-url", "javascript:alert(1)"):
         assert (
             _check_model_field(model_cls, "avatar", bad)
-            == "must not contain control characters"
+            == "must be a valid http(s) URL"
         )
 
 
@@ -551,27 +527,30 @@ def test_multiline_fields_allow_newlines_and_tabs() -> None:
         (schemas.ArticlesCommentsPostRequest, "text"),
         (schemas.UsersPostRequest, "description"),
         (schemas.UsersMePatchRequest, "description"),
+        (schemas.ArticlesPostRequest, "preview_text"),
     ):
         assert "pattern" not in _field_schema(model_cls, name)
         assert _check_model_field(model_cls, name, "line1\nline2\r\n\tindented") is None
 
-    for name in ("body", "preview"):
-        assert "pattern" not in _field_schema(schemas.ArticlesPostRequest, name)
-        assert (
-            _check_model_field(
-                schemas.ArticlesPostRequest,
-                name,
-                {"text": "line1\nline2\r\n\tindented"},
-            )
-            is None
+    assert (
+        _check_model_field(
+            schemas.ArticlesPostRequest,
+            "body",
+            [
+                {"type": "text", "content": "line1\nline2\r\n\tindented"},
+                {"type": "rating", "content": "9/10\nОтлично"},
+            ],
         )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
     "model_cls, name",
     [
         (schemas.ArticlesPostRequest, "title"),
-        (schemas.ArticlesPostRequest, "body"),
+        (schemas.ArticlesPostRequest, "preview_text"),
+        (schemas.ArticleBlock, "content"),
         (schemas.ArticlesCommentsPostRequest, "text"),
     ],
 )
@@ -701,12 +680,9 @@ def test_parse_query_rejects_nul_bytes() -> None:
     ]
 
 
-def test_collect_field_errors_invalid_unicode_with_byte_limit() -> None:
-    # Проверка размера кодирует JSON в UTF-8 и без этой защиты бросила бы исключение.
-    class _ByteLimitedJson(StrictBodyModel):
-        field: Annotated[dict[str, object], make_json_object_validator(max_bytes=9)]
-
-    errors = _collect_field_errors(_ByteLimitedJson, {"field": {"k": "\ud800"}})
+def test_collect_field_errors_invalid_unicode_in_plain_dict() -> None:
+    # Проверка кодирует JSON в UTF-8 и без этой защиты бросила бы исключение.
+    errors = _collect_field_errors(_DictFieldModel, {"field": {"k": "\ud800"}})
 
     assert errors == [{"pointer": "/field", "detail": "must be valid Unicode text"}]
 
@@ -1459,8 +1435,8 @@ def test_list_fields_max_items_limits() -> None:
     # Проверка max_items для ArticlesPostRequest.tags (30).
     base_article = {
         "title": "Hello",
-        "body": {"blocks": []},
-        "preview": {},
+        "body": [{"type": "text", "content": "ok"}],
+        "preview_text": "ok",
     }
     with shared.app.test_request_context(
         "/",

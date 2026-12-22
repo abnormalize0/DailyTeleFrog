@@ -14,7 +14,11 @@ from ... import backend, config, log
 from ...db import article as article_db
 from ...request_status import ErrorType
 from ..registry import RouteContract, register_contract
-from ..schemas import ArticleItemResponse, CommentTreeNodeResponse
+from ..schemas import (
+    ArticleItemResponse,
+    ArticlePreviewPayload,
+    CommentTreeNodeResponse,
+)
 from ..shared import (
     app,
     get_session,
@@ -23,7 +27,10 @@ from ..shared import (
     require_auth,
     require_no_params,
 )
-from ..text_rules import validate_raw_json_object_bytes
+from ..text_rules import (
+    validate_raw_json_array_bytes,
+    validate_raw_json_object_bytes,
+)
 
 register_contract(
     RouteContract(
@@ -113,11 +120,11 @@ def _dump_comment_tree_json(raw_roots: object) -> str:
 
 def _build_article_item_response(article: Mapping[str, object]) -> Response:
     """Валидирует метаданные статьи через `ArticleItemResponse` и собирает JSON
-    без повторной десериализации/сериализации `body` и `preview`.
+    без повторной десериализации/сериализации `body` и `article_preview`.
 
-    Сырые `body` и `preview` проверяются как синтаксически валидные JSON-объекты
-    (RFC 8259) без построения Python-дерева и встраиваются в HTTP-ответ готовыми
-    UTF-8 чанками без дополнительного копирования многомегабайтного `body`.
+    Сырой `body` проверяется как синтаксически валидный JSON-массив объектов, а
+    `article_preview` — как JSON-объект (RFC 8259) без построения Python-дерева,
+    и оба встраиваются в HTTP-ответ готовыми UTF-8 чанками.
 
     Args:
         article: словарь данных статьи из `backend.get_article(..., raw_json=True)`.
@@ -125,16 +132,23 @@ def _build_article_item_response(article: Mapping[str, object]) -> Response:
     Returns:
         HTTP-ответ `200 application/json`.
     """
-    body_bytes = validate_raw_json_object_bytes(article.get("body"), field_name="body")
+    body_bytes = validate_raw_json_array_bytes(article.get("body"), field_name="body")
     preview_bytes = validate_raw_json_object_bytes(
-        article.get("preview"), field_name="preview"
+        article.get("article_preview"), field_name="article_preview"
     )
     response_body = ArticleItemResponse.model_validate(
-        {"article": {**article, "body": {}, "preview": {}, "comments": []}}
+        {
+            "article": {
+                **article,
+                "body": [],
+                "article_preview": ArticlePreviewPayload(text="", image=""),
+                "comments": [],
+            }
+        }
     ).model_dump(mode="json", exclude_unset=True)
     article_body = response_body["article"]
     article_body.pop("body")
-    article_body.pop("preview")
+    article_body.pop("article_preview")
     article_body.pop("comments")
     comments_bytes = _dump_comment_tree_json(article["comments"]).encode("utf-8")
     article_head = json.dumps(article_body, ensure_ascii=False, allow_nan=False)[
@@ -145,7 +159,7 @@ def _build_article_item_response(article: Mapping[str, object]) -> Response:
         article_head,
         b',"body":',
         body_bytes,
-        b',"preview":',
+        b',"article_preview":',
         preview_bytes,
         b',"comments":',
         comments_bytes,
@@ -178,9 +192,10 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             - author_preview (dict) — предпоказ автора: avatar, nickname, description,
               username, is_deleted (False). Если аккаунт автора удалён, только
               is_deleted (True).
-            - title (str), body (dict) — заголовок и тело статьи (структура тела —
-              как было передано при публикации).
-            - preview (dict) — контент предпоказа (как было передано при публикации).
+            - title (str), body (list[dict]) — заголовок и структурированный
+              массив блоков статьи `{"type", "content"}`.
+            - article_preview (dict) — собранное сервером превью статьи
+              `{"text", "image"}`.
             - likes (int), dislikes (int), rating (int = likes - dislikes).
             - comments_count (int) — без удалённых комментариев.
             - comments (list) — дерево комментариев статьи (на каждом уровне

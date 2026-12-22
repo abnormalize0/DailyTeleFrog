@@ -104,8 +104,20 @@ def test_from_article_returns_only_this_article(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
-    other_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+    other_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, parent = comment.add(session, article_id, -1, "parent", "author")
     assert parent is not None
     _, answer = comment.add(session, article_id, parent, "answer", "author")
@@ -124,8 +136,20 @@ def test_add_rejects_parent_from_other_article(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
-    other_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+    other_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, foreign_parent = comment.add(session, other_id, -1, "text", "author")
     assert foreign_parent is not None
 
@@ -151,7 +175,13 @@ def test_add_rejects_deleted_parent(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, parent = comment.add(session, article_id, -1, "text", "author")
     assert parent is not None
     comment.delete(session, parent, "author")
@@ -171,7 +201,13 @@ def test_delete_errors_and_idempotency(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
     assert comment_id is not None
 
@@ -191,7 +227,13 @@ def test_comment_of_deleted_article_is_hidden_not_stub(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
     assert comment_id is not None
 
@@ -219,7 +261,13 @@ def test_like_replaces_dislike(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
     assert comment_id is not None
 
@@ -239,7 +287,13 @@ def test_own_comment_reactions_are_forbidden(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
     assert comment_id is not None
 
@@ -289,7 +343,13 @@ def test_username_case_insensitive_ownership(
 ) -> None:
     add_user("frog")
     add_user("reader")
-    article_id = article.post(session, "t", {}, "frog", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "frog",
+        {"text": "p", "image": ""},
+    )
     status, comment_id = comment.add(session, article_id, -1, "text", "FROG")
     assert not status.is_error
     assert comment_id is not None
@@ -323,7 +383,13 @@ def test_from_article_deep_branch_no_recursion_error(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     depth = 1100
     parent_id: int | None = None
     created_ids: list[int] = []
@@ -364,7 +430,13 @@ def test_from_article_orders_by_creation_date_then_id(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     # Создаём корни в порядке id, не совпадающем с creation_date,
     # плюс два комментария с равной creation_date для проверки tie-breaker по id.
@@ -454,7 +526,13 @@ def test_from_article_empty_and_out_of_order_or_orphan_rows(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    empty_article_id = article.post(session, "empty", {}, "author", {})
+    empty_article_id = article.post(
+        session,
+        "empty",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     status, empty_tree = comment.from_article(session, empty_article_id)
     assert not status.is_error
@@ -485,7 +563,13 @@ def test_delete_already_deleted_comment_returns_not_found_for_stranger(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "author")
     assert comment_id is not None
 
@@ -504,7 +588,13 @@ def test_delete_allows_only_article_author(
     add_user("article_author")
     add_user("commenter")
     add_user("stranger")
-    article_id = article.post(session, "t", {}, "article_author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "article_author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "reader comment", "commenter")
     assert comment_id is not None
 
@@ -569,7 +659,13 @@ def test_from_article_returns_not_found_for_deleted_or_unknown_article(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "visible", "author")
     assert comment_id is not None
 
@@ -599,7 +695,13 @@ def test_from_article_enriches_active_comments_and_keeps_deleted_as_stub(
     add_user("author")
     add_user("viewer")
     add_user("other")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     _, root_id = comment.add(session, article_id, -1, "root text", "author")
     assert root_id is not None
@@ -681,7 +783,13 @@ def test_from_article_uses_constant_query_count(
 ) -> None:
     add_user("author")
     add_user("viewer")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     # Для статьи без активных комментариев таблицы реакций вообще не опрашиваются.
     _, only_deleted_id = comment.add(session, article_id, -1, "deleted", "author")
@@ -727,7 +835,13 @@ def test_from_article_author_preview_active_and_deleted_author(
     add_user("author")
     add_user("active_commenter")
     add_user("deleted_commenter")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     _, active_cid = comment.add(
         session, article_id, -1, "from active", "active_commenter"
@@ -763,7 +877,13 @@ def test_get_status_and_creation_date_covers_all_states(
 ) -> None:
     add_user("author")
     add_user("commenter")
-    article_id = article.post(session, "t", {}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     _, root_id = comment.add(session, article_id, -1, "root", "author")
     assert root_id is not None

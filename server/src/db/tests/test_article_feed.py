@@ -22,7 +22,13 @@ from src.db.scheme.base import ReactionType
 
 def _post_with_date(session: Session, author: str, creation_date: int) -> int:
     """Создаёт статью с фиксированной датой создания для детерминированных тестов."""
-    article_id = article.post(session, "title", {}, author, {})
+    article_id = article.post(
+        session,
+        "title",
+        [{"type": "text", "content": "b"}],
+        author,
+        {"text": "p", "image": ""},
+    )
     article_row = session.get(scheme.Article, article_id)
     assert article_row is not None
     article_row.creation_date = creation_date
@@ -337,7 +343,8 @@ def test_feed_cursor_uses_index_range_scan_without_prefix_drift(
             {
                 "title": f"article_{i}",
                 "creation_date": i,
-                "body": "{}",
+                "body": "[]",
+                "article_preview": '{"text":"p","image":""}',
                 "author_username": "author",
                 "is_deleted": False,
             }

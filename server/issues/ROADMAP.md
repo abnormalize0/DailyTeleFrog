@@ -31,7 +31,6 @@
 
 | Приоритет | Задача | Зависимости | Старт | Клиент |
 |---|---|---|---|---|
-| P1 | [0169](0169-content-limits-and-server-preview.md) — обновить лимиты контента (степени двойки), блочный `body` и серверную сборку превью | — | `grill` | `breaking` |
 | P2 | [0150](0150-author-feed-composite-index.md) — расширить индекс `articles(author_username, is_deleted)` для ленты автора (`AUD-20261221-0456784-002`) | — | `auto` | `none` |
 | P2 | [0151](0151-comments-rating-composite-index.md) — заменить одиночный индекс `comments(author_username)` на составной для `user.get_rating` (`AUD-20261221-0456784-003`) | — | `auto` | `none` |
 | P2 | [0152](0152-strict-int-query-and-path-parsing.md) — ужесточить строгий ASCII-парсинг целых чисел в query и path (`AUD-20261221-0456784-004`) | — | `auto` | `none` |

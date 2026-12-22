@@ -186,6 +186,10 @@ def _map_constraint_error(
         return f"{prefix} be at least {ctx.get('min_length')} characters"
     if err_type == "string_too_long":
         return f"{prefix} be at most {ctx.get('max_length')} characters"
+    if err_type == "too_short":
+        min_len = ctx.get("min_length")
+        unit = "item" if min_len == 1 else "items"
+        return f"must contain at least {min_len} {unit}"
     if err_type == "too_long":
         max_len = ctx.get("max_length")
         if is_list_item:

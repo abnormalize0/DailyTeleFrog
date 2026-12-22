@@ -49,8 +49,8 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
             LOCALHOST + "/articles",
             json={
                 "title": "Whitespace tag test",
-                "body": {"text": "content"},
-                "preview": {},
+                "body": [{"type": "text", "content": "content"}],
+                "preview_text": "preview",
                 "tags": bad_tags,
             },
             headers=headers,
@@ -88,8 +88,8 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
         LOCALHOST + "/articles",
         json={
             "title": "Action RPG review",
-            "body": {"text": "content"},
-            "preview": {},
+            "body": [{"type": "text", "content": "content"}],
+            "preview_text": "preview",
             "tags": ["Action RPG"],
         },
         headers=headers,
@@ -103,8 +103,8 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
         LOCALHOST + "/articles",
         json={
             "title": "Blocked RPG article",
-            "body": {"text": "content"},
-            "preview": {},
+            "body": [{"type": "text", "content": "content"}],
+            "preview_text": "preview",
             "tags": ["RPG"],
         },
         headers=headers,

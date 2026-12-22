@@ -71,7 +71,7 @@ def test_users_me_patch(add_user: AddUserFixture) -> None:
 
     # happy path
     nickname = "new_name"
-    avatar = "avatar_link"
+    avatar = "https://cdn.example.com/avatar_link.png"
     answer = requests.patch(
         LOCALHOST + ENDPOINT,
         json={"nickname": nickname, "avatar": avatar},
@@ -126,7 +126,7 @@ def test_users_me_patch(add_user: AddUserFixture) -> None:
     # Проверка, что PATCH применяет те же правила, что регистрация, и не меняет поля.
     answer = requests.patch(
         LOCALHOST + ENDPOINT,
-        json={"avatar": "rolled_back", "nickname": "   "},
+        json={"avatar": "https://cdn.example.com/rolled_back.png", "nickname": "   "},
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )

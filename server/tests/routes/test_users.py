@@ -22,7 +22,7 @@ def test_users_post() -> None:
     nickname = "test_name_1"
     email = "test@,test.test"
     password = "password"
-    avatar = "avatar"
+    avatar = "https://cdn.example.com/avatar.png"
 
     # happy path
     answer = requests.post(
@@ -71,9 +71,11 @@ def test_users_post() -> None:
 
     # Проверка, что значения предельной длины реально сохраняются: лимиты API
     # совпадают с колонками, а длина String(n) считается в символах, а не в байтах
-    # (256 четырёхбайтовых эмодзи в description занимают 1024 байта, но укладываются
-    # в String(256)).
+    # (1024 четырёхбайтовых эмодзи в description занимают 4096 байт, но укладываются
+    # в String(1024)).
     long_nickname = "я" * 32
+    avatar_prefix = "https://cdn.example.com/"
+    max_avatar = avatar_prefix + ("a" * (2048 - len(avatar_prefix)))
     answer = requests.post(
         LOCALHOST + endpoint,
         json={
@@ -81,8 +83,8 @@ def test_users_post() -> None:
             "nickname": long_nickname,
             "email": "e" * 245 + "@test.test",
             "password": password,
-            "avatar": "a" * 4096,
-            "description": "🐸" * 256,
+            "avatar": max_avatar,
+            "description": "🐸" * 1024,
         },
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -122,7 +124,8 @@ def test_users_post() -> None:
     )
     assert_ok(answer)
 
-    # Проверка, что описание длиннее 256 символов отклоняется с 422.
+    # Проверка, что описание длиннее 1024 символов, аватар длиннее 2048 символов
+    # и невалидный URL аватара отклоняются с 422.
     answer = requests.post(
         LOCALHOST + endpoint,
         json={
@@ -130,12 +133,46 @@ def test_users_post() -> None:
             "nickname": "n",
             "email": "too_long@test.test",
             "password": password,
-            "description": "о" * 257,
+            "description": "о" * 1025,
         },
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
-    assert answer.json()["errors"][0]["pointer"] == "/description"
+    assert answer.json()["errors"] == [
+        {"pointer": "/description", "detail": "must be at most 1024 characters"}
+    ]
+
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={
+            "username": "too_long_avatar",
+            "nickname": "n",
+            "email": "too_long_avatar@test.test",
+            "password": password,
+            "avatar": max_avatar + "a",
+        },
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "validation", "Wrong request parameters structure")
+    assert answer.json()["errors"] == [
+        {"pointer": "/avatar", "detail": "must be at most 2048 characters"}
+    ]
+
+    answer = requests.post(
+        LOCALHOST + endpoint,
+        json={
+            "username": "bad_avatar_url",
+            "nickname": "n",
+            "email": "bad_avatar@test.test",
+            "password": password,
+            "avatar": "javascript:alert(1)",
+        },
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(answer, "validation", "Wrong request parameters structure")
+    assert answer.json()["errors"] == [
+        {"pointer": "/avatar", "detail": "must be a valid http(s) URL"}
+    ]
 
     # username is a primary key: same username with a different email must be rejected
     answer = requests.post(

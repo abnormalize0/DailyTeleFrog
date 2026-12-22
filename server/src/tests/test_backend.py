@@ -185,7 +185,12 @@ def test_post_article_rejects_duplicate_tags(
     add_user("frog")
 
     status, article_id = backend.post_article(
-        session, "frog", "title", {}, {}, ["Tag", "tag"]
+        session,
+        "frog",
+        "title",
+        [{"type": "text", "content": "body"}],
+        {"text": "p", "image": ""},
+        ["Tag", "tag"],
     )
 
     assert_error_status(
@@ -236,7 +241,13 @@ def test_comment_data_of_deleted_comment_is_stub(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
-    article_id = article.post(session, "t", {}, "frog", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "frog",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "text", "frog")
     assert comment_id is not None
     comment.delete(session, comment_id, "frog")
@@ -260,8 +271,20 @@ def test_feed_get_returns_cursor_and_has_more(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
-    a1 = article.post(session, "t1", {}, "frog", {})
-    a2 = article.post(session, "t2", {}, "frog", {})
+    a1 = article.post(
+        session,
+        "t1",
+        [{"type": "text", "content": "b1"}],
+        "frog",
+        {"text": "p1", "image": ""},
+    )
+    a2 = article.post(
+        session,
+        "t2",
+        [{"type": "text", "content": "b2"}],
+        "frog",
+        {"text": "p2", "image": ""},
+    )
 
     status_first, feed_first = backend.feed_get(
         session, None, 1, None, True, "creation_date", "descending", {}, {}
@@ -402,7 +425,13 @@ def test_requested_data_deduplicates_sql_queries(
     add_user: Callable[[str], str],
 ) -> None:
     add_user("frog")
-    article_id = article.post(session, "Title", {"blocks": []}, "frog", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "frog",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "frog")
     assert comment_id is not None
 

@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 SerializedJson = NewType("SerializedJson", str)
 
 _JsonMap = Mapping[str, object]
+_BodyBlocks = Sequence[Mapping[str, object]]
 _FilterMap = Mapping[str, Sequence[str]]
 _StatusInt = tuple[request_status.Status, int | None]
 
@@ -55,20 +56,20 @@ def is_article_not_exist(session: Session, article_id: int) -> bool:
 def post(
     session: Session,
     title: str,
-    body: _JsonMap | SerializedJson,
+    body: _BodyBlocks | SerializedJson,
     author: str,
-    preview: _JsonMap | SerializedJson,
+    article_preview: _JsonMap | SerializedJson,
 ) -> int:
-    """Создает статью и её предпоказ.
+    """Создает статью с предсобранным сервером превью.
 
     Args:
         session: сессия SQLAlchemy.
         title: заголовок статьи.
-        body: тело статьи (словарь для сериализации в JSON или уже готовый
-            `SerializedJson` с границы API).
+        body: структурированное тело статьи (список блоков для сериализации в
+            JSON-массив или уже готовый `SerializedJson` с границы API).
         author: username автора.
-        preview: контент предпоказа (словарь для сериализации в JSON или уже
-            готовый `SerializedJson` с границы API).
+        article_preview: собранное сервером превью (`{"text", "image"}` или уже
+            готовый `SerializedJson`).
 
     Returns:
         id созданной статьи.
@@ -83,24 +84,18 @@ def post(
         else json.dumps(body, ensure_ascii=False, allow_nan=False)
     )
     preview_json = (
-        preview
-        if isinstance(preview, str)
-        else json.dumps(preview, ensure_ascii=False, allow_nan=False)
+        article_preview
+        if isinstance(article_preview, str)
+        else json.dumps(article_preview, ensure_ascii=False, allow_nan=False)
     )
     article = scheme.Article(
         title=title,
         body=body_json,
+        article_preview=preview_json,
         author_username=author,
         creation_date=round(time.time() * 1000),
     )
     session.add(article)
-    session.flush()
-    session.add(
-        scheme.ArticlePreview(
-            article_id=article.id,
-            preview_content=preview_json,
-        )
-    )
     session.flush()
     return article.id
 
@@ -519,43 +514,6 @@ def get(
     return request_status.Status.ok(), article
 
 
-def preview(
-    session: Session,
-    article_id: int,
-    *,
-    check_exists: bool = True,
-    raw_json: bool = False,
-) -> tuple[request_status.Status, dict[str, object] | SerializedJson | None]:
-    """Возвращает содержимое предпоказа статьи.
-
-    Args:
-        session: сессия SQLAlchemy.
-        article_id: id статьи.
-        check_exists: проверять ли существование статьи.
-        raw_json: если `True`, возвращает сырую строку `SerializedJson` из БД
-            без `json.loads` для прямой вставки в HTTP-ответ.
-
-    Returns:
-        Кортеж (`Status`, dict | SerializedJson):
-            - OK и содержимое предпоказа — если статья найдена.
-            - NotFound и `None` — если статья не найдена.
-    """
-    if check_exists and is_article_not_exist(session, article_id):
-        return request_status.not_found("article with id", article_id), None
-    preview_raw = (
-        session.query(scheme.ArticlePreview.preview_content)
-        .where(scheme.ArticlePreview.article_id == article_id)
-        .scalar()
-    )
-    if preview_raw is None:
-        return request_status.not_found("article with id", article_id), None
-    if raw_json:
-        return request_status.Status.ok(), SerializedJson(preview_raw)
-    if not isinstance(loaded := json.loads(preview_raw), dict):
-        raise TypeError("Article preview must be a JSON object")
-    return request_status.Status.ok(), loaded
-
-
 def tags(
     session: Session, article_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
@@ -886,7 +844,7 @@ def previews_by_ids(
         article_ids: список id статей.
         username: пользователь, от чьего имени просматриваются превью
             (для `is_liked`/`is_disliked`), либо `None` для гостя.
-        raw_json: если `True`, оставляет `preview_content` в виде сырой строки
+        raw_json: если `True`, оставляет `article_preview` в виде сырой строки
             `SerializedJson` без `json.loads` для прямой вставки в HTTP-ответ.
 
     Returns:
@@ -902,16 +860,12 @@ def previews_by_ids(
             scheme.Article.id,
             scheme.Article.title,
             scheme.Article.creation_date,
-            scheme.ArticlePreview.preview_content,
+            scheme.Article.article_preview,
             scheme.User.username,
             scheme.User.avatar,
             scheme.User.nickname,
             scheme.User.description,
             scheme.User.is_deleted.label("author_is_deleted"),
-        )
-        .join(
-            scheme.ArticlePreview,
-            scheme.ArticlePreview.article_id == scheme.Article.id,
         )
         .join(scheme.User, scheme.User.username == scheme.Article.author_username)
         .where(scheme.Article.id.in_(unique_ids), scheme.Article.is_deleted.is_(False))
@@ -997,14 +951,14 @@ def previews_by_ids(
     result: dict[int, dict[str, object]] = {}
     for row in article_rows:
         art_id = int(row.id)
-        preview_content: object
+        article_preview: object
         if raw_json:
-            preview_content = SerializedJson(row.preview_content)
+            article_preview = SerializedJson(row.article_preview)
         else:
-            loaded_preview = json.loads(row.preview_content)
+            loaded_preview = json.loads(row.article_preview)
             if not isinstance(loaded_preview, dict):
                 raise TypeError("Article preview must be a JSON object")
-            preview_content = loaded_preview
+            article_preview = loaded_preview
         author_preview = user.author_preview(
             username=str(row.username),
             nickname=row.nickname,
@@ -1019,7 +973,7 @@ def previews_by_ids(
             "title": row.title,
             "creation_date": row.creation_date,
             "author_preview": author_preview,
-            "preview_content": preview_content,
+            "article_preview": article_preview,
             "likes": likes_val,
             "dislikes": dislikes_val,
             "rating": likes_val - dislikes_val,

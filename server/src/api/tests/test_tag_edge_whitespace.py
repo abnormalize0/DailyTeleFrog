@@ -44,8 +44,8 @@ def test_articles_post_rejects_edge_whitespace_tags(bad_tag: str) -> None:
         schemas.ArticlesPostRequest,
         {
             "title": "Valid Title",
-            "body": {"blocks": []},
-            "preview": {},
+            "body": [{"type": "text", "content": "Текст"}],
+            "preview_text": "Анонс",
             "tags": ["RPG", bad_tag],
         },
     )
@@ -100,8 +100,8 @@ def test_valid_tags_with_inner_spaces_and_symbols_allowed(valid_tag: str) -> Non
         schemas.ArticlesPostRequest,
         {
             "title": "Valid Title",
-            "body": {"blocks": []},
-            "preview": {},
+            "body": [{"type": "text", "content": "Текст"}],
+            "preview_text": "Анонс",
             "tags": [valid_tag],
         },
     )

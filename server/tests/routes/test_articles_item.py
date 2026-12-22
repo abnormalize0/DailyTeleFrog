@@ -43,8 +43,8 @@ def test_articles_item_get(
     assert_ok(answer)
     assert answer.headers["Content-Type"] == "application/json"
     article = answer.json()["article"]
-    assert "body" in article
-    assert "preview" in article
+    assert article["body"] == [{"type": "text", "content": "text"}]
+    assert article["article_preview"] == {"text": "test preview", "image": ""}
     assert "author_preview" in article
     assert article["author_preview"]["username"] == author
     assert "likes" in article

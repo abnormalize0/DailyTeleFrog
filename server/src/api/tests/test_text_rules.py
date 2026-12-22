@@ -10,6 +10,11 @@ import pytest
 
 from src.api import shared, text_rules, validation
 from src.api.schemas.articles import ArticlesPostRequest
+from src.api.schemas.base import StrictBodyModel
+
+
+class _NestedDictBody(StrictBodyModel):
+    payload: dict[str, object]
 
 
 def _make_nested_dict(depth: int, leaf: object = "ok") -> dict[str, object]:
@@ -32,7 +37,7 @@ def test_contains_nul_handles_deep_nesting_without_recursion_error() -> None:
 @pytest.mark.parametrize("depth", [100, 500, 1500])
 def test_parse_body_rejects_deeply_nested_json_with_422(depth: int) -> None:
     nested = '{"a":' * depth + "1" + "}" * depth
-    payload = '{"title":"t","body":' + nested + ',"preview":{"p":1}}'
+    payload = '{"title":"t","body":[' + nested + '],"preview_text":"ok"}'
 
     with shared.app.test_request_context(data=payload, content_type="application/json"):
         parsed, response = validation.parse_body(ArticlesPostRequest)
@@ -48,9 +53,18 @@ def test_parse_body_rejects_deeply_nested_json_with_422(depth: int) -> None:
 
 def test_parse_body_accepts_json_within_depth_limit() -> None:
     nested = _make_nested_dict(10, leaf="ok")
-    payload = {"title": "valid", "body": nested, "preview": {"p": 1}}
+    with shared.app.test_request_context(json={"payload": nested}):
+        parsed_nested, response_nested = validation.parse_body(_NestedDictBody)
 
-    with shared.app.test_request_context(json=payload):
+    assert response_nested is None
+    assert parsed_nested is not None
+
+    article_payload = {
+        "title": "valid",
+        "body": [{"type": "text", "content": "ok"}],
+        "preview_text": "ok",
+    }
+    with shared.app.test_request_context(json=article_payload):
         parsed, response = validation.parse_body(ArticlesPostRequest)
 
     assert response is None
@@ -59,11 +73,11 @@ def test_parse_body_accepts_json_within_depth_limit() -> None:
 
 
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
-@pytest.mark.parametrize("field", ["body", "preview"])
-def test_parse_body_rejects_non_finite_floats(field: str, token: str) -> None:
-    body_json = f'{{"nested": [{token}]}}' if field == "body" else '{"ok": 1}'
-    preview_json = f'{{"nested": {token}}}' if field == "preview" else '{"ok": 1}'
-    payload = f'{{"title": "t", "body": {body_json}, "preview": {preview_json}}}'
+def test_parse_body_rejects_non_finite_floats(token: str) -> None:
+    payload = (
+        f'{{"title": "t", "body": [{{"type": "text", "content": {token}}}], '
+        f'"preview_text": "ok"}}'
+    )
 
     with shared.app.test_request_context(data=payload, content_type="application/json"):
         parsed, response = validation.parse_body(ArticlesPostRequest)
@@ -75,7 +89,19 @@ def test_parse_body_rejects_non_finite_floats(field: str, token: str) -> None:
     assert problem["type"] == "/errors/validation"
     assert problem["detail"] == "Wrong request parameters structure"
     assert problem["errors"] == [
-        {"pointer": f"/{field}", "detail": "must not contain NaN or Infinity"}
+        {"pointer": "/body", "detail": "must not contain NaN or Infinity"}
+    ]
+
+    dict_payload = f'{{"payload": {{"nested": {token}}}}}'
+    with shared.app.test_request_context(
+        data=dict_payload, content_type="application/json"
+    ):
+        parsed_dict, response_dict = validation.parse_body(_NestedDictBody)
+    assert parsed_dict is None
+    assert response_dict is not None
+    assert response_dict.status_code == 422
+    assert response_dict.get_json(force=True)["errors"] == [
+        {"pointer": "/payload", "detail": "must not contain NaN or Infinity"}
     ]
 
 

@@ -14,7 +14,11 @@ from typing import Protocol
 import requests
 from sqlalchemy.engine.row import Row
 
-from src.api.schemas.base import PATTERN_REASONS
+from src.api.schemas.base import (
+    OPTIONAL_URL_PATTERN,
+    PATTERN_REASONS,
+    URL_PATTERN,
+)
 
 # Типы фикстур из tests/conftest.py для строгой аннотации e2e-тестов.
 AddUserFixture = Callable[[], tuple[str, str, str, str, str, str]]
@@ -31,7 +35,9 @@ class AddArticleFixture(Protocol):
         self,
         access_token: str,
         tags: Sequence[str] | None = None,
-        preview: Mapping[str, object] | None = None,
+        preview_text: str | None = None,
+        preview_image: str | None = None,
+        body: Sequence[Mapping[str, object]] | None = None,
     ) -> int: ...
 
 
@@ -252,6 +258,10 @@ def _valid_value(field: dict[str, object]) -> object:
         assert isinstance(default_int, int)
         val = max(default_int, item_min) if isinstance(item_min, int) else default_int
         return [val]
+    if field.get("item_valid") is not None:
+        return [field["item_valid"]]
+    if field.get("pattern") in (URL_PATTERN, OPTIONAL_URL_PATTERN):
+        return "https://example.com/resource"
     # requests сериализует bool в query-строку как "True"/"False", а сервер ждёт
     # строчный JSON-формат "true"/"false" (_parse_query_value).
     if field.get("container") == "query" and field["type"] == "bool":
@@ -515,6 +525,51 @@ def _check_edge_whitespace_rules(
         _assert_field_accepted(endpoint, method, key, {**valid, name: ok_value}, name)
 
 
+def _check_list_bounds_rules(
+    endpoint: str,
+    method: str,
+    key: str,
+    valid: dict[str, object],
+    field: dict[str, object],
+    name: str,
+) -> None:
+    """Проверяет ограничения размера списка (`min_items`, `max_items`) и `item_min`."""
+    min_items = field.get("min_items")
+    if isinstance(min_items, int) and min_items > 0:
+        unit = "item" if min_items == 1 else "items"
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: []},
+            name,
+            f"must contain at least {min_items} {unit}",
+        )
+    max_items = field.get("max_items")
+    if isinstance(max_items, int):
+        valid_val = _valid_value(field)
+        assert isinstance(valid_val, list)
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: [valid_val[0]] * (max_items + 1)},
+            name,
+            f"must contain at most {max_items} items",
+        )
+    item_min = field.get("item_min")
+    if isinstance(item_min, int):
+        _assert_rejected(
+            endpoint,
+            method,
+            key,
+            {**valid, name: [item_min - 1]},
+            name,
+            f"items must be at least {item_min}",
+            pointer=f"/{name}/0",
+        )
+
+
 def _check_field_rules(
     endpoint: str,
     method: str,
@@ -632,29 +687,7 @@ def _check_field_rules(
             str(field["item_pattern_reason"]),
             pointer=f"/{name}/1",
         )
-    max_items = field.get("max_items")
-    if isinstance(max_items, int):
-        valid_val = _valid_value(field)
-        assert isinstance(valid_val, list)
-        _assert_rejected(
-            endpoint,
-            method,
-            key,
-            {**valid, name: [valid_val[0]] * (max_items + 1)},
-            name,
-            f"must contain at most {max_items} items",
-        )
-    item_min = field.get("item_min")
-    if isinstance(item_min, int):
-        _assert_rejected(
-            endpoint,
-            method,
-            key,
-            {**valid, name: [item_min - 1]},
-            name,
-            f"items must be at least {item_min}",
-            pointer=f"/{name}/0",
-        )
+    _check_list_bounds_rules(endpoint, method, key, valid, field, name)
     if "allowed" in field:
         bogus = "bogus_value" if field_type == "str" else -999999
         _assert_rejected(
@@ -729,17 +762,37 @@ def _match_openapi_path(paths: dict[str, object], endpoint: str) -> dict[str, ob
 
 
 def _apply_list_schema_fields(
-    field: dict[str, object], prop: dict[str, object]
+    spec: dict[str, object],
+    field: dict[str, object],
+    prop: dict[str, object],
 ) -> None:
-    """Дополняет описание списочного поля ограничениями `maxItems` и `items.*`."""
+    """Дополняет описание списочного поля `minItems`/`maxItems` и `items.*`."""
+    if isinstance(prop.get("minItems"), int):
+        field["min_items"] = prop["minItems"]
     if isinstance(prop.get("maxItems"), int):
         field["max_items"] = prop["maxItems"]
-    items = prop.get("items")
-    if not isinstance(items, dict):
+    raw_items = prop.get("items")
+    if not isinstance(raw_items, dict):
         return
+    items = _resolve_schema(spec, raw_items)
     item_json_type = items.get("type")
     if isinstance(item_json_type, str) and item_json_type in _JSON_TYPE_TO_PY:
         field["item_type"] = _JSON_TYPE_TO_PY[item_json_type]
+    if item_json_type == "object":
+        item_props = items.get("properties")
+        if isinstance(item_props, dict):
+            item_valid: dict[str, object] = {}
+            for sub_name, sub_prop in item_props.items():
+                if isinstance(sub_prop, dict):
+                    sub_field = _json_schema_to_field(
+                        spec,
+                        sub_name,
+                        _resolve_schema(spec, sub_prop),
+                        is_required=True,
+                        container="body",
+                    )
+                    item_valid[sub_name] = _valid_value(sub_field)
+            field["item_valid"] = item_valid
     if isinstance(items.get("minimum"), int):
         field["item_min"] = items["minimum"]
     if isinstance(items.get("maxLength"), int):
@@ -761,6 +814,7 @@ def _apply_list_schema_fields(
 
 
 def _json_schema_to_field(
+    spec: dict[str, object],
     name: str,
     prop: dict[str, object],
     *,
@@ -798,7 +852,7 @@ def _json_schema_to_field(
     if isinstance(enum_vals, list):
         field["allowed"] = enum_vals
     if py_type == "list":
-        _apply_list_schema_fields(field, prop)
+        _apply_list_schema_fields(spec, field, prop)
     return field
 
 
@@ -827,6 +881,7 @@ def _openapi_operation_fields(endpoint: str, method: str) -> list[dict[str, obje
             return []
         return [
             _json_schema_to_field(
+                spec,
                 name,
                 prop,
                 is_required=name in required,
@@ -846,6 +901,7 @@ def _openapi_operation_fields(endpoint: str, method: str) -> list[dict[str, obje
             if isinstance(param_schema, dict):
                 fields.append(
                     _json_schema_to_field(
+                        spec,
                         str(param["name"]),
                         _resolve_schema(spec, param_schema),
                         is_required=bool(param.get("required", False)),

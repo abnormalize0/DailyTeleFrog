@@ -89,7 +89,13 @@ def test_from_article_keeps_active_author_when_comment_deleted_between_reads(
     commit_rows(user_row("author"), alice_row, user_row("deleted_author"))
 
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         status, alice_cid = comment.add(
             setup_session, article_id, -1, "alice single comment", "alice"
         )
@@ -176,7 +182,13 @@ def test_get_article_keeps_active_author_when_comment_deleted_between_reads(
     commit_rows(user_row("author"), alice_row)
 
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         status, alice_cid = comment.add(
             setup_session, article_id, -1, "article comment", "alice"
         )
@@ -234,7 +246,13 @@ def test_from_article_author_query_uses_loaded_ids_and_constant_sql_count(
     """
     add_user("author")
     add_user("u0")
-    article_id = article.post(session, "Title", {}, "author", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     # 1. Один комментарий от одного автора.
     status, c0 = comment.add(session, article_id, -1, "first", "u0")
@@ -301,7 +319,13 @@ def test_from_article_empty_and_stubs_only_skip_author_query(
     """Пустое дерево и дерево из одних заглушек не запрашивают `users` и реакции."""
     add_user("author")
     add_user("commenter")
-    article_id = article.post(session, "Title", {}, "author", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     # 1. Пустое дерево.
     with _capture_sql_with_params(session) as sql_empty:

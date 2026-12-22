@@ -47,7 +47,13 @@ def test_get_article_reads_user_reaction_in_single_snapshot(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         setup_status = (
             article.like(setup_session, article_id, "reader")
             if initial_reaction == "like"
@@ -110,7 +116,13 @@ def test_get_article_data_reads_reaction_flags_in_single_snapshot(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         setup_status = (
             article.like(setup_session, article_id, "reader")
             if initial_reaction == "like"
@@ -176,7 +188,13 @@ def test_get_comment_data_reads_reaction_flags_in_single_snapshot(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
         assert comment_id is not None
         setup_status = (
@@ -234,7 +252,13 @@ def test_reaction_reads_no_reaction_single_flag_and_guest(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -596,7 +620,13 @@ def test_feed_get_reads_relations_once_when_include_nonsub_false(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         assert not article.add_tags(setup_session, ["games"], article_id).is_error
         assert not user.sub_user(setup_session, "reader", "author").is_error
         assert not user.sub_tag(setup_session, "reader", "games").is_error
@@ -661,7 +691,13 @@ def test_analogous_projections_read_user_reactions_in_single_snapshot(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
         assert comment_id is not None
         if initial_reaction == "like":

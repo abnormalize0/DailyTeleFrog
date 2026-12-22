@@ -43,7 +43,13 @@ def test_reaction_type_rejects_noncanonical_values_in_mysql(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -89,7 +95,13 @@ def test_reaction_type_accepts_canonical_values_in_mysql(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -136,7 +148,13 @@ def test_canonical_reactions_consistent_across_single_and_batch_reads(
     """
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
 
@@ -255,7 +273,13 @@ def test_legacy_ci_noncanonical_reaction_row_consistent_across_readers(
                 ]
             )
             s.flush()
-            article_id = article.post(s, "Title", {"b": 1}, "author", {"p": 1})
+            article_id = article.post(
+                s,
+                "Title",
+                [{"type": "text", "content": "b"}],
+                "author",
+                {"text": "p", "image": ""},
+            )
             _, comment_id = comment.add(s, article_id, -1, "hello", "author")
             assert comment_id is not None
 

@@ -134,10 +134,12 @@ def configure_cors(raw: str | None) -> CORS:
     return cors
 
 
-# Жёсткий предел размера входящего HTTP-запроса (20 МБ): покрывает максимум
-# articles.body (16 МБ) + preview (64 КБ) + метаданные и отсекает гигантские
-# запросы до разбора JSON (см. decisions/0030-redact-error-response-logs.md).
-MAX_CONTENT_LENGTH = 20 * 1024 * 1024
+# Жёсткий предел размера входящего HTTP-запроса (2 МиБ): с запасом >2×
+# покрывает максимум POST /articles (64 блока × 2048 символов в UTF-8 +
+# метаданные) и отсекает гигантские запросы до разбора JSON (см.
+# decisions/0030-redact-error-response-logs.md и
+# decisions/0032-content-limits-blocks-and-server-preview.md).
+MAX_CONTENT_LENGTH = 2 * 1024 * 1024
 
 app = Flask(__name__)
 app.url_map.converters["int"] = _Int32Converter

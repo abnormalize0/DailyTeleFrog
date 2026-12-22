@@ -45,9 +45,9 @@ class _ModelWithNewTypeEnum(StrictBodyModel):
 def _count_function_calls(
     action: Callable[[], object],
     tracked_codes: dict[str, CodeType],
-    target_value: dict[str, object],
+    target_value: object,
 ) -> dict[str, int]:
-    """Считает вызовы указанных функций для конкретного словаря без моков."""
+    """Считает вызовы указанных функций для конкретного значения без моков."""
     code_to_name = {code: name for name, code in tracked_codes.items()}
     counts = {name: 0 for name in tracked_codes}
 
@@ -71,15 +71,12 @@ def _count_function_calls(
 
 def test_parse_body_traverses_dict_depth_and_floats_once() -> None:
     """`exceeds_max_depth` и `contains_non_finite_float` обходят `body` ровно 1 раз."""
-    body_data: dict[str, object] = {
-        "blocks": [{"type": "paragraph", "text": "Привет!", "score": 1.5}]
-    }
-    preview_data: dict[str, object] = {"summary": "Анонс"}
+    body_data: list[dict[str, str]] = [{"type": "text", "content": "Привет!"}]
     raw_payload = json.dumps(
         {
             "title": "Заголовок",
             "body": body_data,
-            "preview": preview_data,
+            "preview_text": "Анонс",
             "tags": ["rpg"],
         },
         ensure_ascii=False,
@@ -98,9 +95,7 @@ def test_parse_body_traverses_dict_depth_and_floats_once() -> None:
         "contains_non_finite_float": text_rules.contains_non_finite_float.__code__,
     }
     body_counts = _count_function_calls(_run, tracked, body_data)
-    preview_counts = _count_function_calls(_run, tracked, preview_data)
     assert body_counts == {"exceeds_max_depth": 1, "contains_non_finite_float": 1}
-    assert preview_counts == {"exceeds_max_depth": 1, "contains_non_finite_float": 1}
 
 
 def test_unwrap_annotation_unwraps_newtype_annotated_and_optional() -> None:

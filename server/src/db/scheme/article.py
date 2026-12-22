@@ -3,7 +3,7 @@
 статьи.
 """
 
-from sqlalchemy import BigInteger, ForeignKey, Index, String, false
+from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, false
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,9 +18,9 @@ class Article(Base):
     # не задумывался как идентификатор).
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    # Заголовок статьи. String(512) — с запасом, но конечный предел, так как
-    # заголовок по смыслу короткий текст, а не произвольный контент.
-    title: Mapped[str] = mapped_column(String(512))
+    # Заголовок статьи. String(256) — согласованный предел заголовка (степень
+    # двойки), см. decisions/0032-content-limits-blocks-and-server-preview.md.
+    title: Mapped[str] = mapped_column(String(256))
 
     # Мс с 1970 года — единый формат времени по проекту; используется для
     # сортировки и границ дат ленты (article.py::feed_get). Отдельный
@@ -30,13 +30,19 @@ class Article(Base):
     # decisions/0002-db-write-pattern-and-indexes.md).
     creation_date: Mapped[int] = mapped_column(BigInteger)
 
-    # Тело статьи — JSON произвольной, определяемой frontend'ом структуры
-    # (блочный редактор), сервер её не разбирает, поэтому текстовый тип, а не
-    # String(n). MEDIUMTEXT, а не Text: в 65 535 байт Text блочная разметка
-    # оставляет примерно 34 000 русских символов, а лонгрид бывает длиннее. Предел
-    # MEDIUMTEXT — 16 777 215 байт, API проверяет его до записи (см.
-    # src/api/schemas/base.py::ARTICLE_BODY_MAX_BYTES).
+    # Тело статьи — JSON-массив структурированных блоков (до 64 блоков × до
+    # 2048 символов каждый, см.
+    # decisions/0032-content-limits-blocks-and-server-preview.md). В UTF-8 с
+    # 4-байтовыми эмодзи и JSON-экранированием объём достигает ~530–800 КБ, что
+    # превышает предел TEXT (65 535 байт), поэтому используется MEDIUMTEXT.
     body: Mapped[str] = mapped_column(MEDIUMTEXT)
+
+    # Предсобранный сервером JSON-объект превью статьи `{"text": ...,
+    # "image": ...}` (до 2048 символов текста + до 2048 символов URL картинки,
+    # в сумме ≤ ~25 КБ — гарантированно помещается в TEXT). Хранится отдельной
+    # колонкой в articles вместо 1-к-1 таблицы, чтобы лента GET /articles не
+    # читала MEDIUMTEXT body и обходилась без лишнего JOIN/SELECT/INSERT.
+    article_preview: Mapped[str] = mapped_column(Text)
 
     # FK на users.username — у статьи всегда есть автор, поле обязательное
     # (без Optional): статья без автора не имеет смысла в модели проекта.

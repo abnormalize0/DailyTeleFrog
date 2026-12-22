@@ -187,8 +187,8 @@ def test_auth_login_uppercase_username_normalizes_session(
         LOCALHOST + "/articles",
         json={
             "title": "title",
-            "body": {"text": "body"},
-            "preview": {"text": "preview"},
+            "body": [{"type": "text", "content": "body"}],
+            "preview_text": "preview",
             "tags": ["tag1"],
         },
         headers=headers,

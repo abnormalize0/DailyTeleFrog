@@ -111,9 +111,9 @@ def get_article(
         article_id: id статьи.
         username: пользователь, от чьего имени просматривается статья
             (используется для is_liked/is_disliked).
-        raw_json: если `True`, возвращает поля `body` и `preview` как сырые
-            строки `SerializedJson` без `json.loads` (для прямой вставки в
-            HTTP-ответ без повторной пересериализации).
+        raw_json: если `True`, возвращает поля `body` и `article_preview` как
+            сырые строки `SerializedJson` без `json.loads` (для прямой вставки
+            в HTTP-ответ без повторной пересериализации).
 
     Returns:
         Кортеж (`Status`, dict): OK и данные статьи, либо ERROR и `None`.
@@ -158,16 +158,19 @@ def get_article(
         if raw_json
         else json.loads(article_info.body)
     )
+    preview_value: object = (
+        article.SerializedJson(article_info.article_preview)
+        if raw_json
+        else json.loads(article_info.article_preview)
+    )
     data: dict[str, object] = {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
         "body": body_value,
+        "article_preview": preview_value,
     }
     accessors: dict[str, _Accessor] = {
         "author_preview": lambda: user.preview(session, article_info.author_username),
-        "preview": lambda: article.preview(
-            session, article_id, check_exists=False, raw_json=raw_json
-        ),
         "likes": lambda: (request_status.Status.ok(), likes_val),
         "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
         "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
@@ -184,25 +187,31 @@ def post_article(
     session: Session,
     author: str,
     title: str,
-    body: Mapping[str, object] | article.SerializedJson,
-    preview: Mapping[str, object] | article.SerializedJson,
+    body: Sequence[Mapping[str, object]] | article.SerializedJson,
+    article_preview: Mapping[str, object] | article.SerializedJson,
     tags: list[str],
 ) -> tuple[request_status.Status, int | None]:
-    """Публикует новую статью и создает её теги.
+    """Публикует новую статью с предсобранным сервером превью и создает её теги.
 
     Args:
         session: сессия SQLAlchemy.
         author: username автора.
         title: заголовок статьи.
-        body: тело статьи (словарь или уже сериализованный `SerializedJson`).
-        preview: контент предпоказа (словарь или `SerializedJson`).
+        body: структурированное тело статьи (список блоков или уже
+            сериализованный `SerializedJson`).
+        article_preview: собранное сервером превью (`{"text", "image"}` или
+            `SerializedJson`).
         tags: список тегов статьи.
 
     Returns:
         Кортеж (`Status`, int): OK и id статьи, либо InvalidParameters и `None`.
     """
     article_id = article.post(
-        session=session, title=title, body=body, author=author, preview=preview
+        session=session,
+        title=title,
+        body=body,
+        author=author,
+        article_preview=article_preview,
     )
     status = article.add_tags(session=session, tags=tags, article_id=article_id)
     if status.is_error:
@@ -696,7 +705,7 @@ def feed_get(
         upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
         lower_rating: нижняя включительная граница `rating` или `None`.
         upper_rating: верхняя включительная граница `rating` или `None`.
-        raw_json: если `True`, оставляет `preview_content` в элементах ленты в
+        raw_json: если `True`, оставляет `article_preview` в элементах ленты в
             виде `SerializedJson` без `json.loads` для прямой вставки в HTTP-ответ.
 
     Returns:

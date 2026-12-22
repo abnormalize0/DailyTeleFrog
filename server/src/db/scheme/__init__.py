@@ -14,7 +14,6 @@ from .tag_relation import TagRelation
 from .user_relation import UserRelation
 from .article import Article
 from .article_tag import ArticleTag
-from .article_preview import ArticlePreview
 from .article_reaction import ArticleReaction
 from .comment import Comment
 from .comment_reaction import CommentReaction
@@ -24,7 +23,6 @@ from .refresh_token import RefreshToken
 __all__ = [
     "AccessToken",
     "Article",
-    "ArticlePreview",
     "ArticleReaction",
     "ArticleTag",
     "Base",

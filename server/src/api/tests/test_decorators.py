@@ -149,7 +149,7 @@ def test_log_request_handles_non_dict_and_empty_body(
     assert "<non-dict>" in caplog.text
 
 
-def test_app_max_content_length_is_20_mb_and_returns_413_problem_details(
+def test_app_max_content_length_is_2_mb_and_returns_413_problem_details(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Импорт src.api.api регистрирует все маршруты на shared.app.
@@ -157,7 +157,7 @@ def test_app_max_content_length_is_20_mb_and_returns_413_problem_details(
 
     assert api_module.routes is not None
 
-    expected_limit = 20 * 1024 * 1024
+    expected_limit = 2 * 1024 * 1024
     assert shared.app.config["MAX_CONTENT_LENGTH"] == expected_limit
 
     # Отправляем запрос больше лимита: Werkzeug отклоняет его с 413 до разбора
@@ -412,7 +412,7 @@ class _ForbiddenReadStream:
 def test_oversized_text_plain_returns_413_without_reading_stream(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Проверяет приоритет 413 над 400 при Content-Length > 20 МиБ и text/plain,
+    """Проверяет приоритет 413 над 400 при Content-Length > 2 МиБ и text/plain,
     причём поток тела запроса не вычитывается ни декоратором, ни parse_body.
     """
     from werkzeug.exceptions import RequestEntityTooLarge
@@ -421,7 +421,7 @@ def test_oversized_text_plain_returns_413_without_reading_stream(
     from src.api import schemas, validation
 
     assert api_module.routes is not None
-    expected_limit = 20 * 1024 * 1024
+    expected_limit = 2 * 1024 * 1024
     oversized_length = expected_limit + 1
 
     # Самопроверка ловушки: любое чтение потока действительно роняет тест.

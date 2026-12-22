@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-14
+updated: 2026-12-22
 superseded_by:
 supersedes:
 ---
@@ -15,7 +15,7 @@ supersedes:
 # 0007. Минимальные правила ввода для аккаунта и контента
 
 ## Правило для агента
-Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0025](0025-native-pydantic-and-drop-options-schema.md)), а не в коде метода. Для данных аккаунта, комментариев и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `DESCRIPTION_MAX_LENGTH`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `COMMENT_TEXT_MAX_LENGTH`, `TAG_MAX_LENGTH`, `TEXT_MAX_BYTES`, `ARTICLE_BODY_MAX_BYTES`). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
+Описывай ограничения поля в Pydantic-схеме `src/api/schemas/` (см. [0025](0025-native-pydantic-and-drop-options-schema.md)), а не в коде метода. Для данных аккаунта, статей, комментариев и тегов используй общие константы из `src/api/schemas/base.py` (`USERNAME_MAX_LENGTH`, `USERNAME_PATTERN`, `NICKNAME_MAX_LENGTH`, `EMAIL_MAX_LENGTH`, `EMAIL_PATTERN`, `AVATAR_MAX_LENGTH`, `AVATAR_PATTERN`, `URL_PATTERN`, `OPTIONAL_URL_PATTERN`, `DESCRIPTION_MAX_LENGTH`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`, `AUTH_FIELD_MAX_LENGTH`, `NO_CONTROL_CHARS_PATTERN`, `ARTICLE_TITLE_MAX_LENGTH`, `ARTICLE_BODY_MAX_BLOCKS`, `ARTICLE_BLOCK_CONTENT_MAX_LENGTH`, `ARTICLE_PREVIEW_TEXT_MAX_LENGTH`, `ARTICLE_PREVIEW_IMAGE_MAX_LENGTH`, `COMMENT_TEXT_MAX_LENGTH`, `TAG_MAX_LENGTH`). Актуальные лимиты контента, блочный `body`, проверка URL и серверная сборка `article_preview` закреплены в [0032](0032-content-limits-blocks-and-server-preview.md). При входе, рефреше/логауте и проверке текущего пароля форматные правила и `min_length` не применяй, но задавай единый защитный потолок `max_length=AUTH_FIELD_MAX_LENGTH`.
 
 ## Контекст
 Проверка всех методов некорректными запросами показала, что регистрация принимала пустые строки, NUL-символы и невалидный email, а API принимал статью с пустым заголовком и пустой комментарий. Пользователь попросил добавить минимальные проверки по принятым в индустрии нормам.
@@ -58,8 +58,8 @@ supersedes:
 ## Последствия
 - Клиенту нужно показывать новые причины отказа из `errors` и не отправлять пустые статьи и комментарии.
 - `POST /users` отклоняет `username` с заглавными буквами с кодом `422` (`pattern: "^[a-z0-9_-]+$"` в `openapi.json`).
-- Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 20 MB`) отсекает многомегабайтные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
-- `preview` статьи на пустоту не проверяется.
+- Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 2 МиБ`, см. [0032](0032-content-limits-blocks-and-server-preview.md)) отсекает крупные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
+- Лимиты `avatar` (2048 + `OPTIONAL_URL_PATTERN`), `description` (1024), `title` (256), `Comment.text` (2048), блочный `body` (`1..64 × 2048`), `preview_text`/`preview_image` (`article_preview`) и `MAX_CONTENT_LENGTH = 2 МиБ` обновлены в [0032](0032-content-limits-blocks-and-server-preview.md).
 - Теги с ведущими или хвостовыми пробельными/невидимыми символами (`" RPG"`, `"RPG "`, `"RPG\u200b"` и т.п.) явно отклоняются с `422` (`x-no-edge-whitespace: true` в `openapi.json`) без молчаливого тримминга, чтобы в MySQL (`utf8mb4_0900_ai_ci`, `NO PAD`) не плодились визуальные дубликаты и не обходились подписки/чёрный список; клиент должен сам обрезать крайние пробелы перед отправкой.
 - Фильтры `include_tags` и `exclude_tags` в `GET /articles` также отклоняют крайние пробельные/невидимые символы (`422`), но не проверяют `max_length` и `not_blank`.
 - Символы, которых нет в базе Unicode этой версии Python, считаются видимыми: иначе новые эмодзи отвергались бы как пустота.

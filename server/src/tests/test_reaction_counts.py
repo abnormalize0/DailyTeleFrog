@@ -55,7 +55,13 @@ def test_get_article_counts_reactions_in_single_query(
     add_user("u1")
     add_user("u2")
     add_user("u3")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     assert not article.like(session, article_id, "u1").is_error
     assert not article.like(session, article_id, "u2").is_error
     assert not article.dislike(session, article_id, "u3").is_error
@@ -82,7 +88,13 @@ def test_get_article_data_reaction_query_count_and_consistency(
     add_user("u1")
     add_user("u2")
     add_user("u3")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     assert not article.like(session, article_id, "u1").is_error
     assert not article.like(session, article_id, "u2").is_error
     assert not article.dislike(session, article_id, "u3").is_error
@@ -145,7 +157,13 @@ def test_get_comment_data_reaction_query_count_and_consistency(
     add_user("u1")
     add_user("u2")
     add_user("u3")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
     assert not comment.like(session, comment_id, "u1").is_error
@@ -210,7 +228,13 @@ def test_article_and_comment_rating_single_query(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "author")
     assert comment_id is not None
     assert not article.like(session, article_id, "reader").is_error
@@ -247,7 +271,13 @@ def test_get_article_preview_and_pages_get_single_reaction_query(
     add_user("author")
     add_user("u1")
     add_user("u2")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     assert not article.like(session, article_id, "u1").is_error
     assert not article.dislike(session, article_id, "u2").is_error
 
@@ -283,7 +313,13 @@ def test_reaction_counts_consistent_under_read_committed_concurrent_switch(
     """
     commit_rows(user_row("author"), user_row("reader"))
     with Session(db_engine) as setup_session:
-        article_id = article.post(setup_session, "Title", {"b": 1}, "author", {"p": 1})
+        article_id = article.post(
+            setup_session,
+            "Title",
+            [{"type": "text", "content": "b"}],
+            "author",
+            {"text": "p", "image": ""},
+        )
         assert not article.like(setup_session, article_id, "reader").is_error
         _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
         assert comment_id is not None

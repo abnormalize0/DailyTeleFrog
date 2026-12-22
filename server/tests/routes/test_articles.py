@@ -56,9 +56,16 @@ def test_articles_post(
     _, _, _, _, access_token, _ = add_user()
     article = {
         "title": "test_name",
-        "preview": {"type": "image", "data": "ref"},
+        "preview_text": "test preview",
+        "preview_image": "https://cdn.example.com/ref.png",
         "tags": ["tag1", "tag2", "tag3"],
-        "body": {"block1": "text"},
+        "body": [
+            {"type": "heading", "content": "Раздел 1"},
+            {"type": "text", "content": "text"},
+            {"type": "rating", "content": "9/10\nОтлично"},
+            {"type": "video", "content": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+            {"type": "image", "content": "https://cdn.example.com/pic.png"},
+        ],
     }
 
     # happy path
@@ -72,18 +79,30 @@ def test_articles_post(
     article_id = answer.json()["article_id"]
     assert answer.headers["Location"] == f"/articles/{article_id}"
 
-    # Проверка, что статья действительно доступна по адресу из Location.
-    assert_ok(
-        requests.get(LOCALHOST + answer.headers["Location"], timeout=REQUEST_TIMEOUT_S)
+    # Проверка, что статья действительно доступна по адресу из Location
+    # и содержит собранный сервером article_preview и структурированный body.
+    created_resp = requests.get(
+        LOCALHOST + answer.headers["Location"], timeout=REQUEST_TIMEOUT_S
     )
+    assert_ok(created_resp)
+    created_article = created_resp.json()["article"]
+    assert created_article["body"] == article["body"]
+    assert created_article["article_preview"] == {
+        "text": "test preview",
+        "image": "https://cdn.example.com/ref.png",
+    }
 
-    # Проверка, что значения предельной длины реально сохраняются: статья длиннее
-    # предела TEXT (65 535 байт) помещается в MEDIUMTEXT.
+    # Проверка, что значения предельной длины реально сохраняются: 64 блока по
+    # 2048 четырёхбайтовых эмодзи/символов (~530 КБ в MEDIUMTEXT), title 256,
+    # preview_text 2048, preview_image 2048, 30 тегов по 64 символа.
+    url_prefix = "https://cdn.example.com/"
+    max_url = url_prefix + ("a" * (2048 - len(url_prefix)))
     long_article = {
-        "title": "t" * 512,
-        "preview": {"data": "p" * 65000},
-        "tags": ["т" * 64],
-        "body": {"data": "б" * 100000},
+        "title": "t" * 256,
+        "preview_text": "п" * 2048,
+        "preview_image": max_url,
+        "tags": [f"т{i:02d}" + ("т" * 61) for i in range(30)],
+        "body": [{"type": "text", "content": "🐸" * 2048} for _ in range(64)],
     }
     answer = requests.post(
         LOCALHOST + ENDPOINT,
@@ -93,16 +112,65 @@ def test_articles_post(
     )
     assert_ok(answer, 201)
 
-    # Проверка, что предел считается в байтах хранимого вида, а не в символах:
-    # 33000 кириллических символов занимают 66000 байт и в TEXT не помещаются.
-    answer = requests.post(
+    # Проверка граничных нарушений (N + 1) и невалидных URL/превью с 422.
+    over_limit_cases = [
+        ({**article, "title": "t" * 257}, "/title"),
+        ({**article, "body": [{"type": "text", "content": "ok"}] * 65}, "/body"),
+        (
+            {**article, "body": [{"type": "text", "content": "x" * 2049}]},
+            "/body/0/content",
+        ),
+        (
+            {**article, "body": [{"type": "image", "content": "javascript:alert(1)"}]},
+            "/body/0/content",
+        ),
+        (
+            {**article, "body": [{"type": "video", "content": "not-a-url"}]},
+            "/body/0/content",
+        ),
+        ({**article, "preview_text": "п" * 2049}, "/preview_text"),
+        ({**article, "preview_image": max_url + "a"}, "/preview_image"),
+        ({**article, "preview_image": "not-a-url"}, "/preview_image"),
+        (
+            {
+                "title": "Без превью",
+                "body": [{"type": "image", "content": "https://cdn.example.com/m.png"}],
+            },
+            "/preview_text",
+        ),
+    ]
+    for bad_payload, expected_pointer in over_limit_cases:
+        answer = requests.post(
+            LOCALHOST + ENDPOINT,
+            json=bad_payload,
+            headers=auth_headers(access_token),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_error(answer, "validation", "Wrong request parameters structure")
+        assert any(
+            err["pointer"] == expected_pointer for err in answer.json()["errors"]
+        ), (expected_pointer, answer.json())
+
+    # Пост из одной картинки (только preview_image, без preview_text) допустим.
+    image_only_answer = requests.post(
         LOCALHOST + ENDPOINT,
-        json={**long_article, "preview": {"data": "п" * 33000}},
+        json={
+            "title": "Мем",
+            "body": [{"type": "image", "content": "https://cdn.example.com/meme.png"}],
+            "preview_image": "https://cdn.example.com/meme-cover.png",
+        },
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert_error(answer, "validation", "Wrong request parameters structure")
-    assert answer.json()["errors"][0]["pointer"] == "/preview"
+    assert_ok(image_only_answer, 201)
+    image_only_id = image_only_answer.json()["article_id"]
+    image_only_data = requests.get(
+        f"{LOCALHOST}/articles/{image_only_id}", timeout=REQUEST_TIMEOUT_S
+    ).json()["article"]
+    assert image_only_data["article_preview"] == {
+        "text": "",
+        "image": "https://cdn.example.com/meme-cover.png",
+    }
 
     # Проверка, что нельзя выставить статье одинаковые теги, в том числе отличающиеся
     # только регистром, и что статья при этом не создаётся.
@@ -179,14 +247,14 @@ def test_articles_post(
     )
     assert_error(answer, "bad-request", BAD_BODY_ERROR)
 
-    # Проверка, что многострочный текст в body и preview с \n/\r/\t принимается,
-    # а вложенный NUL-байт в ключе словаря body отклоняется с 422.
+    # Проверка, что многострочный текст в body и preview_text с \n/\r/\t
+    # принимается, а вложенный NUL-байт в body отклоняется с 422.
     answer = requests.post(
         LOCALHOST + ENDPOINT,
         json={
             "title": "Многострочный контент",
-            "preview": {"text": "строка 1\n\tстрока 2"},
-            "body": {"block1": "абзац 1\r\n\tабзац 2"},
+            "preview_text": "строка 1\n\tстрока 2",
+            "body": [{"type": "text", "content": "абзац 1\r\n\tабзац 2"}],
         },
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
@@ -195,7 +263,10 @@ def test_articles_post(
 
     answer = requests.post(
         LOCALHOST + ENDPOINT,
-        json={**article, "body": {"bad\x00key": "value"}},
+        json={
+            **article,
+            "body": [{"type": "text", "content": "bad\x00value"}],
+        },
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -217,17 +288,11 @@ def test_articles_get(
     _, _, _, _, liker_token, _ = add_user()
     headers = auth_headers(access_token)
 
-    article_1 = add_article(
-        access_token, tags=["tag1", "tag2"], preview={"type": "text", "data": "text1"}
-    )
-    article_2 = add_article(
-        access_token, tags=["tag2", "tag3"], preview={"type": "text", "data": "text2"}
-    )
+    article_1 = add_article(access_token, tags=["tag1", "tag2"], preview_text="text1")
+    article_2 = add_article(access_token, tags=["tag2", "tag3"], preview_text="text2")
     like_article(article_2, access_token2)
 
-    article_3 = add_article(
-        access_token, tags=["tag1", "tag4"], preview={"type": "text", "data": "text3"}
-    )
+    article_3 = add_article(access_token, tags=["tag1", "tag4"], preview_text="text3")
     like_article(article_3, access_token2)
     like_article(article_3, liker_token)
 
@@ -318,7 +383,8 @@ def test_articles_get(
     assert _feed_ids(answer) == [article_3, article_2, article_1]
     page = answer.json()["articles"]
     for article in page:
-        assert "preview_content" in article
+        assert "article_preview" in article
+        assert set(article["article_preview"].keys()) == {"text", "image"}
         assert "tags" in article
         assert "creation_date" in article
         assert "author_preview" in article
@@ -328,6 +394,11 @@ def test_articles_get(
         assert "comments_count" in article
         assert "is_liked" in article
         assert "is_disliked" in article
+    assert [item["article_preview"] for item in page] == [
+        {"text": "text3", "image": ""},
+        {"text": "text2", "image": ""},
+        {"text": "text1", "image": ""},
+    ]
     assert page[0]["author_preview"]["username"] == username
 
     # sort by rating, ascending
@@ -402,9 +473,7 @@ def test_articles_get(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 204)
-    article_4 = add_article(
-        access_token2, tags=["tag5"], preview={"type": "text", "data": "text4"}
-    )
+    article_4 = add_article(access_token2, tags=["tag5"], preview_text="text4")
     answer = requests.get(
         LOCALHOST + ENDPOINT,
         headers=headers,
@@ -435,7 +504,7 @@ def test_articles_get(
             add_article(
                 access_token3,
                 tags=["pagination_tag"],
-                preview={"type": "text", "data": f"page_text_{i}"},
+                preview_text=f"page_text_{i}",
             )
         )
     first_page = _get_articles(
@@ -464,9 +533,7 @@ def test_articles_get(
     assert second_page.json()["has_more"] is False
     assert second_page.json()["next_cursor"] is None
 
-    yo_article = add_article(
-        access_token, tags=["ёж"], preview={"type": "text", "data": "yo"}
-    )
+    yo_article = add_article(access_token, tags=["ёж"], preview_text="yo")
     answer = _get_articles({"include_tags": ["ёж", "еж"]}, headers)
     assert _feed_ids(answer) == [yo_article]
 
@@ -601,7 +668,7 @@ def test_articles_post_rejects_deeply_nested_json(add_user: AddUserFixture) -> N
 
     for depth in (100, 500, 1500):
         nested = '{"a":' * depth + "1" + "}" * depth
-        payload = '{"title":"nested","body":' + nested + ',"preview":{"p":1}}'
+        payload = '{"title":"nested","body":[' + nested + '],"preview_text":"ok"}'
         answer = requests.post(
             LOCALHOST + ENDPOINT,
             data=payload.encode("utf-8"),
@@ -612,30 +679,28 @@ def test_articles_post_rejects_deeply_nested_json(add_user: AddUserFixture) -> N
 
 
 def test_articles_post_rejects_non_finite_floats(add_user: AddUserFixture) -> None:
-    """NaN/Infinity/-Infinity в body и preview должны отклоняться с 422."""
+    """NaN/Infinity/-Infinity в body должны отклоняться с 422."""
     _, _, _, _, access_token, _ = add_user()
     headers = {**auth_headers(access_token), "Content-Type": "application/json"}
 
     articles_before = len(_feed_ids(_get_articles()))
 
     for token in ("NaN", "Infinity", "-Infinity"):
-        for field in ("body", "preview"):
-            body_json = f'{{"val": [{token}]}}' if field == "body" else '{"ok": 1}'
-            preview_json = f'{{"val": {token}}}' if field == "preview" else '{"ok": 1}'
-            payload = (
-                f'{{"title": "nan_test", "body": {body_json}, '
-                f'"preview": {preview_json}}}'
-            )
-            answer = requests.post(
-                LOCALHOST + ENDPOINT,
-                data=payload.encode("utf-8"),
-                headers=headers,
-                timeout=REQUEST_TIMEOUT_S,
-            )
-            assert_error(answer, "validation", "Wrong request parameters structure")
-            assert answer.json()["errors"] == [
-                {"pointer": f"/{field}", "detail": "must not contain NaN or Infinity"}
-            ]
+        payload = (
+            f'{{"title": "nan_test", '
+            f'"body": [{{"type": "text", "content": {token}}}], '
+            f'"preview_text": "ok"}}'
+        )
+        answer = requests.post(
+            LOCALHOST + ENDPOINT,
+            data=payload.encode("utf-8"),
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_error(answer, "validation", "Wrong request parameters structure")
+        assert answer.json()["errors"] == [
+            {"pointer": "/body", "detail": "must not contain NaN or Infinity"}
+        ]
 
     articles_after = len(_feed_ids(_get_articles()))
     assert articles_after == articles_before

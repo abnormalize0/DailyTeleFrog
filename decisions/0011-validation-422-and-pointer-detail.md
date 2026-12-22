@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, articles, comments, users, tests]
 files: [server/src/request_status.py, server/src/api/errors.py, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/schemas/, server/src/api/routes/, server/src/db/, server/tests/helpers.py]
 date: 2026-11-24
-updated: 2026-12-21
+updated: 2026-12-22
 superseded_by:
 supersedes:
 ---
@@ -17,7 +17,7 @@ supersedes:
 Уточняет и обновляет таблицу ошибок и формат поля `errors` из [0004](0004-rest-api.md). В [0025](0025-native-pydantic-and-drop-options-schema.md) сама валидация переведена на нативный Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`) с полным сохранением контракта `400`/`422` и `pointer`/`detail`.
 
 ## Правило для агента
-- Приоритет ошибок при разборе тела запроса: `413 > 400 > 422`. Запрос с `Content-Length > MAX_CONTENT_LENGTH` (20 МиБ) отклоняется с `413` (`application/problem+json`, `type: "about:blank"`) до проверки `Content-Type` и без вычитывания потока (см. [0030](0030-redact-error-response-logs.md)).
+- Приоритет ошибок при разборе тела запроса: `413 > 400 > 422`. Запрос с `Content-Length > MAX_CONTENT_LENGTH` (актуальный лимит — 2 МиБ по [0032](0032-content-limits-blocks-and-server-preview.md)) отклоняется с `413` (`application/problem+json`, `type: "about:blank"`) до проверки `Content-Type` и без вычитывания потока (см. [0030](0030-redact-error-response-logs.md)).
 - Синтаксически некорректное JSON-тело в пределах лимита (битый JSON, не-объект, пустое тело, неверный `Content-Type`, включая `chunked` с не-JSON типом без вычитывания потока) возвращает `400 /errors/bad-request` (`ErrorType.BadRequest`) **без** `errors`.
 - Любая семантическая ошибка валидации параметров или значений (включая императивные проверки в роутах и `src/db/`) возвращает `422 /errors/validation` (`ErrorType.InvalidParameters`) с непустым массивом `errors: [{"pointer", "detail"}]`.
 - Формат `pointer`: `"/<имя>"` для параметров body и query, `"/<имя>/<индекс>"` для элементов списков (см. [0031](0031-list-item-json-pointer-index.md)); `""` для ошибки уровня всего запроса.

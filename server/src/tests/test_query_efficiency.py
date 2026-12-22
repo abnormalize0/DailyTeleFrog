@@ -42,7 +42,13 @@ def test_is_article_not_exist_fetches_only_id(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("frog")
-    article_id = article.post(session, "Title", {"blocks": ["huge"]}, "frog", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "huge"}],
+        "frog",
+        {"text": "p", "image": ""},
+    )
 
     with _capture_sql(session) as sql:
         assert not article.is_article_not_exist(session, article_id)
@@ -82,9 +88,9 @@ def test_pages_get_uses_constant_query_count_and_no_body(
         aid = article.post(
             session,
             title,
-            {"blocks": ["large-body-content"]},
+            [{"type": "text", "content": "large-body-content"}],
             author_name,
-            {"lead": title},
+            {"text": title, "image": ""},
         )
         assert not article.add_tags(session, [tag], aid).is_error
         return aid
@@ -155,8 +161,20 @@ def test_feed_get_skips_article_soft_deleted_between_id_fetch_and_preview(
 ) -> None:
     commit_rows(user_row("author"), user_row("viewer"))
     with Session(db_engine) as setup_session:
-        a1 = article.post(setup_session, "Will Delete", {"b": 1}, "author", {"p": 1})
-        a2 = article.post(setup_session, "Stays Alive", {"b": 2}, "author", {"p": 2})
+        a1 = article.post(
+            setup_session,
+            "Will Delete",
+            [{"type": "text", "content": "1"}],
+            "author",
+            {"text": "p1", "image": ""},
+        )
+        a2 = article.post(
+            setup_session,
+            "Stays Alive",
+            [{"type": "text", "content": "2"}],
+            "author",
+            {"text": "p2", "image": ""},
+        )
         setup_session.commit()
 
     deleted_once = False
@@ -209,7 +227,11 @@ def test_get_article_preview_and_data_avoid_body_and_redundant_checks(
     add_user("author")
     add_user("viewer")
     article_id = article.post(
-        session, "Title", {"blocks": ["secret-body"]}, "author", {"lead": "ok"}
+        session,
+        "Title",
+        [{"type": "text", "content": "secret-body"}],
+        "author",
+        {"text": "ok", "image": ""},
     )
     assert not article.add_tags(session, ["tag1"], article_id).is_error
 
@@ -247,7 +269,7 @@ def test_get_article_preview_and_data_avoid_body_and_redundant_checks(
         status_full, full_data = backend.get_article(session, article_id, "viewer")
     assert not status_full.is_error
     assert full_data is not None
-    assert full_data["body"] == {"blocks": ["secret-body"]}
+    assert full_data["body"] == [{"type": "text", "content": "secret-body"}]
     full_articles_queries = [stmt for stmt in full_sql if "FROM articles" in stmt]
     assert len(full_articles_queries) == 1
 
@@ -410,7 +432,13 @@ def test_article_single_query_existence_reactions(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     with _capture_sql(session) as sql:
         assert not article.like(session, article_id, "reader").is_error
@@ -448,7 +476,13 @@ def test_comment_single_query_existence_reactions_and_date(
     add_user("author")
     add_user("commenter")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
     assert comment_id is not None
 
@@ -512,7 +546,13 @@ def test_get_article_computes_comments_count_without_count_query(
 ) -> None:
     add_user("author")
     add_user("commenter")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     _, root_id = comment.add(session, article_id, -1, "root", "author")
     assert root_id is not None
@@ -541,7 +581,11 @@ def test_article_delete_avoids_body_and_updates_without_full_load(
     add_user("author")
     add_user("other")
     article_id = article.post(
-        session, "Title", {"blocks": ["huge-body-payload"]}, "author", {"lead": "ok"}
+        session,
+        "Title",
+        [{"type": "text", "content": "huge-body-payload"}],
+        "author",
+        {"text": "ok", "image": ""},
     )
 
     # Негативный случай: чужую статью удалить нельзя, body при проверке не читается.
@@ -587,7 +631,13 @@ def test_comment_add_parent_check_fetches_only_id(
 ) -> None:
     add_user("author")
     add_user("reader")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, root_id = comment.add(session, article_id, -1, "root text", "author")
     assert root_id is not None
 
@@ -624,7 +674,13 @@ def test_get_comment_data_single_existence_check_and_negative_cases(
     add_user("author")
     add_user("commenter")
     add_user("viewer")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
     assert comment_id is not None
     assert not comment.like(session, comment_id, "viewer").is_error
@@ -693,7 +749,13 @@ def test_get_comment_data_matches_status_and_creation_date_without_extra_reads(
     add_user("author")
     add_user("commenter")
     add_user("viewer")
-    article_id = article.post(session, "Title", {"b": 1}, "author", {"p": 1})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, comment_id = comment.add(session, article_id, -1, "hello", "commenter")
     assert comment_id is not None
     assert not comment.like(session, comment_id, "viewer").is_error

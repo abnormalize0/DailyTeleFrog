@@ -16,7 +16,13 @@ from pydantic import Field, ValidationError
 
 from src.api import openapi, schemas, shared, validation
 from src.api.schemas.articles import ARTICLE_TAGS_MAX_ITEMS
-from src.api.schemas.base import TEXT_MAX_BYTES, StrictBodyModel, StrictQueryModel
+from src.api.schemas.base import (
+    ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
+    ARTICLE_BODY_MAX_BLOCKS,
+    ARTICLE_PREVIEW_TEXT_MAX_LENGTH,
+    StrictBodyModel,
+    StrictQueryModel,
+)
 
 importlib.import_module("src.api.api")
 
@@ -44,28 +50,29 @@ class _EnumQuery(StrictQueryModel):
 
 
 def test_direct_model_validate_enforces_all_schema_rules() -> None:
-    """Прямой `model_validate` применяет not_blank, pattern, max_bytes и списки."""
+    """Прямой `model_validate` применяет not_blank, pattern, лимиты блоков и списки."""
+    valid_body = [{"type": "text", "content": "Текст статьи"}]
     with pytest.raises(ValidationError):
         schemas.ArticlesPostRequest.model_validate(
-            {"title": "   ", "body": {"a": 1}, "preview": {"p": 1}}
+            {"title": "   ", "body": valid_body, "preview_text": "Анонс"}
         )
 
     with pytest.raises(ValidationError):
         schemas.ArticlesPostRequest.model_validate(
-            {"title": "bad\x01title", "body": {"a": 1}, "preview": {"p": 1}}
+            {"title": "bad\x01title", "body": valid_body, "preview_text": "Анонс"}
         )
 
     with pytest.raises(ValidationError):
         schemas.ArticlesPostRequest.model_validate(
-            {"title": "ok", "body": {}, "preview": {"p": 1}}
+            {"title": "ok", "body": [], "preview_text": "Анонс"}
         )
 
     with pytest.raises(ValidationError):
         schemas.ArticlesPostRequest.model_validate(
             {
                 "title": "ok",
-                "body": {"a": 1},
-                "preview": {"p": "x" * (TEXT_MAX_BYTES + 1)},
+                "body": valid_body,
+                "preview_text": "x" * (ARTICLE_PREVIEW_TEXT_MAX_LENGTH + 1),
             }
         )
 
@@ -73,8 +80,8 @@ def test_direct_model_validate_enforces_all_schema_rules() -> None:
         schemas.ArticlesPostRequest.model_validate(
             {
                 "title": "ok",
-                "body": {"a": 1},
-                "preview": {"p": 1},
+                "body": valid_body,
+                "preview_text": "Анонс",
                 "tags": ["good", "   "],
             }
         )
@@ -83,8 +90,8 @@ def test_direct_model_validate_enforces_all_schema_rules() -> None:
         schemas.ArticlesPostRequest.model_validate(
             {
                 "title": "ok",
-                "body": {"a": 1},
-                "preview": {"p": 1},
+                "body": valid_body,
+                "preview_text": "Анонс",
                 "tags": ["t"] * (ARTICLE_TAGS_MAX_ITEMS + 1),
             }
         )
@@ -206,8 +213,15 @@ def test_openapi_has_no_legacy_options_keys() -> None:
     assert isinstance(oa_schemas, dict)
     articles_post = oa_schemas["ArticlesPostRequest"]["properties"]
     assert articles_post["title"].get("x-not-blank") is True
-    assert articles_post["body"].get("x-not-blank") is True
-    assert articles_post["body"].get("x-max-bytes") == schemas.ARTICLE_BODY_MAX_BYTES
+    assert articles_post["body"].get("minItems") == 1
+    assert articles_post["body"].get("maxItems") == ARTICLE_BODY_MAX_BLOCKS
+    assert articles_post["preview_text"].get("x-not-blank") is True
+    assert articles_post["preview_text"].get("maxLength") == (
+        ARTICLE_PREVIEW_TEXT_MAX_LENGTH
+    )
+    article_block = oa_schemas["ArticleBlock"]["properties"]
+    assert article_block["content"].get("x-not-blank") is True
+    assert article_block["content"].get("maxLength") == ARTICLE_BLOCK_CONTENT_MAX_LENGTH
     assert articles_post["tags"].get("maxItems") == ARTICLE_TAGS_MAX_ITEMS
     assert articles_post["tags"]["items"].get("x-not-blank") is True
 

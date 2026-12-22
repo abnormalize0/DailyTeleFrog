@@ -18,7 +18,13 @@ def test_comment_get_active_root_reply_and_reactions(
     add_user("author")
     add_user("commenter")
     add_user("viewer")
-    article_id = article.post(session, "Title", {"blocks": []}, "author", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     status, root_id = comment.add(session, article_id, -1, "Root text", "commenter")
     assert not status.is_error and root_id is not None
@@ -73,7 +79,13 @@ def test_comment_get_deleted_author_deleted_comment_and_deleted_article(
     """Проверяет удалённого автора, мягко удалённый комментарий и удалённую статью."""
     add_user("author")
     add_user("commenter")
-    article_id = article.post(session, "Title", {"blocks": []}, "author", {})
+    article_id = article.post(
+        session,
+        "Title",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
 
     status, root_id = comment.add(session, article_id, -1, "Root text", "commenter")
     assert not status.is_error and root_id is not None

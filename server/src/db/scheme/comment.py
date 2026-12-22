@@ -38,10 +38,11 @@ class Comment(Base):
         ForeignKey("users.username"), index=True
     )
 
-    # Текст комментария ограничен 512 символами (кодовыми точками Unicode)
+    # Текст комментария ограничен 2048 символами (кодовыми точками Unicode)
     # на уровне колонки и API-схемы (см.
-    # src/api/schemas/base.py::COMMENT_TEXT_MAX_LENGTH).
-    text: Mapped[str] = mapped_column(String(512))
+    # src/api/schemas/base.py::COMMENT_TEXT_MAX_LENGTH и
+    # decisions/0032-content-limits-blocks-and-server-preview.md).
+    text: Mapped[str] = mapped_column(String(2048))
 
     # Мс с 1970 года — единый формат времени по проекту.
     creation_date: Mapped[int] = mapped_column(BigInteger)

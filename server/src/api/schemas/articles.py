@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Annotated, Literal, get_args
 
 from pydantic import (
@@ -16,24 +18,36 @@ from pydantic import (
 )
 from pydantic_core import InitErrorDetails
 
+from ...db.article import SerializedJson
 from ...db.article_feed import FeedCursor, decode_cursor
 from ...db.scheme.base import INT32_MAX, INT64_MAX, INT64_MIN
 from .base import (
-    ARTICLE_BODY_MAX_BYTES,
+    ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
+    ARTICLE_BODY_MAX_BLOCKS,
+    ARTICLE_PREVIEW_IMAGE_MAX_LENGTH,
+    ARTICLE_PREVIEW_TEXT_MAX_LENGTH,
     ARTICLE_TITLE_MAX_LENGTH,
     COMMENT_TEXT_MAX_LENGTH,
     NO_CONTROL_CHARS_PATTERN,
-    TEXT_MAX_BYTES,
+    NO_CONTROL_CHARS_REASON,
+    OPTIONAL_URL_PATTERN,
+    URL_PATTERN,
+    URL_PATTERN_REASON,
     ApiResponseModel,
-    JsonObject,
     StrictBodyModel,
     StrictQueryModel,
     TagFilterItem,
     TagItem,
-    make_json_object_validator,
+    _StrictInputModel,
+    _ValidationInfo,
     make_not_blank_validator,
 )
 from .common import AuthorPreview, DeletedAuthorPreview
+
+ArticleBlockType = Literal["text", "heading", "rating", "video", "image"]
+
+_NO_CONTROL_CHARS_RE = re.compile(NO_CONTROL_CHARS_PATTERN)
+_URL_RE = re.compile(URL_PATTERN)
 
 ArticleDataField = Literal[
     "likes",
@@ -54,6 +68,70 @@ ARTICLE_DATA_FIELDS: tuple[str, ...] = get_args(ArticleDataField)
 ARTICLE_TAGS_MAX_ITEMS = 30
 
 
+class ArticleBlock(_StrictInputModel):
+    """Входной структурированный блок тела статьи (см. decisions/0032)."""
+
+    type: ArticleBlockType
+    content: Annotated[
+        str,
+        BeforeValidator(
+            make_not_blank_validator(max_length=ARTICLE_BLOCK_CONTENT_MAX_LENGTH)
+        ),
+    ] = Field(
+        ...,
+        max_length=ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
+        json_schema_extra={"x-not-blank": True},
+    )
+
+    @model_validator(mode="after")
+    def _validate_content_by_type(self) -> ArticleBlock:
+        """Проверяет формат `content` в зависимости от типа блока.
+
+        Используется `fullmatch`, а не `match`: в Python `re` якорь `$` при
+        `match` совпадает перед завершающим `\\n`, тогда как Rust `regex` в
+        Pydantic `Field(pattern=...)` и `fullmatch` отклоняют хвост `\\n`.
+        """
+        if self.type == "heading" and not _NO_CONTROL_CHARS_RE.fullmatch(self.content):
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__,
+                [
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("content",),
+                        input=self.content,
+                        ctx={"error": ValueError(NO_CONTROL_CHARS_REASON)},
+                    )
+                ],
+            )
+        if self.type in ("video", "image") and not _URL_RE.fullmatch(self.content):
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__,
+                [
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("content",),
+                        input=self.content,
+                        ctx={"error": ValueError(URL_PATTERN_REASON)},
+                    )
+                ],
+            )
+        return self
+
+
+class ArticleBlockResponse(ApiResponseModel):
+    """Структурированный блок тела статьи в ответе `GET /articles/{id}`."""
+
+    type: ArticleBlockType
+    content: str
+
+
+class ArticlePreviewPayload(ApiResponseModel):
+    """Собранное сервером превью статьи (`article_preview`)."""
+
+    text: str
+    image: str
+
+
 class ArticlesPostRequest(StrictBodyModel):
     """Тело запроса POST /articles."""
 
@@ -66,27 +144,72 @@ class ArticlesPostRequest(StrictBodyModel):
         pattern=NO_CONTROL_CHARS_PATTERN,
         json_schema_extra={"x-not-blank": True},
     )
-    body: Annotated[
-        JsonObject,
-        make_json_object_validator(not_blank=True, max_bytes=ARTICLE_BODY_MAX_BYTES),
-    ] = Field(
+    body: list[ArticleBlock] = Field(
         ...,
-        json_schema_extra={
-            "x-not-blank": True,
-            "x-max-bytes": ARTICLE_BODY_MAX_BYTES,
-        },
+        min_length=1,
+        max_length=ARTICLE_BODY_MAX_BLOCKS,
     )
-    preview: Annotated[
-        JsonObject,
-        make_json_object_validator(max_bytes=TEXT_MAX_BYTES),
+    preview_text: Annotated[
+        str,
+        BeforeValidator(
+            make_not_blank_validator(
+                max_length=ARTICLE_PREVIEW_TEXT_MAX_LENGTH,
+                allow_empty=True,
+            )
+        ),
     ] = Field(
-        ...,
-        json_schema_extra={"x-max-bytes": TEXT_MAX_BYTES},
+        default="",
+        max_length=ARTICLE_PREVIEW_TEXT_MAX_LENGTH,
+        json_schema_extra={"x-not-blank": True},
+    )
+    preview_image: str = Field(
+        default="",
+        max_length=ARTICLE_PREVIEW_IMAGE_MAX_LENGTH,
+        pattern=OPTIONAL_URL_PATTERN,
     )
     tags: list[TagItem] = Field(
         default_factory=list,
         max_length=ARTICLE_TAGS_MAX_ITEMS,
     )
+
+    @model_validator(mode="after")
+    def _validate_preview_and_serialize(
+        self, info: _ValidationInfo
+    ) -> ArticlesPostRequest:
+        """Требует непустой `preview_text` или `preview_image` и однократно
+        сериализует `body` и `article_preview` для записи в БД.
+        """
+        if not self.preview_text and not self.preview_image:
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__,
+                [
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("preview_text",),
+                        input=self.preview_text,
+                        ctx={
+                            "error": ValueError(
+                                "either preview_text or preview_image must be provided"
+                            )
+                        },
+                    )
+                ],
+            )
+        if isinstance(info.context, dict):
+            bucket = info.context.get("serialized_json")
+            if isinstance(bucket, dict):
+                body_dicts = [block.model_dump(mode="python") for block in self.body]
+                bucket["body"] = SerializedJson(
+                    json.dumps(body_dicts, ensure_ascii=False, allow_nan=False)
+                )
+                preview_dict = {
+                    "text": self.preview_text,
+                    "image": self.preview_image,
+                }
+                bucket["article_preview"] = SerializedJson(
+                    json.dumps(preview_dict, ensure_ascii=False, allow_nan=False)
+                )
+        return self
 
 
 class ArticleCreateResponse(ApiResponseModel):
@@ -217,7 +340,7 @@ class ArticlePreviewResponse(ApiResponseModel):
     title: str
     creation_date: int
     author_preview: AuthorPreview | DeletedAuthorPreview
-    preview_content: JsonObject
+    article_preview: ArticlePreviewPayload
     likes: int
     dislikes: int
     rating: int
@@ -257,9 +380,9 @@ class ArticleFullPayload(ApiResponseModel):
 
     creation_date: int
     title: str
-    body: JsonObject
+    body: list[ArticleBlockResponse]
     author_preview: AuthorPreview | DeletedAuthorPreview
-    preview: JsonObject
+    article_preview: ArticlePreviewPayload
     likes: int
     dislikes: int
     rating: int

@@ -27,6 +27,13 @@ _JSON_OBJECT_VALIDATOR = SchemaValidator(
     core_schema.typed_dict_schema({}, extra_behavior="ignore"),
 )
 
+# Аналогичный Rust-валидатор JSON-массива объектов (`Article.body`): проверяет
+# верхнеуровневый `[...]` и синтаксис каждого объекта-блока без аллокации строк
+# и полей в Python (возвращает только пустые `{}` по числу блоков).
+_JSON_OBJECT_ARRAY_VALIDATOR = SchemaValidator(
+    core_schema.list_schema(core_schema.typed_dict_schema({}, extra_behavior="ignore")),
+)
+
 # Размер чанка при кодировании больших строк в UTF-8: у UCS-2 строк (кириллица)
 # одиночный `str.encode("utf-8")` в CPython резервирует временный буфер 3× длины
 # строки; чанкование по 256 КБ удерживает пиковую память на уровне ~2× UTF-8.
@@ -185,8 +192,7 @@ def validate_raw_json_object_bytes(raw: object, *, field_name: str) -> bytes:
     Используется на горячих путях чтения статей (`GET /articles/{id}`,
     `GET /articles`), чтобы гарантированно не отдавать клиенту синтаксически
     битый HTTP JSON при повреждении данных в БД, но при этом не тратить CPU и
-    память на десериализацию и повторную сериализацию многомегабайтного `body`
-    или пакета `preview_content`.
+    память на десериализацию и повторную сериализацию `article_preview`.
 
     Args:
         raw: сырая строка JSON из БД (`SerializedJson`).
@@ -207,6 +213,38 @@ def validate_raw_json_object_bytes(raw: object, *, field_name: str) -> bytes:
         _JSON_OBJECT_VALIDATOR.validate_json(encoded)
     except ValidationError as exc:
         raise ValueError(f"{field_name} must be a valid JSON object") from exc
+    if _has_bare_non_finite_token(encoded):
+        raise ValueError(f"{field_name} must not contain NaN or Infinity")
+    return encoded
+
+
+def validate_raw_json_array_bytes(raw: object, *, field_name: str) -> bytes:
+    """Проверяет сырую JSON-строку из БД как валидный JSON-массив объектов
+    (RFC 8259) и возвращает её UTF-8 байты без построения Python-дерева.
+
+    Используется для `articles.body` в `GET /articles/{id}`, чтобы встраивать
+    уже сериализованный массив блоков напрямую в HTTP-ответ без повторного
+    `json.loads`/`json.dumps`.
+
+    Args:
+        raw: сырая строка JSON из БД (`SerializedJson`).
+        field_name: имя поля для диагностического сообщения исключения.
+
+    Returns:
+        Валидные UTF-8 байты JSON-массива объектов, готовые к вставке в ответ.
+
+    Raises:
+        TypeError: если значение не является строкой.
+        ValueError: если строка не является корректным JSON-массивом объектов
+            по RFC 8259 (включая `NaN`/`Infinity`, не-массив или суррогаты).
+    """
+    if not isinstance(raw, str):
+        raise TypeError(f"{field_name} must be a serialized JSON string")
+    encoded = _encode_utf8_chunked(raw)
+    try:
+        _JSON_OBJECT_ARRAY_VALIDATOR.validate_json(encoded)
+    except ValidationError as exc:
+        raise ValueError(f"{field_name} must be a valid JSON array") from exc
     if _has_bare_non_finite_token(encoded):
         raise ValueError(f"{field_name} must not contain NaN or Infinity")
     return encoded

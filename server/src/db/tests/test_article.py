@@ -25,7 +25,13 @@ def _post(session: Session, author: str, creation_date: int = 0) -> int:
     Returns:
         id созданной статьи.
     """
-    article_id = article.post(session, "title", {}, author, {})
+    article_id = article.post(
+        session,
+        "title",
+        [{"type": "text", "content": "body"}],
+        author,
+        {"text": "preview", "image": ""},
+    )
     article_row = session.get(scheme.Article, article_id)
     assert article_row is not None
     article_row.creation_date = creation_date
@@ -88,11 +94,18 @@ def test_post_stores_cyrillic_without_escaping(
 ) -> None:
     add_user("author")
 
-    article_id = article.post(session, "t", {"block": "жаба"}, "author", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "жаба"}],
+        "author",
+        {"text": "жаба", "image": ""},
+    )
 
     article_row = session.get(scheme.Article, article_id)
     assert article_row is not None
     assert "жаба" in article_row.body
+    assert "жаба" in article_row.article_preview
 
 
 def test_like_replaces_dislike_and_is_idempotent(
@@ -162,7 +175,6 @@ def test_delete_unknown_article(session: Session) -> None:
         article.reaction_counts,
         article.comments_count,
         article.get,
-        article.preview,
         article.tags,
     ],
 )
@@ -370,7 +382,13 @@ def test_username_case_insensitive_ownership(
 ) -> None:
     add_user("frog")
     add_user("reader")
-    article_id = article.post(session, "t", {}, "FROG", {})
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "body"}],
+        "FROG",
+        {"text": "p", "image": ""},
+    )
 
     article_row = session.get(scheme.Article, article_id)
     assert article_row is not None

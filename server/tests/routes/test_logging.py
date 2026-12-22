@@ -4,7 +4,7 @@
 большие тела статей и комментариев не попадают в лог, секреты (включая
 `authorization` в любом регистре) и отражённые значения полей из ответов
 с ошибками не утекают, по логу видны операция, актор, статус и тип ошибки,
-а запросы свыше 20 МБ отклоняются с 413 Problem Details.
+а запросы свыше 2 МиБ отклоняются с 413 Problem Details.
 """
 
 from collections.abc import Callable
@@ -21,7 +21,7 @@ from tests.helpers import (
     read_server_log,
 )
 
-MAX_CONTENT_LENGTH_BYTES = 20 * 1024 * 1024
+MAX_CONTENT_LENGTH_BYTES = 2 * 1024 * 1024
 
 
 def test_large_article_and_comment_bodies_not_in_log(
@@ -30,15 +30,16 @@ def test_large_article_and_comment_bodies_not_in_log(
     username, _, _, _, access_token, _ = add_user()
     article_marker = "LARGE_ARTICLE_BODY_MARKER"
     comment_marker = "COMMENT_TEXT_SECRET_MARKER"
-    large_body_text = article_marker + ("a" * 100_000)
+    large_block = article_marker + ("a" * (2048 - len(article_marker)))
+    large_blocks = [{"type": "text", "content": large_block} for _ in range(50)]
 
     article_answer = requests.post(
         LOCALHOST + "/articles",
         headers=auth_headers(access_token),
         json={
             "title": "ArticleTitleMarker",
-            "body": {"text": large_body_text},
-            "preview": {"text": "PreviewMarker"},
+            "body": large_blocks,
+            "preview_text": "PreviewMarker",
             "tags": ["logging"],
         },
         timeout=REQUEST_TIMEOUT_S,
@@ -246,7 +247,7 @@ def test_email_conflict_response_not_leaked_to_log(
 
 
 def test_request_size_boundary_and_content_type_priority() -> None:
-    """Проверяет границу MAX_CONTENT_LENGTH (20 МиБ и 20 МиБ + 1) для JSON и text/plain,
+    """Проверяет границу MAX_CONTENT_LENGTH (2 МиБ и 2 МиБ + 1) для JSON и text/plain,
     приоритет 413 над 400 при превышении лимита и отсутствие маркеров тела в логе.
     """
     json_exact_marker = "BOUNDARY_JSON_EXACT_MARKER"
@@ -280,7 +281,7 @@ def test_request_size_boundary_and_content_type_priority() -> None:
     )
     assert_error(plain_under, "bad-request", "Request body must be a JSON object")
 
-    # 2. text/plain ровно на границе 20 МиБ -> 400 /errors/bad-request.
+    # 2. text/plain ровно на границе 2 МиБ -> 400 /errors/bad-request.
     plain_exact = requests.post(
         LOCALHOST + "/auth/login",
         headers={"Content-Type": "text/plain"},
@@ -289,7 +290,7 @@ def test_request_size_boundary_and_content_type_priority() -> None:
     )
     assert_error(plain_exact, "bad-request", "Request body must be a JSON object")
 
-    # 3. text/plain на 1 байт больше 20 МиБ -> 413 Problem Details (413 > 400).
+    # 3. text/plain на 1 байт больше 2 МиБ -> 413 Problem Details (413 > 400).
     plain_over = requests.post(
         LOCALHOST + "/auth/login",
         headers={"Content-Type": "text/plain"},
@@ -304,7 +305,7 @@ def test_request_size_boundary_and_content_type_priority() -> None:
     assert plain_over_problem["title"]
     assert plain_over_problem["detail"]
 
-    # 4. Синтаксически корректный JSON ровно 20 МиБ -> проходит лимит размера (не 413)
+    # 4. Синтаксически корректный JSON ровно 2 МиБ -> проходит лимит размера (не 413)
     # и отклоняется валидацией длины username с 422 /errors/validation.
     json_exact = requests.post(
         LOCALHOST + "/auth/login",
@@ -317,7 +318,7 @@ def test_request_size_boundary_and_content_type_priority() -> None:
         {"pointer": "/username", "detail": "must be at most 1024 characters"}
     ]
 
-    # 5. Синтаксически корректный JSON на 1 байт больше 20 МиБ -> 413 Problem Details.
+    # 5. Синтаксически корректный JSON на 1 байт больше 2 МиБ -> 413 Problem Details.
     json_over = requests.post(
         LOCALHOST + "/auth/login",
         headers={"Content-Type": "application/json"},

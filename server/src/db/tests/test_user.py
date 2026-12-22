@@ -309,8 +309,20 @@ def test_get_rating_skips_deleted_content(
     add_user("author")
     add_user("fan")
     add_user("hater")
-    kept = article.post(session, "kept", {}, "author", {})
-    deleted = article.post(session, "deleted", {}, "author", {})
+    kept = article.post(
+        session,
+        "kept",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+    deleted = article.post(
+        session,
+        "deleted",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     _, kept_comment = comment.add(session, kept, -1, "text", "author")
     _, deleted_comment = comment.add(session, kept, -1, "text", "author")
     assert kept_comment is not None
@@ -686,14 +698,26 @@ def test_get_rating_single_query_without_in_clause(
 
     # Активная статья автора: 3 лайка (включая от удалённого позже пользователя)
     # и 1 дизлайк -> +2.
-    a1 = article.post(session, "Active", {}, "author", {})
+    a1 = article.post(
+        session,
+        "Active",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     assert not article.like(session, a1, "u1").is_error
     assert not article.like(session, a1, "u2").is_error
     assert not article.like(session, a1, "deleted_user").is_error
     assert not article.dislike(session, a1, "u3").is_error
 
     # Удалённая статья автора и комментарий автора в ней: не должны учитываться.
-    a_deleted = article.post(session, "Deleted", {}, "author", {})
+    a_deleted = article.post(
+        session,
+        "Deleted",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
     assert not article.like(session, a_deleted, "u1").is_error
     assert not article.like(session, a_deleted, "u2").is_error
     _, c_in_deleted_article = comment.add(session, a_deleted, -1, "hidden", "author")
@@ -704,7 +728,13 @@ def test_get_rating_single_query_without_in_clause(
 
     # Комментарии автора в чужой активной статье: активный (+1) и удалённый (0),
     # плюс чужой комментарий для проверки фильтра по author_username.
-    a_other = article.post(session, "Other", {}, "other_author", {})
+    a_other = article.post(
+        session,
+        "Other",
+        [{"type": "text", "content": "b"}],
+        "other_author",
+        {"text": "p", "image": ""},
+    )
     _, c1 = comment.add(session, a_other, -1, "active comment", "author")
     _, c_deleted = comment.add(session, a_other, -1, "deleted comment", "author")
     _, c_other = comment.add(session, a_other, -1, "other comment", "other_author")

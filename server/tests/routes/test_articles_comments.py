@@ -61,23 +61,25 @@ def test_articles_comments_post(
     assert article["comments_count"] == 2
     assert len(article["comments"][0]["answers"]) == 1
 
-    # Проверка, что комментарий предельной длины (512 символов, включая
-    # четырёхбайтовые эмодзи) сохраняется, а длиннее 512 символов — нет.
+    # Проверка, что комментарий предельной длины (2048 символов, включая
+    # четырёхбайтовые эмодзи) сохраняется, а длиннее 2048 символов — нет.
     answer = requests.post(
         LOCALHOST + endpoint,
-        json={"text": "🐸" * 512, "parent": -1},
+        json={"text": "🐸" * 2048, "parent": -1},
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer, 201)
     answer = requests.post(
         LOCALHOST + endpoint,
-        json={"text": "ю" * 513, "parent": -1},
+        json={"text": "ю" * 2049, "parent": -1},
         headers=auth_headers(access_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_error(answer, "validation", "Wrong request parameters structure")
-    assert answer.json()["errors"][0]["pointer"] == "/text"
+    assert answer.json()["errors"] == [
+        {"pointer": "/text", "detail": "must be at most 2048 characters"}
+    ]
 
     # Проверка, что текст, который выглядит как пустота, отвергается.
     for text in ("", " \t\n", "\u00a0", "\u200b\ufeff", "\u3164"):

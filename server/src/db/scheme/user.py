@@ -46,14 +46,14 @@ class User(Base):
     creation_date: Mapped[int] = mapped_column(BigInteger)
 
     # Optional — у пользователя может не быть аватара при регистрации.
-    # String(4096) — это ссылка (URL), а не сам файл; подписанные ссылки внешних
-    # хранилищ бывают длиной в тысячи символов, поэтому предел с большим запасом.
-    avatar: Mapped[str | None] = mapped_column(String(4096))
+    # String(2048) — HTTP(S) URL на внешнее хранилище (см.
+    # decisions/0032-content-limits-blocks-and-server-preview.md).
+    avatar: Mapped[str | None] = mapped_column(String(2048))
 
-    # Optional — описание профиля необязательно. String(256) задаёт единый
+    # Optional — описание профиля необязательно. String(1024) задаёт единый
     # лимит в символах (кодовых точках Unicode) и для MySQL, и для API-схемы
     # (см. src/api/schemas/base.py::DESCRIPTION_MAX_LENGTH).
-    description: Mapped[str | None] = mapped_column(String(256))
+    description: Mapped[str | None] = mapped_column(String(1024))
 
     # Мягкое удаление (см. decisions/0005-soft-delete.md): строка остаётся, потому
     # что на неё ссылаются статьи и комментарии. username и email остаются занятыми.

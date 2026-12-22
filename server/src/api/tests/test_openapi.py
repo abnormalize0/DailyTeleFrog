@@ -144,8 +144,8 @@ def test_strict_json_vs_query_parsing_and_error_mapping() -> None:
         method="POST",
         json={
             "title": "   ",
-            "body": {"blocks": []},
-            "preview": {"text": "ok"},
+            "body": [{"type": "text", "content": "ok"}],
+            "preview_text": "ok",
             "tags": ["good", "bad\x00tag"],
             "extra_field": 1,
         },
@@ -712,7 +712,6 @@ def test_all_response_schemas_match_db_nullable() -> None:
 
     user_cols = scheme.User.__table__.columns
     article_cols = scheme.Article.__table__.columns
-    preview_cols = scheme.ArticlePreview.__table__.columns
     comment_cols = scheme.Comment.__table__.columns
 
     # Соответствие полей response-моделей колонкам БД.
@@ -737,22 +736,22 @@ def test_all_response_schemas_match_db_nullable() -> None:
         (
             "ArticlePreviewResponse",
             article_cols,
-            [("id", "id"), ("title", "title"), ("creation_date", "creation_date")],
-        ),
-        (
-            "ArticlePreviewResponse",
-            preview_cols,
-            [("preview_content", "preview_content")],
+            [
+                ("id", "id"),
+                ("title", "title"),
+                ("creation_date", "creation_date"),
+                ("article_preview", "article_preview"),
+            ],
         ),
         (
             "ArticleFullPayload",
             article_cols,
-            [("creation_date", "creation_date"), ("title", "title"), ("body", "body")],
-        ),
-        (
-            "ArticleFullPayload",
-            preview_cols,
-            [("preview", "preview_content")],
+            [
+                ("creation_date", "creation_date"),
+                ("title", "title"),
+                ("body", "body"),
+                ("article_preview", "article_preview"),
+            ],
         ),
         (
             "ArticleDataResponse",

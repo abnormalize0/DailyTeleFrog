@@ -25,9 +25,10 @@ from tests.helpers import (
 
 ARTICLE_BODY = {
     "title": "title",
-    "preview": {"type": "image", "data": "ref"},
+    "preview_text": "test preview",
+    "preview_image": "https://cdn.example.com/ref.png",
     "tags": ["tag1", "tag2"],
-    "body": {"block1": "text"},
+    "body": [{"type": "text", "content": "text"}],
 }
 
 
@@ -238,7 +239,7 @@ def test_users_me_patch_failed_write_keeps_profile(
     before = read_all_rows()
     body = {
         "nickname": "new_nickname",
-        "avatar": "new_avatar",
+        "avatar": "https://cdn.example.com/new_avatar.png",
         "description": "new_description",
     }
 

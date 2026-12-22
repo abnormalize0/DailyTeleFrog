@@ -42,7 +42,7 @@ def _extract_fields_from_spec(
         for name, prop in props.items():
             assert isinstance(prop, dict)
             result[name] = helpers._json_schema_to_field(
-                name, prop, is_required=name in required, container="body"
+                spec, name, prop, is_required=name in required, container="body"
             )
         return result
 
@@ -55,6 +55,7 @@ def _extract_fields_from_spec(
             assert isinstance(param_schema, dict)
             name = str(param["name"])
             result[name] = helpers._json_schema_to_field(
+                spec,
                 name,
                 helpers._resolve_schema(spec, param_schema),
                 is_required=bool(param.get("required", False)),
@@ -166,8 +167,8 @@ def test_list_item_edge_whitespace_pointer_includes_second_element_index(
         schemas.ArticlesPostRequest,
         {
             "title": "Valid Title",
-            "body": {"blocks": []},
-            "preview": {},
+            "body": [{"type": "text", "content": "Текст"}],
+            "preview_text": "Анонс",
             "tags": ["RPG", bad_tag],
         },
     )
@@ -201,8 +202,8 @@ def test_inner_space_allowed_and_plain_string_allows_edge_spaces() -> None:
         schemas.ArticlesPostRequest,
         {
             "title": " Title with edge spaces ",
-            "body": {"blocks": []},
-            "preview": {},
+            "body": [{"type": "text", "content": "Текст"}],
+            "preview_text": "Анонс",
             "tags": ["RPG", "Action RPG"],
         },
     )
