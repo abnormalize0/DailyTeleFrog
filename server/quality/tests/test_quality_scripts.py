@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -1455,3 +1456,207 @@ def test_audit_prep_requirements_base_file_covered_without_false_positives(
     assert findings == [
         "- `deployment/requirements-base.txt`: `unused-in-base` не найден в импортах"
     ]
+
+
+def _init_import_linter_project(root: Path) -> None:
+    """Создаёт минимальное дерево `src/` и копирует реальный `pyproject.toml`.
+
+    Структура повторяет реальный пакет `server/src/` (включая namespace-пакеты
+    `src`, `src.api`, `src.db` и легитимные исключения `src.api.shared` /
+    `src.api.schemas.base`), чтобы проверять контракты `import-linter` без моков.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    src_pyproject = quality_checks.SERVER_ROOT / "pyproject.toml"
+    (root / "pyproject.toml").write_text(
+        src_pyproject.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    files: dict[str, str] = {
+        "src/config.py": "VALUE = 1\n",
+        "src/request_status.py": "OK = 0\n",
+        "src/log.py": "from . import config\n",
+        "src/db/scheme/__init__.py": "from . import base, user\n",
+        "src/db/scheme/base.py": "import sqlalchemy\nINT32_MAX = 2147483647\n",
+        "src/db/scheme/user.py": "from . import base\n",
+        "src/db/article.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/article_feed.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/auth.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/comment.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/health.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/init_db.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/rows.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/db/user.py": "import sqlalchemy\nfrom . import scheme\n",
+        "src/backend.py": "from .db import article, user\n",
+        "src/api/decorators.py": "from .. import config, request_status\n",
+        "src/api/errors.py": "from .. import request_status\n",
+        "src/api/registry.py": "from .. import request_status\n",
+        "src/api/text_rules.py": "MAX_LEN = 64\n",
+        "src/api/shared.py": (
+            "import sqlalchemy\n"
+            "from ..db import auth, rows\n"
+            "from ..db.scheme.base import INT32_MAX\n"
+        ),
+        "src/api/openapi.py": "from ..db.scheme.base import INT32_MAX\n",
+        "src/api/schemas/__init__.py": "from . import articles, base\n",
+        "src/api/schemas/base.py": "from ...db import scheme\n",
+        "src/api/schemas/articles.py": (
+            "from ...db.scheme.base import INT32_MAX\nfrom . import base\n"
+        ),
+        "src/api/routes/__init__.py": "from . import articles\n",
+        "src/api/routes/articles.py": (
+            "from ... import backend\n"
+            "from ...db import article\n"
+            "from .. import decorators, errors, registry, shared, text_rules\n"
+            "from ..schemas import articles as article_schemas\n"
+        ),
+    }
+    for rel_path, content in files.items():
+        target = root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def _run_import_linter(project_root: Path) -> subprocess.CompletedProcess[str]:
+    """Запускает реальный `lint-imports --no-cache` в изолированном `project_root`."""
+    local_il = Path(sys.executable).parent / "lint-imports"
+    il_bin = str(local_il) if local_il.exists() else shutil.which("lint-imports")
+    assert il_bin is not None, "Не найден бинарник lint-imports"
+    env = os.environ.copy()
+    # Изолируем PYTHONPATH строго на временный проект, чтобы grimp не подхватил
+    # рабочий server/src/ из внешнего окружения verify.sh.
+    env["PYTHONPATH"] = str(project_root)
+    return subprocess.run(
+        [il_bin, "--no-cache"],
+        cwd=project_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_import_linter_blocks_routes_direct_scheme_and_sqlalchemy(
+    tmp_path: Path,
+) -> None:
+    """Контракт разрешает shared/schemas.base и блокирует прямые импорты из routes."""
+    clean_root = tmp_path / "clean"
+    _init_import_linter_project(clean_root)
+    clean_proc = _run_import_linter(clean_root)
+    assert clean_proc.returncode == 0, clean_proc.stdout + clean_proc.stderr
+
+    cases = (
+        (
+            "route_imports_scheme",
+            "src/api/routes/articles.py",
+            "from src.db import scheme\n",
+        ),
+        (
+            "new_route_imports_scheme_base",
+            "src/api/routes/communities.py",
+            "from ...db.scheme.base import INT32_MAX\n",
+        ),
+        (
+            "route_imports_sqlalchemy",
+            "src/api/routes/articles.py",
+            "import sqlalchemy\n",
+        ),
+        (
+            "route_imports_sqlalchemy_orm",
+            "src/api/routes/articles.py",
+            "from sqlalchemy.orm import Session\n",
+        ),
+    )
+    for case_name, target_rel, bad_import in cases:
+        case_root = tmp_path / case_name
+        _init_import_linter_project(case_root)
+        target = case_root / target_rel
+        existing = target.read_text(encoding="utf-8") if target.exists() else ""
+        target.write_text(f"{existing}{bad_import}", encoding="utf-8")
+        proc = _run_import_linter(case_root)
+        combined = proc.stdout + proc.stderr
+        assert proc.returncode != 0, f"{case_name}: ожидался отказ lint-imports"
+        assert (
+            "API routes do not directly import DB scheme or SQLAlchemy BROKEN"
+            in combined
+        ), (case_name, combined)
+
+
+@pytest.mark.parametrize(
+    "helper_module",
+    ["decorators", "errors", "registry", "text_rules"],
+)
+def test_import_linter_blocks_api_core_helpers_scheme_and_sqlalchemy(
+    tmp_path: Path,
+    helper_module: str,
+) -> None:
+    """Вспомогательные модули src.api.* изолированы от src.db.scheme и sqlalchemy."""
+    cases = (
+        ("direct_scheme", "from src.db.scheme import base\n"),
+        ("direct_sqlalchemy", "import sqlalchemy\n"),
+        ("indirect_via_shared", "from . import shared\n"),
+    )
+    for case_name, bad_import in cases:
+        case_root = tmp_path / f"{helper_module}_{case_name}"
+        _init_import_linter_project(case_root)
+        target = case_root / "src" / "api" / f"{helper_module}.py"
+        target.write_text(
+            f"{target.read_text(encoding='utf-8')}{bad_import}",
+            encoding="utf-8",
+        )
+        proc = _run_import_linter(case_root)
+        combined = proc.stdout + proc.stderr
+        assert (
+            proc.returncode != 0
+        ), f"{helper_module}/{case_name}: ожидался отказ lint-imports"
+        assert (
+            "API core helpers stay isolated from DB scheme and SQLAlchemy BROKEN"
+            in combined
+        ), (helper_module, case_name, combined)
+
+
+def test_import_linter_blocks_db_scheme_importing_new_db_modules(
+    tmp_path: Path,
+) -> None:
+    """Контракт src.db.scheme ловит новые модули и подпакеты src.db.* без списка."""
+    cases = (
+        (
+            "new_module_direct",
+            {"src/db/community.py": "TABLE = 'communities'\n"},
+            "from .. import community\n",
+        ),
+        (
+            "new_subpackage_direct",
+            {
+                "src/db/drafts/__init__.py": "",
+                "src/db/drafts/queries.py": "def get_draft() -> None:\n    pass\n",
+            },
+            "from src.db.drafts import queries\n",
+        ),
+        (
+            "new_module_indirect",
+            {
+                "src/db/community.py": "TABLE = 'communities'\n",
+                "src/helper.py": "from .db import community\n",
+            },
+            "from src import helper\n",
+        ),
+    )
+    for case_name, extra_files, scheme_import in cases:
+        case_root = tmp_path / case_name
+        _init_import_linter_project(case_root)
+        for rel_path, content in extra_files.items():
+            file_path = case_root / rel_path
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(content, encoding="utf-8")
+        scheme_user = case_root / "src" / "db" / "scheme" / "user.py"
+        scheme_user.write_text(
+            f"{scheme_user.read_text(encoding='utf-8')}{scheme_import}",
+            encoding="utf-8",
+        )
+        proc = _run_import_linter(case_root)
+        combined = proc.stdout + proc.stderr
+        assert proc.returncode != 0, f"{case_name}: ожидался отказ lint-imports"
+        assert (
+            "DB scheme stays isolated from queries and upper layers BROKEN" in combined
+        ), (case_name, combined)

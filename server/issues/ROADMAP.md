@@ -37,7 +37,6 @@
 
 | Приоритет | Задача | Зависимости | Старт | Клиент |
 |---|---|---|---|---|
-| P2 | [0154](0154-tighten-import-linter-contracts.md) — усилить контракты `import-linter` для `api.routes` и новых модулей `db` (`AUD-20261221-0456784-006`) | — | `auto` | `none` |
 | P2 | [0155](0155-vulture-exclude-unit-tests.md) — исключить unit-тесты из сканирования `vulture` и добавить `@field_validator` (`AUD-20261221-0456784-008`) | — | `auto` | `none` |
 | P2 | [0156](0156-fix-guard-base-staged-and-quotepath.md) — исправить учёт staged-изменений при `--base` и не-ASCII путей в `quality/guard` (`AUD-20261221-0456784-015`, `017`) | — | `auto` | `none` |
 | P2 | [0157](0157-guard-unittest-and-multiline-skips.md) — блокировать `unittest.skip*` и многострочный `from pytest import` в `quality/guard` (`AUD-20261221-0456784-016`) | — | `auto` | `none` |
