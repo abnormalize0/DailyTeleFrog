@@ -128,20 +128,33 @@ def assert_ok(answer: requests.Response, code: int = 200) -> None:
     assert answer.status_code == code, answer.text
 
 
-def assert_error(answer: requests.Response, error: str, detail: str) -> None:
+def assert_error(
+    answer: requests.Response,
+    error: str,
+    detail: str,
+    errors: Sequence[Mapping[str, str]] | None = None,
+) -> None:
     """Проверяет, что ответ сервера — ошибка ожидаемого вида в формате Problem Details.
 
     detail обязателен и сверяется целиком: клиент показывает этот текст человеку, а
     непустой, но бесполезный текст вроде "Unexpected error" иначе прошёл бы проверку.
+    Если передан `errors`, для `error == "validation"` дополнительно сверяется
+    точный список элементов `problem["errors"]` (`pointer` и `detail`), без лишних
+    или отсутствующих ошибок.
 
     Args:
         answer: ответ requests на запрос к серверу.
         error: ожидаемый вид ошибки, ключ ERROR_CODES.
         detail: ожидаемый текст ошибки.
+        errors: опциональный ожидаемый список ошибок валидации
+            `[{"pointer": ..., "detail": ...}]` (допустим только при
+            `error == "validation"`).
 
     Returns:
         None
     """
+    if errors is not None and error != "validation":
+        raise ValueError("errors parameter is only valid for error='validation'")
     code = ERROR_CODES[error]
     assert answer.status_code == code, answer.text
     assert answer.headers["Content-Type"] == "application/problem+json"
@@ -151,13 +164,16 @@ def assert_error(answer: requests.Response, error: str, detail: str) -> None:
     assert problem["title"], problem
     assert problem["detail"] == detail, problem
     if error == "validation":
-        errors = problem.get("errors")
-        assert isinstance(errors, list) and errors, problem
-        for item in errors:
+        actual_errors = problem.get("errors")
+        assert isinstance(actual_errors, list) and actual_errors, problem
+        for item in actual_errors:
             assert set(item.keys()) == {"pointer", "detail"}, item
             assert isinstance(item["pointer"], str), item
             assert item["pointer"] == "" or item["pointer"].startswith("/"), item
             assert isinstance(item["detail"], str) and item["detail"].strip(), item
+        if errors is not None:
+            expected_errors = [dict(item) for item in errors]
+            assert actual_errors == expected_errors, problem
     else:
         assert "errors" not in problem, problem
 

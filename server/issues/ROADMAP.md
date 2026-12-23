@@ -50,7 +50,6 @@
 | P2 | [0160](0160-fix-nested-list-too-long-message.md) — исправить сообщение ошибки `too_long` для вложенных списков в `src/api/validation.py` (`AUD-20261221-0456784-009`) | — | `auto` | `none` |
 | P2 | [0161](0161-cleanup-dead-validation-branches.md) — удалить недостижимые ветви валидации в `make_not_blank_validator` и `text_rules.is_blank` (`AUD-20261221-0456784-010`) | — | `auto` | `none` |
 | P2 | [0162](0162-sync-backend-docstrings-and-dead-status.md) — синхронизировать докстринги `backend` и убрать недостижимые проверки `status.is_error` (`AUD-20261221-0456784-011`) | — | `auto` | `none` |
-| P2 | [0164](0164-strengthen-e2e-read-and-feed-assertions.md) — усилить мягкие ассерты в e2e-тестах чтения профиля, статей и фильтров ленты (`AUD-20261221-0456784-013`) | — | `auto` | `none` |
 | P2 | [0165](0165-restore-schema-in-test-init-db.md) — гарантировать восстановление схемы в `test_init_db_schema_creates_tables_idempotently` (`AUD-20261221-0456784-014`) | — | `auto` | `none` |
 
 ---

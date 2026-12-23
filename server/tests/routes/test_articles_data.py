@@ -13,14 +13,21 @@ from tests.helpers import (
     check_endpoint_structure,
     AddArticleFixture,
     AddUserFixture,
+    LikeArticleFixture,
 )
 
 
 def test_articles_data_get(
-    add_user: AddUserFixture, add_article: AddArticleFixture
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
 ) -> None:
     _, _, _, _, access_token, _ = add_user()
+    _, _, _, _, viewer_token, _ = add_user()
     article_id = add_article(access_token)
+    # Ставим лайк от читателя, чтобы проверить is_liked=True для него и
+    # гарантированное is_liked=False/is_disliked=False для гостя.
+    like_article(article_id, viewer_token)
     endpoint = f"/articles/{article_id}/data"
     check_endpoint_structure(endpoint, "get")
     request_data = [
@@ -36,14 +43,20 @@ def test_articles_data_get(
     answer = requests.get(
         LOCALHOST + endpoint,
         params={"requested_data": request_data},
-        headers=auth_headers(access_token),
+        headers=auth_headers(viewer_token),
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
     data = answer.json()
-    for field in request_data:
-        assert field in data
+    assert set(data) == set(request_data)
+    assert data["likes"] == 1
+    assert data["dislikes"] == 0
+    assert data["rating"] == 1
+    assert data["comments_count"] == 0
+    assert type(data["creation_date"]) is int and data["creation_date"] > 0
     assert sorted(data["tags"]) == ["tag1", "tag2"]
+    assert data["is_liked"] is True
+    assert data["is_disliked"] is False
 
     # Проверка, что OpenAPI /articles/{article_id}/data содержит "tags".
     openapi_answer = requests.get(
@@ -77,9 +90,16 @@ def test_articles_data_get(
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
-    data = answer.json()
-    for field in request_data:
-        assert field in data
+    guest_data = answer.json()
+    assert set(guest_data) == set(request_data)
+    assert guest_data["likes"] == 1
+    assert guest_data["dislikes"] == 0
+    assert guest_data["rating"] == 1
+    assert guest_data["comments_count"] == 0
+    assert guest_data["creation_date"] == data["creation_date"]
+    assert sorted(guest_data["tags"]) == ["tag1", "tag2"]
+    assert guest_data["is_liked"] is False
+    assert guest_data["is_disliked"] is False
 
     # Проверка, что неверный токен не превращает запрос в анонимный.
     answer = requests.get(

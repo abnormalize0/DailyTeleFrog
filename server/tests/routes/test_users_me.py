@@ -27,7 +27,7 @@ ENDPOINT = "/users/me"
 def test_users_me_get(add_user: AddUserFixture) -> None:
     check_endpoint_structure(ENDPOINT, "get")
 
-    _, _, _, _, access_token, _ = add_user()
+    _, _, nickname, email, access_token, _ = add_user()
 
     # happy path
     requested_data = [
@@ -46,12 +46,15 @@ def test_users_me_get(add_user: AddUserFixture) -> None:
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(answer)
-    assert "nickname" in answer.json()
-    assert "email" in answer.json()
-    assert "name_history" in answer.json()
-    assert "avatar" in answer.json()
-    assert "creation_date" in answer.json()
-    assert "rating" in answer.json()
+    data = answer.json()
+    assert set(data) == set(requested_data)
+    assert data["nickname"] == nickname
+    assert data["email"] == email
+    assert data["name_history"] == []
+    assert data["avatar"] == ""
+    assert data["blocked_tags"] == []
+    assert type(data["creation_date"]) is int and data["creation_date"] > 0
+    assert type(data["rating"]) is int and data["rating"] == 0
 
     # Проверка, что без токена профиль не получить.
     answer = requests.get(

@@ -26,13 +26,41 @@ from tests.helpers import (
 
 
 def test_articles_item_get(
-    add_user: AddUserFixture, add_article: AddArticleFixture
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
 ) -> None:
     _, _, _, _, access_token, _ = add_user()
-    author, _, _, _, author_token, _ = add_user()
+    author, _, author_nickname, _, author_token, _ = add_user()
     article_id = add_article(author_token)
+    # Ставим лайк от читателя, чтобы проверить is_liked=True для него и
+    # гарантированное is_liked=False/is_disliked=False для гостя.
+    like_article(article_id, access_token)
     endpoint = f"/articles/{article_id}"
     check_endpoint_structure(endpoint, "get")
+
+    expected_article_keys = {
+        "creation_date",
+        "title",
+        "body",
+        "author_preview",
+        "article_preview",
+        "likes",
+        "dislikes",
+        "rating",
+        "comments_count",
+        "comments",
+        "is_liked",
+        "is_disliked",
+        "tags",
+    }
+    expected_author_preview = {
+        "username": author,
+        "nickname": author_nickname,
+        "avatar": "",
+        "description": "",
+        "is_deleted": False,
+    }
 
     # happy path
     answer = requests.get(
@@ -42,24 +70,47 @@ def test_articles_item_get(
     )
     assert_ok(answer)
     assert answer.headers["Content-Type"] == "application/json"
-    article = answer.json()["article"]
+    body = answer.json()
+    # Точный состав ключей верхнего уровня гарантирует отсутствие служебного status
+    # и любых лишних полей.
+    assert set(body) == {"article"}
+    article = body["article"]
+    assert set(article) == expected_article_keys
+    assert type(article["creation_date"]) is int and article["creation_date"] > 0
+    assert article["title"] == "test_name"
     assert article["body"] == [{"type": "text", "content": "text"}]
     assert article["article_preview"] == {"text": "test preview", "image": ""}
-    assert "author_preview" in article
-    assert article["author_preview"]["username"] == author
-    assert "likes" in article
-    assert "dislikes" in article
-    assert "is_liked" in article
-    assert "is_disliked" in article
-    assert "comments_count" in article
-    assert "tags" in article
-    assert "creation_date" in article
-
-    # Проверка, что тело успешного ответа не содержит служебного статуса.
-    assert "status" not in answer.json()
+    assert article["author_preview"] == expected_author_preview
+    assert article["likes"] == 1
+    assert article["dislikes"] == 0
+    assert article["rating"] == 1
+    assert article["is_liked"] is True
+    assert article["is_disliked"] is False
+    assert article["comments_count"] == 0
+    assert article["comments"] == []
+    assert sorted(article["tags"]) == ["tag1", "tag2"]
 
     # test unlogged users (запрос без заголовка Authorization)
-    assert_ok(requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S))
+    guest_answer = requests.get(LOCALHOST + endpoint, timeout=REQUEST_TIMEOUT_S)
+    assert_ok(guest_answer)
+    assert guest_answer.headers["Content-Type"] == "application/json"
+    guest_body = guest_answer.json()
+    assert set(guest_body) == {"article"}
+    guest_article = guest_body["article"]
+    assert set(guest_article) == expected_article_keys
+    assert guest_article["creation_date"] == article["creation_date"]
+    assert guest_article["title"] == "test_name"
+    assert guest_article["body"] == [{"type": "text", "content": "text"}]
+    assert guest_article["article_preview"] == {"text": "test preview", "image": ""}
+    assert guest_article["author_preview"] == expected_author_preview
+    assert guest_article["likes"] == 1
+    assert guest_article["dislikes"] == 0
+    assert guest_article["rating"] == 1
+    assert guest_article["is_liked"] is False
+    assert guest_article["is_disliked"] is False
+    assert guest_article["comments_count"] == 0
+    assert guest_article["comments"] == []
+    assert sorted(guest_article["tags"]) == ["tag1", "tag2"]
 
     # Проверка, что неверный токен не превращает запрос в анонимный.
     answer = requests.get(

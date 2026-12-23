@@ -6,8 +6,10 @@ Unit-тесты контрактного хелпера `tests/helpers.py` дл�
 from __future__ import annotations
 
 import importlib
+import json
 
 import pytest
+import requests
 
 from src.api import openapi, schemas, validation
 from tests import helpers
@@ -219,3 +221,78 @@ def test_inner_space_allowed_and_plain_string_allows_edge_spaces() -> None:
     assert rel_errors == []
     assert parsed_rel is not None
     assert parsed_rel.tag == "Action RPG"
+
+
+def _make_problem_response(
+    status_code: int, payload: dict[str, object]
+) -> requests.Response:
+    """Создаёт объект `requests.Response` с телом Problem Details для unit-тестов."""
+    response = requests.Response()
+    response.status_code = status_code
+    response.headers["Content-Type"] = "application/problem+json"
+    response._content = json.dumps(payload).encode("utf-8")
+    return response
+
+
+def test_assert_error_checks_exact_validation_errors() -> None:
+    """`assert_error(..., errors=...)` принимает точный список и роняет при
+    расхождении.
+    """
+    response = _make_problem_response(
+        422,
+        {
+            "type": "/errors/validation",
+            "title": "Validation Error",
+            "status": 422,
+            "detail": "Wrong request parameters structure",
+            "errors": [
+                {"pointer": "/limit", "detail": "must be at least 1"},
+            ],
+        },
+    )
+
+    helpers.assert_error(
+        response,
+        "validation",
+        "Wrong request parameters structure",
+        errors=[{"pointer": "/limit", "detail": "must be at least 1"}],
+    )
+
+    with pytest.raises(AssertionError):
+        helpers.assert_error(
+            response,
+            "validation",
+            "Wrong request parameters structure",
+            errors=[{"pointer": "/limit", "detail": "different detail"}],
+        )
+
+    with pytest.raises(AssertionError):
+        helpers.assert_error(
+            response,
+            "validation",
+            "Wrong request parameters structure",
+            errors=[
+                {"pointer": "/limit", "detail": "must be at least 1"},
+                {"pointer": "/cursor", "detail": "invalid cursor"},
+            ],
+        )
+
+
+def test_assert_error_rejects_errors_arg_for_non_validation_error() -> None:
+    """Передача `errors` для не-validation ошибки сразу даёт ValueError."""
+    response = _make_problem_response(
+        404,
+        {
+            "type": "/errors/not-found",
+            "title": "Not Found",
+            "status": 404,
+            "detail": "Cannot find article with id: 1",
+        },
+    )
+    with pytest.raises(ValueError, match="validation"):
+        helpers.assert_error(
+            response,
+            "not-found",
+            "Cannot find article with id: 1",
+            errors=[{"pointer": "/id", "detail": "not found"}],
+        )

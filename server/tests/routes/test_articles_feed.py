@@ -110,12 +110,30 @@ def test_articles_get_filters_decoupled_and_inclusive_bounds(
 
     # 3. Негативный: lower_date > upper_date и lower_rating > upper_rating -> 422.
     bad_date = _get_feed({"lower_date": 2000, "upper_date": 1000})
-    assert_error(bad_date, "validation", "Wrong request parameters structure")
-    assert any(err["pointer"] == "/lower_date" for err in bad_date.json()["errors"])
+    assert_error(
+        bad_date,
+        "validation",
+        "Wrong request parameters structure",
+        errors=[
+            {
+                "pointer": "/lower_date",
+                "detail": "must be less than or equal to upper_date",
+            }
+        ],
+    )
 
     bad_rating = _get_feed({"lower_rating": 5, "upper_rating": 2})
-    assert_error(bad_rating, "validation", "Wrong request parameters structure")
-    assert any(err["pointer"] == "/lower_rating" for err in bad_rating.json()["errors"])
+    assert_error(
+        bad_rating,
+        "validation",
+        "Wrong request parameters structure",
+        errors=[
+            {
+                "pointer": "/lower_rating",
+                "detail": "must be less than or equal to upper_rating",
+            }
+        ],
+    )
 
 
 def test_articles_get_cursor_pagination_and_validation(
@@ -152,9 +170,7 @@ def test_articles_get_cursor_pagination_and_validation(
         resp = _get_feed(params, auth_headers(token1))
         assert_ok(resp)
         body = resp.json()
-        assert "articles" in body
-        assert "next_cursor" in body
-        assert "has_more" in body
+        assert set(body) == {"articles", "next_cursor", "has_more"}
         collected.extend(item["id"] for item in body["articles"])
         pages_seen += 1
         if first_cursor is None:
@@ -201,12 +217,25 @@ def test_articles_get_cursor_pagination_and_validation(
     # Негативные: невалидный cursor, cursor от другой сортировки, limit вне [1, 50].
     for bad_cursor in ("not-base64!!!", "e30=", ""):
         resp = _get_feed({"cursor": bad_cursor})
-        assert_error(resp, "validation", "Wrong request parameters structure")
-        assert any(err["pointer"] == "/cursor" for err in resp.json()["errors"])
+        assert_error(
+            resp,
+            "validation",
+            "Wrong request parameters structure",
+            errors=[{"pointer": "/cursor", "detail": "invalid cursor"}],
+        )
 
     wrong_sort_resp = _get_feed({"sort_column": "rating", "cursor": first_cursor})
-    assert_error(wrong_sort_resp, "validation", "Wrong request parameters structure")
-    assert any(err["pointer"] == "/cursor" for err in wrong_sort_resp.json()["errors"])
+    assert_error(
+        wrong_sort_resp,
+        "validation",
+        "Wrong request parameters structure",
+        errors=[
+            {
+                "pointer": "/cursor",
+                "detail": "cursor does not match current sort parameters",
+            }
+        ],
+    )
 
     wrong_dir_resp = _get_feed(
         {
@@ -215,10 +244,27 @@ def test_articles_get_cursor_pagination_and_validation(
             "cursor": first_cursor,
         }
     )
-    assert_error(wrong_dir_resp, "validation", "Wrong request parameters structure")
-    assert any(err["pointer"] == "/cursor" for err in wrong_dir_resp.json()["errors"])
+    assert_error(
+        wrong_dir_resp,
+        "validation",
+        "Wrong request parameters structure",
+        errors=[
+            {
+                "pointer": "/cursor",
+                "detail": "cursor does not match current sort parameters",
+            }
+        ],
+    )
 
-    for bad_limit in (0, -1, 51):
+    for bad_limit, expected_detail in (
+        (0, "must be at least 1"),
+        (-1, "must be at least 1"),
+        (51, "must be at most 50"),
+    ):
         resp = _get_feed({"limit": bad_limit})
-        assert_error(resp, "validation", "Wrong request parameters structure")
-        assert any(err["pointer"] == "/limit" for err in resp.json()["errors"])
+        assert_error(
+            resp,
+            "validation",
+            "Wrong request parameters structure",
+            errors=[{"pointer": "/limit", "detail": expected_detail}],
+        )
