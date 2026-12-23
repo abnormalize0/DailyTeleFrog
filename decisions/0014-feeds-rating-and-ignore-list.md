@@ -47,7 +47,7 @@ supersedes:
 
 ## Последствия
 - В `server/src/db/article.py` и `server/src/db/article_feed.py` при добавлении платных подписок, игнор-листа сообществ и стартовой ленты нужно учитывать инвариант приоритета прямо в SQL-условиях выборки.
-- Читательский игнор-лист (`user_relations`, `tag_relations` с `relation_type='blacklist'` по [0021](0021-unified-subscription-blacklist-tables.md), будущий игнор сообществ; API-эндпоинты вынесены в [0024](0024-subscriptions-and-blacklists-rest-api.md), задача `server/issues/done/0015-subscriptions-blacklists-rest-endpoints.md`) остаётся отдельным механизмом от «бана от автора» ([0016](0016-comments-inline-and-author-bans.md)).
+- Читательский игнор-лист (`user_relations`, `tag_relations` с `relation_type='blacklist'` по [0021](0021-unified-subscription-blacklist-tables.md), будущий игнор сообществ; API-эндпоинты вынесены в [0024](0024-subscriptions-and-blacklists-rest-api.md), задача `#0015`) остаётся отдельным механизмом от «бана от автора» ([0016](0016-comments-inline-and-author-bans.md)).
 
 ## Что осталось сделать
 - [x] [backend] Базовый рейтинг `upvotes - downvotes` и общая карма профиля по постам и комментариям.

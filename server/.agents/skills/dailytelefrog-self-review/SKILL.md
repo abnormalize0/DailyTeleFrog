@@ -9,8 +9,8 @@ description: "Use at the end of every DailyTeleFrog backend task before reportin
 
 ## Когда запускать и критерий пропуска
 
-- В конце кодовой задачи, **строго после** `black`, `make verify` и полного `make test`, до записи `## Итог` и переноса тикета в `issues/done/`.
-- Найденные проблемы записываются в [issues/REJECT_LOG.md](../../../issues/REJECT_LOG.md) (Шаг 4).
+- В конце кодовой задачи, **строго после** `black`, `make verify` и полного `make test`, до синка `specs/` и удаления папки задачи из `changes/`.
+- Найденные проблемы записываются в [docs/REJECT_LOG.md](../../../docs/REJECT_LOG.md) (Шаг 4).
 - **Критерий пропуска ревьюера (единый источник правды — `AGENTS.md`, п. 9):** пропускать субагента разрешено, если:
   1. в `git status --short` нет изменений в `*.py`, SQL/схемах, `pyproject.toml`, `Makefile`, `deployment/*`, `.gitignore`, `AGENTS.md`, `ARCH_INVARIANTS.md`, `.agents/**`, `openapi.json`, `quality/*` (строго документация/текстовые `.md` файлы); или
   2. это мелкая локальная правка (<= 100 изменённых строк в 1–3 файлах без изменения схемы БД, Auth или API-контракта).
@@ -18,7 +18,7 @@ description: "Use at the end of every DailyTeleFrog backend task before reportin
 ## Шаг 1. Подготовка diff от `main`
 
 1. Прогнать `black`, `make verify` и полный `make test` (unit + e2e).
-2. Снять полный статус, сырой diff от базы ветки и список новых неотслеживаемых файлов (исключая `server/openapi.json`, `server/issues/**` и `issues/**`, чтобы `## Итог` и заметки автора не утекали к ревьюеру) отдельными простыми вызовами `git` без присваивания переменных, `$(...)`, `;`, `||` и `2>/dev/null`:
+2. Снять полный статус, сырой diff от базы ветки и список новых неотслеживаемых файлов (исключая `server/openapi.json` и `server/changes/**`, чтобы рабочие заметки автора не утекали к ревьюеру) отдельными простыми вызовами `git` без присваивания переменных, `$(...)`, `;`, `||` и `2>/dev/null`:
    - сначала получить базовый коммит `<base>` командой `git merge-base main HEAD` (если команда вернула ошибку или мы на `main` — использовать `HEAD`);
    - использовать pathspec с префиксом `:(top)` — он всегда разрешается от корня git-репозитория, поэтому команды дают одинаковый результат и из `server/`, и из корня репозитория (включая закоммиченные, staged и unstaged изменения кода и ADR в `decisions/`);
    - затем отдельными командами выполнить:
@@ -32,16 +32,16 @@ git status --short
 ```
 
 ```bash
-git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'
+git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/changes/**'
 ```
 
 ```bash
-git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'
+git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/changes/**'
 ```
 
 3. **Контроль полноты перед запуском ревьюера:** если `git diff <base>` вернул пустой вывод, явно различи три состояния до запуска субагента:
    - **Есть только новые неотслеживаемые файлы (без индекса):** `git ls-files --others` не пуст — это допустимо, передай ревьюеру список новых файлов (ревьюер прочитает их напрямую).
-   - **Изменены только исключённые пути (`server/openapi.json`, `server/issues/**`, `issues/**`):** `git ls-files --others` пуст, а `git status --short` и `git diff --name-only <base> -- ':(top)server/' ':(top)decisions/'` содержат только исключённые пути — проверяемых изменений нет.
+   - **Изменены только исключённые пути (`server/openapi.json`, `server/changes/**`):** `git ls-files --others` пуст, а `git status --short` и `git diff --name-only <base> -- ':(top)server/' ':(top)decisions/'` содержат только исключённые пути — проверяемых изменений нет.
    - **Несоответствие (есть отслеживаемые изменения в `server/` или `decisions/` вне исключений, либо ожидались правки по задаче, но diff пуст):** **остановись** и не запускай ревьюера с неполными данными — сначала найди и устрани причину (pathspec `:(top)`, базовый коммит `<base>` или рабочий каталог).
 
 ## Шаг 2. Независимый субагент-ревьюер (прагматичный ревьюер)
@@ -65,11 +65,11 @@ git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)d
 Статус репозитория (git status --short):
 {ВЫВОД git status --short}
 
-Сырой git diff от базы ветки (без openapi.json и issues/):
-{ВЫВОД git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'}
+Сырой git diff от базы ветки (без openapi.json и changes/):
+{ВЫВОД git diff <base> -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/changes/**'}
 
-Новые неотслеживаемые файлы (без openapi.json и issues/, если есть):
-{ВЫВОД git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/issues/**' ':(top,exclude)issues/**'}
+Новые неотслеживаемые файлы (без openapi.json и changes/, если есть):
+{ВЫВОД git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)decisions/' ':(top,exclude)server/openapi.json' ':(top,exclude)server/changes/**'}
 
 Базовые правила (прочитай перед вердиктом):
 - server/ARCH_INVARIANTS.md
@@ -79,7 +79,7 @@ git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)d
 Проверка полноты постановки:
 - Независимо сопоставь каждый обязательный AC с реализацией и доказательством (тестом, командой, проверяемым фактом). Не считай общий прогон доказательством всех AC. Если AC не пронумерованы, используй требования исходной постановки.
 - Проследи аналогичные пути того же инварианта в пределах задачи. Покажи, какое нарушение пропустит проверка, если утверждение слабое. Не расширяй область задачи.
-- Если доказательств недостаточно, пометь AC как НЕ ПОДТВЕРЖДЁН и назови недостающую проверку. Даже при APPROVE такой AC блокирует закрытие до подтверждения исполнителем по стандарту issues/README.md.
+- Если доказательств недостаточно, пометь AC как НЕ ПОДТВЕРЖДЁН и назови недостающую проверку. Даже при APPROVE такой AC блокирует закрытие до подтверждения исполнителем по стандарту changes/README.md.
 
 Правила вынесения вердикта:
 - Ставь `REJECT` (BLOCKER/MAJOR) ТОЛЬКО за реальные дефекты:
@@ -111,11 +111,11 @@ git ls-files --full-name --others --exclude-standard -- ':(top)server/' ':(top)d
 ## Шаг 3. Разбор вердикта (не более 1 прогона ревьюера)
 
 1. **Строго не более 1 прогона ревьюера за задачу:** повторный запуск субагента-ревьюера **запрещён** при любом вердикте.
-2. **При `APPROVE` (в т.ч. с `MINOR`):** мелкие `MINOR` в уже затронутых файлах исправь при желании (затем перепрогони `black`, `make verify`, `make test`; повторный запуск ревьюера и отдельный TDD Red-цикл не нужны). Не создавай автоматически тикеты в `issues/` и не правь `ROADMAP.md` на `MINOR`.
+2. **При `APPROVE` (в т.ч. с `MINOR`):** мелкие `MINOR` в уже затронутых файлах исправь при желании (затем перепрогони `black`, `make verify`, `make test`; повторный запуск ревьюера и отдельный TDD Red-цикл не нужны). Не создавай автоматически папки в `changes/` и не правь `changes/ROADMAP.md` на `MINOR`.
 3. **При `REJECT` (`BLOCKER`/`MAJOR`):**
    - исправь подтверждённые `BLOCKER`/`MAJOR` (для дефектов бизнес-логики — через тест, падающий на текущем коде, затем правка `src/`), после чего заново прогони `black`, `make verify` и полный `make test`;
    - в финальном отчёте перечисли вердикт ревьюера и что именно исправлено; если какой-то `BLOCKER` требует решения пользователя — эскалируй его пользователю.
 
 ## Шаг 4. Запись в журнал замечаний
 
-После разбора вердикта (и исправлений, если они были) допиши в конец таблицы [issues/REJECT_LOG.md](../../../issues/REJECT_LOG.md) по одной строке на **каждую** проблему из ответа ревьюера — при любом вердикте, включая `MINOR` и ложные срабатывания. Формат колонок и закрытый список областей — в начале журнала. Существующие строки не правь и не удаляй, тикеты по записям не заводи. Если ревьюер ответил `Проблем не обнаружено` или ревью пропущено — ничего не пиши.
+После разбора вердикта (и исправлений, если они были) допиши в конец таблицы [docs/REJECT_LOG.md](../../../docs/REJECT_LOG.md) по одной строке на **каждую** проблему из ответа ревьюера — при любом вердикте, включая `MINOR` и ложные срабатывания. Формат колонок и закрытый список областей — в начале журнала. Существующие строки не правь и не удаляй, тикеты по записям не заводи. Если ревьюер ответил `Проблем не обнаружено` или ревью пропущено — ничего не пиши.

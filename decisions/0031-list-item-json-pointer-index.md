@@ -24,7 +24,7 @@ supersedes:
 ## Контекст
 При переходе на нативный Pydantic v2 ([0025](0025-native-pydantic-and-drop-options-schema.md)) для вложенных моделей использовался полный RFC 6901 JSON Pointer с индексом (`/blocks/1/text`), но для плоских списков примитивов (`len(loc) == 2 and isinstance(loc[0], str) and isinstance(loc[1], int)`) индекс намеренно отбрасывался (`/tags` вместо `/tags/1`) ради обратной совместимости со старыми тестами.
 
-В задаче `server/issues/done/0141-verify-tag-whitespace-contract.md` (AUD-023) потребовалось проверять в контрактном хелпере указатель с индексом элемента для `x-no-edge-whitespace`. Сработало условие пересмотра из [0025](0025-native-pydantic-and-drop-options-schema.md), и пользователь принял решение перейти на единый формат RFC 6901 с индексом элемента.
+В задаче `#0141` (AUD-023) потребовалось проверять в контрактном хелпере указатель с индексом элемента для `x-no-edge-whitespace`. Сработало условие пересмотра из [0025](0025-native-pydantic-and-drop-options-schema.md), и пользователь принял решение перейти на единый формат RFC 6901 с индексом элемента.
 
 ## Решение
 1. В `src/api/validation.py::_format_loc_pointer` убрано отбрасывание `loc[1]` для плоских списков: `pointer` всегда строится из всех сегментов `loc` (`"/" + "/".join(segments)`), при этом флаг `is_list_item` сохраняется для генерации `detail` (`items must ...` / `must contain ...`).

@@ -46,7 +46,7 @@ def _scan_diff_cmd_outside(
         for clean in (p.strip().strip('"') for p in parts[1:]):
             if not clean.startswith(allowed):
                 violations.append(
-                    f"Изменение вне server/, decisions/ и issues/ ({status}): {clean}"
+                    f"Изменение вне server/ и decisions/ ({status}): {clean}"
                 )
     return violations
 
@@ -54,7 +54,7 @@ def _scan_diff_cmd_outside(
 def check_outside_server_changes(
     repo_root: Path, prefix: str, base_ref: str | None
 ) -> list[str]:
-    """Проверяет, что изменения находятся внутри `server/`, `decisions/` или `issues/`.
+    """Проверяет, что изменения находятся внутри `server/` или `decisions/`.
 
     Args:
         repo_root: корень git-репозитория.
@@ -66,7 +66,7 @@ def check_outside_server_changes(
     """
     if not prefix:
         return []
-    allowed = (prefix, "decisions/", "issues/")
+    allowed = (prefix, "decisions/")
     ref = resolve_diff_ref(repo_root, base_ref)
     violations: list[str] = []
     for cmd in collect_diff_cmds(ref):
@@ -77,9 +77,7 @@ def check_outside_server_changes(
         raise RuntimeError(f"git ls-files failed: {untracked.stderr.strip()}")
     for clean in (p.strip().strip('"') for p in untracked.stdout.splitlines()):
         if clean and not clean.startswith(allowed):
-            violations.append(
-                f"Изменение вне server/, decisions/ и issues/ (?): {clean}"
-            )
+            violations.append(f"Изменение вне server/ и decisions/ (?): {clean}")
     return list(dict.fromkeys(violations))
 
 

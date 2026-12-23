@@ -49,7 +49,7 @@ supersedes:
 - Изначально `shared.check_structure` поддерживала `"allowed": [...]` для скалярных полей (`detail`: `"must be one of {allowed}"`), а `sort_column` и `sort_direction` были перенесены в `api_info.articles_get`.
 
 > [!NOTE]
-> **Актуализация после [0025](0025-native-pydantic-and-drop-options-schema.md) и задачи `server/issues/done/0076-remove-legacy-api-validation-layer.md`:** функции `shared.read_body`, `shared.check_structure`, `api_info.py` и `field_meta` удалены. Проверка JSON-объекта (`400`) и скалярных перечислений `Literal`/`Enum` (`422`) выполняется нативно через Pydantic v2 в `src/api/validation.py` (`parse_body`, `parse_query`) поверх схем в `src/api/schemas/` (например, `ArticlesGetQuery` в `src/api/schemas/articles.py`), а `openapi.json` генерируется автоматически (кастомные схемы в `OPTIONS` удалены).
+> **Актуализация после [0025](0025-native-pydantic-and-drop-options-schema.md) и задачи `#0076`:** функции `shared.read_body`, `shared.check_structure`, `api_info.py` и `field_meta` удалены. Проверка JSON-объекта (`400`) и скалярных перечислений `Literal`/`Enum` (`422`) выполняется нативно через Pydantic v2 в `src/api/validation.py` (`parse_body`, `parse_query`) поверх схем в `src/api/schemas/` (например, `ArticlesGetQuery` в `src/api/schemas/articles.py`), а `openapi.json` генерируется автоматически (кастомные схемы в `OPTIONS` удалены).
 
 ## Почему
 - **400 vs 422 по RFC 9110:** клиент отличает синтаксически битый запрос от ошибок заполнения полей по HTTP-коду, не разбирая текст `detail`.

@@ -343,30 +343,41 @@ def test_guard_blocks_mock_theater_and_allows_marked_external_mocks(
 def test_guard_directory_boundaries(
     tmp_path: Path,
 ) -> None:
-    """Разрешены server/, decisions/, issues/; client/ запрещён."""
+    """Разрешены server/ и decisions/; корневой issues/ и client/ запрещены."""
     _init_git_repo(tmp_path)
     (tmp_path / "decisions").mkdir()
     (tmp_path / "decisions" / "0001.md").write_text("# ADR\n", encoding="utf-8")
+    (tmp_path / "server" / "changes" / "0001-demo").mkdir(parents=True)
+    (tmp_path / "server" / "changes" / "0001-demo" / "proposal.md").write_text(
+        "# Server change\n", encoding="utf-8"
+    )
+    (tmp_path / "server" / "docs").mkdir(parents=True)
+    (tmp_path / "server" / "docs" / "REJECT_LOG.md").write_text(
+        "# Log\n", encoding="utf-8"
+    )
     (tmp_path / "issues").mkdir()
     (tmp_path / "issues" / "0002.md").write_text("# Root issue\n", encoding="utf-8")
-    (tmp_path / "server" / "issues").mkdir()
-    (tmp_path / "server" / "issues" / "0001.md").write_text(
-        "# Server issue\n", encoding="utf-8"
-    )
     (tmp_path / "client").mkdir()
     (tmp_path / "client" / "app.ts").write_text("const x = 1;\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "add dirs"], cwd=tmp_path, check=True)
 
-    # Правка в decisions/ и issues/ разрешена.
+    # Правка в decisions/, server/changes/ и server/docs/REJECT_LOG.md разрешена.
     (tmp_path / "decisions" / "0001.md").write_text("# ADR updated\n", encoding="utf-8")
-    (tmp_path / "issues" / "0002.md").write_text(
-        "# Root issue\n## Итог\n", encoding="utf-8"
+    (tmp_path / "server" / "changes" / "0001-demo" / "proposal.md").write_text(
+        "# Server change updated\n", encoding="utf-8"
     )
-    (tmp_path / "server" / "issues" / "0001.md").write_text(
-        "# Server issue\n## Итог\n", encoding="utf-8"
+    (tmp_path / "server" / "docs" / "REJECT_LOG.md").write_text(
+        "# Log updated\n", encoding="utf-8"
     )
     assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Правка в корневом issues/ блокируется.
+    (tmp_path / "issues" / "0002.md").write_text(
+        "# Root issue updated\n", encoding="utf-8"
+    )
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("issues/0002.md" in v for v in violations)
 
     # Правка в client/ блокируется.
     (tmp_path / "client" / "app.ts").write_text("const x = 2;\n", encoding="utf-8")
@@ -744,19 +755,19 @@ def test_guard_merge_base_catches_intermediate_commit(tmp_path: Path) -> None:
     assert any("noqa" in v for v in violations)
 
 
-def test_guard_allows_issue_move_to_done(tmp_path: Path) -> None:
-    """Перенос тикета в issues/done/ разрешён."""
+def test_guard_allows_change_folder_removal(tmp_path: Path) -> None:
+    """Удаление закрытой папки задачи в server/changes/ разрешено."""
     _init_git_repo(tmp_path)
-    issues_dir = tmp_path / "server" / "issues" / "done"
-    issues_dir.mkdir(parents=True)
-    issue_file = tmp_path / "server" / "issues" / "0001-demo.md"
-    issue_file.write_text("# Demo\n", encoding="utf-8")
-    (issues_dir / ".gitkeep").write_text("", encoding="utf-8")
+    change_dir = tmp_path / "server" / "changes" / "0001-demo"
+    change_dir.mkdir(parents=True)
+    (change_dir / "proposal.md").write_text("# Demo\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "add issue"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add change"], cwd=tmp_path, check=True
+    )
 
     subprocess.run(
-        ["git", "mv", "server/issues/0001-demo.md", "server/issues/done/0001-demo.md"],
+        ["git", "rm", "-rq", "server/changes/0001-demo"],
         cwd=tmp_path,
         check=True,
     )
