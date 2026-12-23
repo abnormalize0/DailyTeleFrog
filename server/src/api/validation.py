@@ -13,12 +13,11 @@ from typing import Literal, TypeVar, get_args, get_origin
 from flask import Response, request
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
-from werkzeug.exceptions import RequestEntityTooLarge
 from pydantic_core import ErrorDetails
 
 from .. import request_status
 from ..db.article import SerializedJson
-from .errors import problem_response
+from .errors import enforce_max_content_length, problem_response
 from .schemas.base import PATTERN_REASONS, StrictBodyModel, unwrap_annotation
 from .text_rules import (
     MAX_JSON_DEPTH,
@@ -304,14 +303,7 @@ def parse_body(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]
     # Приоритет 413 > 400 > 422 (см. decisions/0011 и decisions/0030):
     # даже при прямом вызове без @log_request превышение MAX_CONTENT_LENGTH
     # по Content-Length отклоняется с 413 до проверки Content-Type и чтения потока.
-    max_content_length = request.max_content_length
-    content_length = request.content_length
-    if (
-        max_content_length is not None
-        and content_length is not None
-        and content_length > max_content_length
-    ):
-        raise RequestEntityTooLarge()
+    enforce_max_content_length()
     try:
         body = request.get_json(silent=True)
     except RecursionError:

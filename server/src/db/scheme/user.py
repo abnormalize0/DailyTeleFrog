@@ -6,7 +6,7 @@
 from sqlalchemy import BigInteger, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from .base import NICKNAME_MAX_LENGTH, Base
 
 
 class User(Base):
@@ -29,8 +29,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True)
 
     # Отображаемое имя, в отличие от username может меняться — при каждом
-    # изменении старое значение уходит в UserNameHistory.
-    nickname: Mapped[str] = mapped_column(String(32))
+    # изменении старое значение уходит в UserNameHistory, поэтому длина задана
+    # общей константой NICKNAME_MAX_LENGTH (32).
+    nickname: Mapped[str] = mapped_column(String(NICKNAME_MAX_LENGTH))
 
     # Хранится PBKDF2-HMAC-SHA256 хеш пароля в формате
     # "<итерации>$<соль-hex>$<хеш-hex>" (см. db/user.py::_hash_password), не

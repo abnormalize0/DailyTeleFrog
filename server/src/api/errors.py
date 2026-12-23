@@ -10,7 +10,8 @@
 
 import json
 
-from flask import Response
+from flask import Response, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from ..request_status import ErrorType, Status
 
@@ -73,3 +74,24 @@ def problem_response(status: Status) -> Response:
         status=http_code,
         mimetype="application/problem+json",
     )
+
+
+def enforce_max_content_length() -> None:
+    """Отсекает запрос с `Content-Length > MAX_CONTENT_LENGTH` ошибкой 413.
+
+    Общий хелпер для `decorators.py` и `validation.py`: гарантирует приоритет
+    `413 > 400 > 422` для любого `Content-Type` и маршрута до чтения потока
+    тела запроса (см. decisions/0011 и decisions/0030).
+
+    Raises:
+        RequestEntityTooLarge: если заданы `request.max_content_length` и
+            `request.content_length`, и длина тела превышает лимит.
+    """
+    max_content_length = request.max_content_length
+    content_length = request.content_length
+    if (
+        max_content_length is not None
+        and content_length is not None
+        and content_length > max_content_length
+    ):
+        raise RequestEntityTooLarge()

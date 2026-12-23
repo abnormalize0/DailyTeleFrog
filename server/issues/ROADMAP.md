@@ -47,7 +47,6 @@
 
 | Приоритет | Задача | Зависимости | Старт | Клиент |
 |---|---|---|---|---|
-| P2 | [0159](0159-deduplicate-sort-lengths-and-413.md) — устранить дубли `SortColumn`/`SortDirection`, парных длин колонок БД и проверки `413` (`AUD-20261221-0456784-007`) | — | `auto` | `none` |
 | P2 | [0160](0160-fix-nested-list-too-long-message.md) — исправить сообщение ошибки `too_long` для вложенных списков в `src/api/validation.py` (`AUD-20261221-0456784-009`) | — | `auto` | `none` |
 | P2 | [0161](0161-cleanup-dead-validation-branches.md) — удалить недостижимые ветви валидации в `make_not_blank_validator` и `text_rules.is_blank` (`AUD-20261221-0456784-010`) | — | `auto` | `none` |
 | P2 | [0162](0162-sync-backend-docstrings-and-dead-status.md) — синхронизировать докстринги `backend` и убрать недостижимые проверки `status.is_error` (`AUD-20261221-0456784-011`) | — | `auto` | `none` |

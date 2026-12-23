@@ -154,3 +154,116 @@ def test_requested_data_field_tuples_match_literal_args() -> None:
     assert get_args(ArticleDataField) == ARTICLE_DATA_FIELDS
     assert get_args(CommentDataField) == COMMENT_DATA_FIELDS
     assert get_args(UserDataField) == USER_DATA_FIELDS
+
+
+def test_sort_literals_share_single_definition_and_contract_order() -> None:
+    """`ArticlesGetQuery` использует `SortColumn` и `SortDirection` из
+    `src.db.article_feed` с сохранением контрактного порядка значений в OpenAPI
+    и сообщениях валидации.
+    """
+    from src.api.schemas.articles import ArticlesGetQuery
+    from src.db import article_feed
+
+    assert get_args(article_feed.SortColumn) == ("creation_date", "rating")
+    assert get_args(article_feed.SortDirection) == ("descending", "ascending")
+
+    sort_column_ann: object = ArticlesGetQuery.model_fields["sort_column"].annotation
+    sort_direction_ann: object = ArticlesGetQuery.model_fields[
+        "sort_direction"
+    ].annotation
+    expected_sort_column: object = article_feed.SortColumn
+    expected_sort_direction: object = article_feed.SortDirection
+    assert sort_column_ann == expected_sort_column
+    assert sort_direction_ann == expected_sort_direction
+    assert get_args(sort_column_ann) == get_args(article_feed.SortColumn)
+    assert get_args(sort_direction_ann) == get_args(article_feed.SortDirection)
+
+    # Негативный сценарий: недопустимые значения возвращают точный порядок enum.
+    with shared.app.test_request_context(
+        "/articles?sort_column=unknown&sort_direction=sideways",
+        method="GET",
+    ):
+        parsed, err = validation.parse_query(ArticlesGetQuery)
+        assert parsed is None
+        assert err is not None
+        assert err.status_code == 422
+        assert err.get_json()["errors"] == [
+            {
+                "pointer": "/sort_column",
+                "detail": "must be one of ['creation_date', 'rating']",
+            },
+            {
+                "pointer": "/sort_direction",
+                "detail": "must be one of ['descending', 'ascending']",
+            },
+        ]
+
+
+def test_enforce_max_content_length_boundary_and_unset_limits() -> None:
+    """Проверяет единый хелпер `errors.enforce_max_content_length`:
+    равный лимиту запрос пропускается, превышение на 1 байт даёт 413 без чтения
+    потока, а при отсутствии лимита или `Content-Length` исключение не возникает.
+    """
+    from flask import Flask
+    from werkzeug.exceptions import RequestEntityTooLarge
+
+    from src.api import errors
+
+    class _NoReadStream:
+        def read(self, size: int = -1) -> bytes:
+            raise AssertionError(f"stream must not be read (size={size})")
+
+        def readline(self, size: int = -1) -> bytes:
+            raise AssertionError(f"stream must not be read (size={size})")
+
+    limited_app = Flask(__name__)
+    limited_app.config["MAX_CONTENT_LENGTH"] = 128
+
+    # Граница: Content-Length == MAX_CONTENT_LENGTH проходит без ошибки.
+    with limited_app.test_request_context(
+        "/articles",
+        method="POST",
+        environ_overrides={
+            "wsgi.input": _NoReadStream(),
+            "CONTENT_LENGTH": "128",
+        },
+        headers={"Content-Type": "text/plain"},
+    ):
+        errors.enforce_max_content_length()
+
+    # Негативный сценарий: Content-Length == MAX_CONTENT_LENGTH + 1 -> 413.
+    with (
+        limited_app.test_request_context(
+            "/articles",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": _NoReadStream(),
+                "CONTENT_LENGTH": "129",
+            },
+            headers={"Content-Type": "text/plain"},
+        ),
+        pytest.raises(RequestEntityTooLarge),
+    ):
+        errors.enforce_max_content_length()
+
+    # Отсутствующий Content-Length (например, chunked) не вызывает 413.
+    with limited_app.test_request_context(
+        "/articles",
+        method="POST",
+        environ_overrides={"wsgi.input": _NoReadStream()},
+        headers={"Content-Type": "text/plain"},
+    ):
+        errors.enforce_max_content_length()
+
+    # Неограниченное приложение (MAX_CONTENT_LENGTH=None) не вызывает 413.
+    unlimited_app = Flask(__name__)
+    with unlimited_app.test_request_context(
+        "/articles",
+        method="POST",
+        environ_overrides={
+            "wsgi.input": _NoReadStream(),
+            "CONTENT_LENGTH": "10000000",
+        },
+        headers={"Content-Type": "text/plain"},
+    ):
+        errors.enforce_max_content_length()

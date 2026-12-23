@@ -530,3 +530,117 @@ def test_is_deleted_rejects_null_on_raw_sql_insert(session: Session) -> None:
             ),
             {"aid": article_id},
         )
+
+
+def test_paired_string_column_lengths_match_shared_constants(
+    db_engine: Engine,
+    session: Session,
+) -> None:
+    """Проверяет, что парные колонки без FK (`tag_name`, `nickname`/`old_name`)
+    используют общие константы длины в метаданных SQLAlchemy, DDL MySQL и при
+    записи граничных/превышающих значений.
+    """
+    from sqlalchemy import String
+    from sqlalchemy.exc import DataError
+
+    from src.db.scheme.base import (
+        NICKNAME_MAX_LENGTH,
+        TAG_NAME_MAX_LENGTH,
+        RelationType,
+    )
+
+    tables = scheme.Base.metadata.tables
+    inspector = inspect(db_engine)
+    paired_checks = (
+        ("article_tags", "tag_name", "tag_relations", "tag_name", TAG_NAME_MAX_LENGTH),
+        ("users", "nickname", "user_name_history", "old_name", NICKNAME_MAX_LENGTH),
+    )
+
+    for left_table, left_col, right_table, right_col, expected_len in paired_checks:
+        left_type = tables[left_table].c[left_col].type
+        right_type = tables[right_table].c[right_col].type
+        assert isinstance(left_type, String)
+        assert isinstance(right_type, String)
+        assert left_type.length == expected_len
+        assert right_type.length == expected_len
+        assert left_type.length == right_type.length
+
+        left_ddl = {c["name"]: c["type"] for c in inspector.get_columns(left_table)}[
+            left_col
+        ]
+        right_ddl = {c["name"]: c["type"] for c in inspector.get_columns(right_table)}[
+            right_col
+        ]
+        assert isinstance(left_ddl, String)
+        assert isinstance(right_ddl, String)
+        assert left_ddl.length == expected_len
+        assert right_ddl.length == expected_len
+
+    # Граничный и негативный сценарии на реальной MySQL: ровно N символов
+    # сохраняется в обеих парных таблицах, а N + 1 отклоняется с DataError.
+    max_nick = "n" * NICKNAME_MAX_LENGTH
+    max_tag = "t" * TAG_NAME_MAX_LENGTH
+    user = scheme.User(
+        username="paired_len_user",
+        email="paired_len@example.com",
+        nickname=max_nick,
+        password="hash",
+        creation_date=1_000,
+    )
+    session.add(user)
+    session.flush()
+
+    article = scheme.Article(
+        title="Paired length article",
+        creation_date=2_000,
+        body="[]",
+        article_preview='{"text": "p", "image": ""}',
+        author_username=user.username,
+    )
+    session.add(article)
+    session.flush()
+
+    session.add_all(
+        [
+            scheme.UserNameHistory(username=user.username, old_name=max_nick),
+            scheme.ArticleTag(article_id=article.id, tag_name=max_tag),
+            scheme.TagRelation(
+                username=user.username,
+                tag_name=max_tag,
+                relation_type=RelationType.SUBSCRIPTION.value,
+            ),
+        ]
+    )
+    session.flush()
+
+    over_nick = "n" * (NICKNAME_MAX_LENGTH + 1)
+    over_tag = "t" * (TAG_NAME_MAX_LENGTH + 1)
+    with pytest.raises(DataError), session.begin_nested():
+        session.add(
+            scheme.User(
+                username="over_nick_user",
+                email="over_nick@example.com",
+                nickname=over_nick,
+                password="hash",
+                creation_date=1_001,
+            )
+        )
+        session.flush()
+
+    with pytest.raises(DataError), session.begin_nested():
+        session.add(scheme.UserNameHistory(username=user.username, old_name=over_nick))
+        session.flush()
+
+    with pytest.raises(DataError), session.begin_nested():
+        session.add(scheme.ArticleTag(article_id=article.id, tag_name=over_tag))
+        session.flush()
+
+    with pytest.raises(DataError), session.begin_nested():
+        session.add(
+            scheme.TagRelation(
+                username=user.username,
+                tag_name=over_tag,
+                relation_type=RelationType.BLACKLIST.value,
+            )
+        )
+        session.flush()

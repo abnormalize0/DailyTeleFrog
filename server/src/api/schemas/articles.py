@@ -19,7 +19,7 @@ from pydantic import (
 from pydantic_core import InitErrorDetails
 
 from ...db.article import SerializedJson
-from ...db.article_feed import FeedCursor, decode_cursor
+from ...db.article_feed import FeedCursor, SortColumn, SortDirection, decode_cursor
 from ...db.scheme.base import INT32_MAX, INT64_MAX, INT64_MIN
 from .base import (
     ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
@@ -247,8 +247,8 @@ class ArticlesGetQuery(StrictQueryModel):
         max_length=ARTICLES_CURSOR_MAX_LENGTH,
     )
     include_nonsub: bool = Field(default=True)
-    sort_column: Literal["creation_date", "rating"] = Field(default="creation_date")
-    sort_direction: Literal["descending", "ascending"] = Field(default="descending")
+    sort_column: SortColumn = Field(default="creation_date")
+    sort_direction: SortDirection = Field(default="descending")
     upper_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     lower_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     upper_rating: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)

@@ -7,7 +7,7 @@ nickname прежнее значение добавляется сюда, а т�
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from .base import NICKNAME_MAX_LENGTH, Base
 
 
 class UserNameHistory(Base):
@@ -23,9 +23,9 @@ class UserNameHistory(Base):
     )
 
     # Сюда попадают только прошлые значения User.nickname, поэтому предел
-    # такой же, как у самого nickname (String(32)), а не произвольный. Часть
+    # задаётся общей константой NICKNAME_MAX_LENGTH (32), а не произвольно. Часть
     # составного PK, поэтому каждый ник хранится один раз: при возврате к прежнему
     # нику и новой смене запись не дублируется (см. db/rows.py::add_if_missing).
     # Даты в таблице нет, так что порядка смены ников и числа повторов история не
     # хранит. Ник, к которому пользователь вернулся, остаётся здесь как прошлый.
-    old_name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    old_name: Mapped[str] = mapped_column(String(NICKNAME_MAX_LENGTH), primary_key=True)

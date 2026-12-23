@@ -7,7 +7,7 @@ block_tag и decisions/0021-unified-subscription-blacklist-tables.md).
 from sqlalchemy import CheckConstraint, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base, RelationType
+from .base import TAG_NAME_MAX_LENGTH, Base, RelationType
 
 
 class TagRelation(Base):
@@ -24,9 +24,10 @@ class TagRelation(Base):
         ForeignKey("users.username", ondelete="CASCADE"), primary_key=True
     )
 
-    # String(64) — совпадает с article_tags.tag_name (см. decisions/0024).
+    # String(TAG_NAME_MAX_LENGTH) (64) — общая константа с
+    # article_tags.tag_name (см. decisions/0024).
     # Регистр при сравнении не учитывается (см. base.py).
-    tag_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tag_name: Mapped[str] = mapped_column(String(TAG_NAME_MAX_LENGTH), primary_key=True)
 
     # String(16) с запасом вмещает значения RelationType ('subscription',
     # 'blacklist'). Явный utf8mb4_0900_bin (бинарное NO PAD сравнение) нужен,

@@ -18,7 +18,7 @@ from flask import Response, g, make_response, request
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from .. import config, request_status
-from .errors import problem_response
+from .errors import enforce_max_content_length, problem_response
 
 # Защитные пределы длины фрагментов в логе: гарантируют, что даже аномальный
 # запрос (тысячи ключей, длинная query-строка или нестандартные метаданные
@@ -64,13 +64,7 @@ def _summarize_body() -> str:
     # Приоритет 413 > 400 > 422 (см. decisions/0011 и decisions/0030):
     # превышение MAX_CONTENT_LENGTH по заголовку Content-Length отсекаем сразу
     # для любого Content-Type и маршрута, не вычитывая поток запроса.
-    max_content_length = request.max_content_length
-    if (
-        max_content_length is not None
-        and body_bytes is not None
-        and body_bytes > max_content_length
-    ):
-        raise RequestEntityTooLarge()
+    enforce_max_content_length()
 
     # Не-JSON тело не читаем ради логирования: при неверном Content-Type
     # (включая chunked без Content-Length) вычитывание потока не требуется.

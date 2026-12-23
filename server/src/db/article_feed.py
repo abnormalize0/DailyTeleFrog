@@ -28,8 +28,13 @@ from sqlalchemy.orm.query import RowReturningQuery
 from . import scheme
 from .scheme.base import INT32_MAX, INT64_MAX, INT64_MIN, ReactionType, RelationType
 
+# Единый источник правды для допустимых значений сортировки ленты статей:
+# переиспользуется в SQL-слое (`article_feed`, `article`, `backend`) и в
+# Pydantic-схеме `ArticlesGetQuery` (OpenAPI 3.1). Порядок литералов ставит
+# значения по умолчанию первыми и закреплён контрактом API (`openapi.json` и
+# сообщения `must be one of [...]`).
 SortColumn = Literal["creation_date", "rating"]
-SortDirection = Literal["ascending", "descending"]
+SortDirection = Literal["descending", "ascending"]
 
 
 @dataclass(frozen=True)
