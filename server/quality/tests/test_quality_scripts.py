@@ -1784,3 +1784,236 @@ def test_collect_vulture_handles_empty_tree_without_crashing(
     """Пустой корень без Python-файлов возвращает `[]`, не роняя `vulture`."""
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
     assert quality_checks.collect_vulture_findings(sys.executable) == []
+
+
+def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
+    tmp_path: Path,
+) -> None:
+    """Режим `--base <ref>` ловит staged-only правки при чистом working tree."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "app.ts").write_text(
+        "export const a = 1;\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "client/app.ts"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add client file"], cwd=tmp_path, check=True
+    )
+
+    # Позитивная граница: на чистом репозитории `--base HEAD` не даёт нарушений.
+    assert find_guard_violations(tmp_path, "server/", "HEAD") == []
+
+    srv = tmp_path / "server"
+    # 1. Защищённый конфиг, подавления в src/, skip и правка старого теста,
+    #    внутренний мок в новом тесте и правка вне server/ — все в индексе.
+    (srv / "pyproject.toml").write_text(
+        "[tool.ruff]\nline-length = 120\n", encoding="utf-8"
+    )
+    (srv / "src" / "app.py").write_text(
+        "x = 1  # noqa: F401\ny: int = 'bad'  # type: ignore[assignment]\n",
+        encoding="utf-8",
+    )
+    (srv / "tests" / "routes" / "test_demo.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.skip\n"
+        "def test_ok() -> None:\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    staged_mock = srv / "tests" / "routes" / "test_staged_mock.py"
+    staged_mock.write_text(
+        "from unittest.mock import patch\n"
+        "def test_bad() -> None:\n"
+        "    with patch('src.db.user.get_user'):\n"
+        "        assert True\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "client" / "app.ts").write_text(
+        "export const a = 2;\n", encoding="utf-8"
+    )
+
+    subprocess.run(
+        [
+            "git",
+            "add",
+            "server/pyproject.toml",
+            "server/src/app.py",
+            "server/tests/routes/test_demo.py",
+            "server/tests/routes/test_staged_mock.py",
+            "client/app.ts",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    # Откатываем working tree к HEAD для всех отслеживаемых файлов и заменяем новый
+    # тест на чистый, чтобы нарушения оставались строго в git-индексе.
+    subprocess.run(
+        [
+            "git",
+            "restore",
+            "--worktree",
+            "--source=HEAD",
+            "server/pyproject.toml",
+            "server/src/app.py",
+            "server/tests/routes/test_demo.py",
+            "client/app.ts",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    staged_mock.write_text(
+        "def test_bad() -> None:\n    assert True\n", encoding="utf-8"
+    )
+
+    violations = find_guard_violations(tmp_path, "server/", "HEAD")
+    assert any(
+        "Затронут защищённый файл" in v and "pyproject.toml" in v for v in violations
+    ), violations
+    assert any("noqa" in v and "src/app.py" in v for v in violations), violations
+    assert any("type-ignore" in v and "src/app.py" in v for v in violations), violations
+    assert any(
+        "skip/xfail" in v and "tests/routes/test_demo.py" in v for v in violations
+    ), violations
+    assert any(
+        "изменена или удалена строка старого теста" in v
+        and "tests/routes/test_demo.py" in v
+        for v in violations
+    ), violations
+    assert any(
+        "Запрещённый мок внутреннего модуля" in v
+        and "tests/routes/test_staged_mock.py" in v
+        for v in violations
+    ), violations
+    assert any("client/app.ts" in v for v in violations), violations
+
+    # Даже если новый staged-тест полностью удалён из working tree, `:path` проверяется.
+    staged_mock.unlink()
+    violations_deleted_wt = find_guard_violations(tmp_path, "server/", "HEAD")
+    assert any(
+        "Запрещённый мок внутреннего модуля" in v
+        and "tests/routes/test_staged_mock.py" in v
+        for v in violations_deleted_wt
+    ), violations_deleted_wt
+
+
+def test_guard_blocks_non_ascii_untracked_and_staged_files(tmp_path: Path) -> None:
+    """`run_git` с `-c core.quotepath=false` ловит нарушения в не-ASCII путях."""
+    _init_git_repo(tmp_path)
+    # Явно включаем core.quotepath=true в локальном репо, чтобы тест не зависел
+    # от глобального ~/.gitconfig машины.
+    subprocess.run(
+        ["git", "config", "core.quotepath", "true"], cwd=tmp_path, check=True
+    )
+
+    srv = tmp_path / "server"
+    # Чистый файл с кириллическим именем не вызывает ложных срабатываний.
+    clean_file = srv / "tests" / "routes" / "test_чистый.py"
+    clean_file.write_text("def test_ok() -> None:\n    assert True\n", encoding="utf-8")
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    assert find_guard_violations(tmp_path, "server/", "HEAD") == []
+
+    # 1. Untracked файл с не-ASCII именем и тремя нарушениями.
+    bad_file = srv / "tests" / "routes" / "test_тест.py"
+    bad_file.write_text(
+        "import pytest\n"
+        "from unittest.mock import patch\n"
+        "@pytest.mark.skip\n"
+        "def test_bad() -> None:\n"
+        "    x = 1  # noqa: F401\n"
+        "    with patch('src.db.user.get_user'):\n"
+        "        assert x == 1\n",
+        encoding="utf-8",
+    )
+    for base_ref in (None, "HEAD"):
+        violations = find_guard_violations(tmp_path, "server/", base_ref)
+        assert any(
+            "skip/xfail" in v and "tests/routes/test_тест.py" in v for v in violations
+        ), (base_ref, violations)
+        assert any(
+            "noqa" in v and "tests/routes/test_тест.py" in v for v in violations
+        ), (base_ref, violations)
+        assert any(
+            "Запрещённый мок внутреннего модуля" in v
+            and "tests/routes/test_тест.py" in v
+            for v in violations
+        ), (base_ref, violations)
+
+    # 2. Staged-only нарушения в файле с не-ASCII именем (working tree очищен).
+    subprocess.run(
+        ["git", "add", "server/tests/routes/test_тест.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    bad_file.write_text("def test_bad() -> None:\n    assert True\n", encoding="utf-8")
+    for base_ref in (None, "HEAD"):
+        staged_violations = find_guard_violations(tmp_path, "server/", base_ref)
+        assert any(
+            "skip/xfail" in v and "tests/routes/test_тест.py" in v
+            for v in staged_violations
+        ), (base_ref, staged_violations)
+        assert any(
+            "noqa" in v and "tests/routes/test_тест.py" in v for v in staged_violations
+        ), (base_ref, staged_violations)
+        assert any(
+            "Запрещённый мок внутреннего модуля" in v
+            and "tests/routes/test_тест.py" in v
+            for v in staged_violations
+        ), (base_ref, staged_violations)
+
+    # 3. Не-ASCII путь вне server/ тоже декодируется без восьмеричного экранирования.
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "тест.ts").write_text(
+        "export const x = 1;\n", encoding="utf-8"
+    )
+    outside_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("client/тест.ts" in v for v in outside_violations), outside_violations
+
+
+def test_install_hooks_pre_commit_triggers_on_non_ascii_server_path(
+    tmp_path: Path,
+) -> None:
+    """Pre-commit хук из `install-hooks.sh` запускает `verify.sh` на не-ASCII путях."""
+    _init_git_repo(tmp_path)
+    subprocess.run(
+        ["git", "config", "core.quotepath", "true"], cwd=tmp_path, check=True
+    )
+
+    srv_quality = tmp_path / "server" / "quality"
+    src_installer = quality_checks.SERVER_ROOT / "quality" / "install-hooks.sh"
+    dst_installer = srv_quality / "install-hooks.sh"
+    dst_installer.write_text(
+        src_installer.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    dst_installer.chmod(0o755)
+
+    marker = tmp_path / "verify_ran.txt"
+    stub_verify = srv_quality / "verify.sh"
+    stub_verify.write_text(
+        f'#!/usr/bin/env bash\necho triggered > "{marker}"\n',
+        encoding="utf-8",
+    )
+    stub_verify.chmod(0o755)
+
+    install_proc = subprocess.run(
+        ["bash", str(dst_installer)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert install_proc.returncode == 0, install_proc.stderr
+
+    # Ставим в индекс только файл с кириллическим именем внутри server/.
+    non_ascii_src = tmp_path / "server" / "src" / "модуль.py"
+    non_ascii_src.write_text("VALUE = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "server/src/модуль.py"], cwd=tmp_path, check=True)
+
+    hook_proc = subprocess.run(
+        [str(tmp_path / ".git" / "hooks" / "pre-commit")],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert hook_proc.returncode == 0, hook_proc.stderr
+    assert marker.read_text(encoding="utf-8").strip() == "triggered"

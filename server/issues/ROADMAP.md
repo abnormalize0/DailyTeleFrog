@@ -37,7 +37,6 @@
 
 | Приоритет | Задача | Зависимости | Старт | Клиент |
 |---|---|---|---|---|
-| P2 | [0156](0156-fix-guard-base-staged-and-quotepath.md) — исправить учёт staged-изменений при `--base` и не-ASCII путей в `quality/guard` (`AUD-20261221-0456784-015`, `017`) | — | `auto` | `none` |
 | P2 | [0157](0157-guard-unittest-and-multiline-skips.md) — блокировать `unittest.skip*` и многострочный `from pytest import` в `quality/guard` (`AUD-20261221-0456784-016`) | — | `auto` | `none` |
 | P2 | [0158](0158-wire-os-image-build-arg.md) — прокинуть `ARG OS_IMAGE` в `deployment/code_server.dockerfile` и `Makefile` (`AUD-20261221-0456784-018`) | — | `auto` | `none` |
 

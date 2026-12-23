@@ -40,7 +40,7 @@ cat > "${HOOK_PATH}" <<'EOF'
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-if git diff --cached --name-only | grep -q '^server/'; then
+if git -c core.quotepath=false diff --cached --name-only | grep -q '^server/'; then
     "${REPO_ROOT}/server/quality/verify.sh"
 fi
 EOF

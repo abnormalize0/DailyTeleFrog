@@ -69,7 +69,7 @@ def check_outside_server_changes(
     allowed = (prefix, "decisions/", "issues/")
     ref = resolve_diff_ref(repo_root, base_ref)
     violations: list[str] = []
-    for cmd in collect_diff_cmds(ref, base_ref):
+    for cmd in collect_diff_cmds(ref):
         violations.extend(_scan_diff_cmd_outside(repo_root, cmd, allowed))
 
     untracked = run_git(["ls-files", "--others", "--exclude-standard"], repo_root)
@@ -166,20 +166,11 @@ def check_diff_suppressions(
     ref = resolve_diff_ref(repo_root, base_ref)
     if status in ("A", "?") or not ref:
         violations: list[str] = []
-        for src in read_candidate_sources(
-            repo_root, prefix, rel_path, status, base_ref
-        ):
+        for src in read_candidate_sources(repo_root, prefix, rel_path, status):
             violations.extend(_scan_suppressions_in_source(src, rel_path, None))
         return list(dict.fromkeys(violations))
 
     git_path = f"{prefix}{rel_path}"
-    if base_ref:
-        if source_text is None:
-            return []
-        return _scan_git_diff_suppressions(
-            repo_root, git_path, rel_path, [base_ref], source_text
-        )
-
     violations = _scan_git_diff_suppressions(
         repo_root, git_path, rel_path, ["--cached", ref], None
     )
@@ -298,7 +289,6 @@ def check_mock_theater(
     prefix: str,
     rel_path: str,
     status: str = "?",
-    base_ref: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Проверяет тестовый файл на запрещённые моки внутренних слоёв.
 
@@ -307,14 +297,13 @@ def check_mock_theater(
         prefix: префикс `server/`.
         rel_path: относительный путь к тестовому файлу.
         status: статус изменения файла.
-        base_ref: базовая ссылка или `None`.
 
     Returns:
         Кортеж `(violations, external_markers)`.
     """
     violations: list[str] = []
     markers: list[str] = []
-    for source in read_candidate_sources(repo_root, prefix, rel_path, status, base_ref):
+    for source in read_candidate_sources(repo_root, prefix, rel_path, status):
         try:
             tree = ast.parse(source, filename=rel_path)
         except SyntaxError:

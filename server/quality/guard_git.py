@@ -21,8 +21,16 @@ def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     Returns:
         Результат `subprocess.run`.
     """
+    # Отключаем восьмеричное экранирование не-ASCII путей (core.quotepath=false)
+    # и фиксируем UTF-8, чтобы кириллические и иные не-ASCII имена файлов не
+    # ломали разбор вывода git и не зависели от локали окружения.
     return subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
+        ["git", "-c", "core.quotepath=false", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
 
 
@@ -53,25 +61,23 @@ def resolve_diff_ref(repo_root: Path, base_ref: str | None) -> str | None:
 
 def collect_diff_cmds(
     ref: str | None,
-    base_ref: str | None,
     target_scope: str | None = None,
 ) -> list[list[str]]:
     """Формирует команды `git diff --name-status` для индекса, ветки и working tree.
 
     Args:
-        ref: разрешённый базовый ref (или `None`, если HEAD ещё нет).
-        base_ref: явно заданный пользователем ref (или `None`).
+        ref: разрешённый базовый ref (включая явно переданный `--base`) или `None`,
+            если `HEAD` ещё не создан.
         target_scope: ограничивающий путь (например, `server`) или `None`.
 
     Returns:
         Список команд-аргументов для `run_git`.
     """
     suffix = ["--", target_scope] if target_scope else []
-    if base_ref:
-        return [["diff", "--name-status", base_ref, *suffix]]
     if ref:
-        # Проверяем и staged-индекс относительно базы (включая все коммиты ветки),
-        # и working tree относительно базы, чтобы не пропустить staged-only правки.
+        # Проверяем и staged-индекс относительно базы (включая все коммиты ветки
+        # и режим --base <ref>), и working tree относительно той же базы, чтобы
+        # не пропустить staged-only правки при чистом working tree.
         return [
             ["diff", "--name-status", "--cached", ref, *suffix],
             ["diff", "--name-status", ref, *suffix],
@@ -80,7 +86,7 @@ def collect_diff_cmds(
 
 
 def read_candidate_sources(
-    repo_root: Path, prefix: str, rel_path: str, status: str, base_ref: str | None
+    repo_root: Path, prefix: str, rel_path: str, status: str
 ) -> list[str]:
     """Читает содержимое файла из working tree и staged-индекса (если отличается).
 
@@ -89,7 +95,6 @@ def read_candidate_sources(
         prefix: префикс `server/` (или пустая строка).
         rel_path: путь файла относительно `server/`.
         status: статус изменения файла.
-        base_ref: явно заданный ref или `None`.
 
     Returns:
         Список уникальных текстов файла для проверки.
@@ -98,7 +103,7 @@ def read_candidate_sources(
     target = repo_root / f"{prefix}{rel_path}"
     if target.is_file():
         sources.append(target.read_text(encoding="utf-8"))
-    if base_ref is None and status != "?":
+    if status != "?":
         staged = run_git(["show", f":{prefix}{rel_path}"], repo_root)
         if staged.returncode == 0 and staged.stdout not in sources:
             sources.append(staged.stdout)
@@ -201,7 +206,7 @@ def collect_changed_entries(
     """
     target_scope = prefix.rstrip("/") or "."
     ref = resolve_diff_ref(repo_root, base_ref)
-    diff_cmds = collect_diff_cmds(ref, base_ref, target_scope)
+    diff_cmds = collect_diff_cmds(ref, target_scope)
 
     entries: list[tuple[str, str]] = []
     for cmd in diff_cmds:

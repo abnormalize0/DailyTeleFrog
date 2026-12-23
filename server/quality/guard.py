@@ -103,14 +103,12 @@ def inspect_test_diff(
     ref = resolve_diff_ref(repo_root, base_ref)
     if not ref:
         return [], []
-    cmds = (
-        [["diff", "-U0", base_ref, "--", git_path]]
-        if base_ref
-        else [
-            ["diff", "-U0", "--cached", ref, "--", git_path],
-            ["diff", "-U0", ref, "--", git_path],
-        ]
-    )
+    # Проверяем и staged-индекс, и working tree относительно единого ref
+    # (в том числе в режиме --base <ref>), чтобы staged-only правки не терялись.
+    cmds = [
+        ["diff", "-U0", "--cached", ref, "--", git_path],
+        ["diff", "-U0", ref, "--", git_path],
+    ]
     skip_reasons: list[str] = []
     edit_reasons: list[str] = []
     for cmd in cmds:
@@ -137,7 +135,7 @@ def inspect_test_diff(
 
 
 def _check_new_test_skips(
-    repo_root: Path, prefix: str, rel_path: str, status: str, base_ref: str | None
+    repo_root: Path, prefix: str, rel_path: str, status: str
 ) -> list[str]:
     """Проверяет новый тестовый файл на наличие skip/xfail.
 
@@ -146,13 +144,12 @@ def _check_new_test_skips(
         prefix: префикс `server/` в репозитории.
         rel_path: путь файла относительно `server/`.
         status: статус изменения файла.
-        base_ref: базовая ссылка или `None`.
 
     Returns:
         Список нарушений, если в новом тесте найден skip/xfail.
     """
     reasons: list[str] = []
-    for source in read_candidate_sources(repo_root, prefix, rel_path, status, base_ref):
+    for source in read_candidate_sources(repo_root, prefix, rel_path, status):
         for idx, line in enumerate(source.splitlines(), start=1):
             if SKIP_OR_XFAIL_RE.search(line):
                 reasons.append(
@@ -174,14 +171,10 @@ def _check_test_entry(
     violations: list[str] = []
     markers: list[str] = []
     if status != "D":
-        mock_errs, markers = check_mock_theater(
-            repo_root, prefix, rel_path, status, base_ref
-        )
+        mock_errs, markers = check_mock_theater(repo_root, prefix, rel_path, status)
         violations.extend(mock_errs)
     if status in ("A", "?", "R"):
-        violations.extend(
-            _check_new_test_skips(repo_root, prefix, rel_path, status, base_ref)
-        )
+        violations.extend(_check_new_test_skips(repo_root, prefix, rel_path, status))
     if status in ("D", "R"):
         if rel_path not in test_allow:
             violations.append(
