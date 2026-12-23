@@ -16,7 +16,7 @@ findings: [AUD-20261221-0456784-016]
 
 ## Проблема
 
-[Полный аудит 2026-12-21](audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-016`.
+[Полный аудит 2026-12-21](../audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-016`.
 
 `quality/guard.py:45-50, 122-127, 155-160`. Построчный regex `SKIP_OR_XFAIL_RE` пропускает формы, которые `pytest` исполняет как пропуск теста:
 1. Декораторы `unittest`: `@unittest.skip(...)`, `@unittest.skipIf(...)`, `@unittest.skipUnless(...)`, `@unittest.expectedFailure` и `from unittest import skip / skipIf / skipUnless / expectedFailure`.
@@ -34,7 +34,7 @@ findings: [AUD-20261221-0456784-016]
 
 ## Первопричина
 
-В [0124](done/0124-guard-module-pytest-marks.md) шаблон `SKIP_OR_XFAIL_RE` был расширен только на `pytestmark` построчным regex.
+В [0124](0124-guard-module-pytest-marks.md) шаблон `SKIP_OR_XFAIL_RE` был расширен только на `pytestmark` построчным regex.
 
 ## Область изменений
 
@@ -59,3 +59,8 @@ findings: [AUD-20261221-0456784-016]
 ## Перед закрытием
 
 Выполнить `make verify` (с согласованным `ALLOW_PROTECTED_PATHS`).
+
+## Итог
+
+- **Статус** — Отменена (`WontFix`) по решению пользователя (`2026-12-23`, ветка `issue-0158-wire-os-image-build-arg`).
+- **Что сделано** — задача снята с `issues/ROADMAP.md` и перенесена в `issues/done/` без реализации.

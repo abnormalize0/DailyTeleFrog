@@ -18,12 +18,7 @@
 
 ## 2. Продуктовые фичи (Ядро платформы)
 
-| Приоритет | Задача | Зависимости | Старт | Клиент |
-|---|---|---|---|---|
-| P1 | [0086](0086-public-user-profile-endpoint.md) — добавить публичный профиль пользователя `GET /users/{username}` | `0149` | `grill` | `new` |
-| P1 | [0087](0087-article-edit-endpoint.md) — добавить редактирование статьи для главного автора | `0149` | `grill` | `new` |
-| P1 | [0005](0005-article-drafts.md) — добавить черновики статей | `0087` | `decision` | `new` |
-| P2 | [0003](0003-communities.md) — добавить сообщества | `0149` | `decision` | `new` |
+*Открытых задач нет.*
 
 ---
 
@@ -35,20 +30,13 @@
 
 ## 4. Инфраструктура, деплой и контроль качества
 
-| Приоритет | Задача | Зависимости | Старт | Клиент |
-|---|---|---|---|---|
-| P2 | [0157](0157-guard-unittest-and-multiline-skips.md) — блокировать `unittest.skip*` и многострочный `from pytest import` в `quality/guard` (`AUD-20261221-0456784-016`) | — | `auto` | `none` |
-| P2 | [0158](0158-wire-os-image-build-arg.md) — прокинуть `ARG OS_IMAGE` в `deployment/code_server.dockerfile` и `Makefile` (`AUD-20261221-0456784-018`) | — | `auto` | `none` |
+*Открытых задач нет.*
 
 ---
 
 ## 5. Техдолг, тесты и документация
 
-| Приоритет | Задача | Зависимости | Старт | Клиент |
-|---|---|---|---|---|
-| P2 | [0160](0160-fix-nested-list-too-long-message.md) — исправить сообщение ошибки `too_long` для вложенных списков в `src/api/validation.py` (`AUD-20261221-0456784-009`) | — | `auto` | `none` |
-| P2 | [0161](0161-cleanup-dead-validation-branches.md) — удалить недостижимые ветви валидации в `make_not_blank_validator` и `text_rules.is_blank` (`AUD-20261221-0456784-010`) | — | `auto` | `none` |
-| P2 | [0162](0162-sync-backend-docstrings-and-dead-status.md) — синхронизировать докстринги `backend` и убрать недостижимые проверки `status.is_error` (`AUD-20261221-0456784-011`) | — | `auto` | `none` |
+*Открытых задач нет.*
 
 ---
 

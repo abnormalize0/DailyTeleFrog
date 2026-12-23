@@ -16,7 +16,7 @@ findings: [AUD-20261221-0456784-011]
 
 ## Проблема
 
-[Полный аудит 2026-12-21](audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-011`.
+[Полный аудит 2026-12-21](../audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-011`.
 
 1. Докстринги `backend.delete_user` (`src/backend.py:253`) и `backend.change_password` (`src/backend.py:419`) ошибочно утверждают возврат `NotFound — пользователь не найден`, тогда как реально `user.check_password` возвращает `(Status.ok(), False)` и наружу уходит `Forbidden ("Incorrect password")` (как уже корректно задокументировано в `backend.change_email:390`).
 2. `src/api/errors.py:68-69` (`problem_response`) повторно проверяет `if status.error_type is None:` сразу после вызова `problem_details(status)` (`errors.py:45-46`), который уже поднимает идентичный `ValueError`.
@@ -56,3 +56,8 @@ findings: [AUD-20261221-0456784-011]
 ## Перед закрытием
 
 Выполнить `make verify` и полный `make test`.
+
+## Итог
+
+- **Статус** — Отменена (`WontFix`) по решению пользователя (`2026-12-23`, ветка `issue-0158-wire-os-image-build-arg`).
+- **Что сделано** — задача снята с `issues/ROADMAP.md` и перенесена в `issues/done/` без реализации.

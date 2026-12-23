@@ -1,19 +1,24 @@
+# Базовый образ по умолчанию совпадает с OS_IMAGE в Makefile и может
+# переопределяться через --build-arg OS_IMAGE=<custom> для изолированных сборок.
+ARG OS_IMAGE=os_server:1.0
+
 # Промежуточный слой: очищает src/ от unit-тестов и conftest.py до копирования
 # в prod-образ, чтобы тестовые файлы не попадали даже в промежуточные слои prod
 # (см. decisions/0010-unit-tests.md).
-FROM os_server:1.0 AS prod-src
+FROM ${OS_IMAGE} AS prod-src
 
 COPY src /app/src
 RUN find /app/src -type d -name tests -prune -exec rm -rf {} + \
     && rm -f /app/src/conftest.py
 
-# Продакшн-образ: только код сервера поверх базового os_server:1.0 без тестовых
-# зависимостей, unit-тестов, dev-скрипта start.py и файла .env
+# Продакшн-образ: только код сервера поверх базового ${OS_IMAGE}
+# (по умолчанию os_server:1.0) без тестовых зависимостей, unit-тестов,
+# dev-скрипта start.py и файла .env
 # (переменные роли передаются при запуске через deployment/scoped_env.py).
 # Процессы Gunicorn работают от непривилегированного пользователя appuser;
 # без --preload, чтобы каждый воркер создавал собственный пул SQLAlchemy после fork
 # (см. decisions/0023-gunicorn-wsgi-server.md).
-FROM os_server:1.0 AS prod
+FROM ${OS_IMAGE} AS prod
 
 RUN groupadd --system appuser && useradd --system --gid appuser --home-dir /app appuser
 
@@ -38,7 +43,7 @@ CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile",
 
 # Тестовый образ: доустанавливает pytest/requests/python-dotenv до копирования
 # кода, чтобы кэш pip не сбрасывался при правках в src/.
-FROM os_server:1.0 AS test
+FROM ${OS_IMAGE} AS test
 
 WORKDIR /app
 COPY deployment/requirements-test.txt /app/requirements-test.txt

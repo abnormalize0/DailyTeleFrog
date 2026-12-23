@@ -31,7 +31,7 @@ build-os: ## Собрать образы системы с необходимы�
 
 .PHONY: build-code
 build-code: ## Собрать продакшн-образ с кодом сервера (без тестовых зависимостей и .env).
-	docker build --target prod -t $(SERVER_IMAGE) -f $(SERVER_DOCKERFILE) .
+	docker build --target prod --build-arg OS_IMAGE=$(OS_IMAGE) -t $(SERVER_IMAGE) -f $(SERVER_DOCKERFILE) .
 
 .PHONY: build-db
 build-db: ## Собрать образ базы данных.
@@ -108,7 +108,7 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	@docker network rm $(TEST_NETWORK) >/dev/null 2>&1 || true
 	docker network create $(TEST_NETWORK)
 	docker build -t $(DB_IMAGE) -f deployment/code_mysql.dockerfile .
-	docker build --target test -t $(TEST_SERVER_IMAGE) -f $(SERVER_DOCKERFILE) .
+	docker build --target test --build-arg OS_IMAGE=$(OS_IMAGE) -t $(TEST_SERVER_IMAGE) -f $(SERVER_DOCKERFILE) .
 	# Флаг разрешает пользователю без SUPER создавать триггеры: ими тесты атомарности
 	# вызывают настоящий сбой записи (см. decisions/0009-api-atomicity.md).
 	# Порты на хост не публикуются: тесты запускаются внутри test-net через docker exec,

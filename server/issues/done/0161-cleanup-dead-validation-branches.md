@@ -16,7 +16,7 @@ findings: [AUD-20261221-0456784-010]
 
 ## Проблема
 
-[Полный аудит 2026-12-21](audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-010`.
+[Полный аудит 2026-12-21](../audits/2026-12-21-full-audit-v1.md) · P2 · `AUD-20261221-0456784-010`.
 
 1. В `src/api/schemas/base.py:113-114` внутри `make_not_blank_validator._validate` выполняется `if not is_valid_text(value): raise ValueError("must be valid Unicode text")`. По проверке E1 в Pydantic 2.14.4 модельный `@field_validator("*", mode="before")` (`_StrictInputModel._validate_input_invariants`, строка 290) всегда срабатывает раньше полевого `BeforeValidator` и уже отклоняет невалидный UTF-8/NUL. Все модели с `make_not_blank_validator` наследуют `_StrictInputModel`, поэтому строки 113–114 недостижимы.
 2. В `src/api/text_rules.py:152-155` функция `is_blank` содержит ветви `if isinstance(value, dict): return not value` и `if not isinstance(value, str): return False`, хотя единственный вызывающий `is_blank` во всём репозитории — `src/api/schemas/base.py:117`, где на строке 111 уже отсечены все не-`str`, а пустой `dict` проверяется напрямую в `make_json_object_validator` (`base.py:182`).
@@ -52,3 +52,8 @@ findings: [AUD-20261221-0456784-010]
 ## Перед закрытием
 
 Выполнить `make verify` и полный `make test`.
+
+## Итог
+
+- **Статус** — Отменена (`WontFix`) по решению пользователя (`2026-12-23`, ветка `issue-0158-wire-os-image-build-arg`).
+- **Что сделано** — задача снята с `issues/ROADMAP.md` и перенесена в `issues/done/` без реализации.
