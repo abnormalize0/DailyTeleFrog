@@ -29,7 +29,7 @@ python3 start.py -t --working-directory <dir>       # перейти в <dir> п
 make setup-dev
 ```
 
-Выборочный запуск pytest внутри запущенного контейнера `server-test`:
+Выборочный запуск pytest внутри запущенного контейнера `server-test` (после `make test-env`, `make test-unit` или `make test`):
 ```bash
 docker exec -w /app -t server-test python3 -m pytest src -v                             # все unit-тесты
 docker exec -w /app -t server-test python3 -m pytest tests -v                           # все e2e-тесты
@@ -37,6 +37,7 @@ docker exec -w /app -t server-test python3 -m pytest tests -v -k test_auth_login
 docker exec -w /app -t server-test python3 -m pytest tests --collect-only -q            # список тестов
 docker exec -w /app -t server-test python3 -m pytest tests -v -k "not test_users"       # фильтр
 docker cp ./src/. server-test:/app/src/                                                 # обновить код в контейнере
+docker cp ./tests/. server-test:/app/tests/                                             # обновить e2e-тесты в контейнере
 ```
 
 ## Устройство тестовых слоёв

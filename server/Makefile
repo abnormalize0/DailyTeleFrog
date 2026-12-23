@@ -118,6 +118,10 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	# MYSQL_TEST_DATABASE (при отсутствии — из MYSQL_DATABASE).
 	$(SCOPED_DOCKER_RUN) --role db-test -- -d --name=$(TEST_DB_CONTAINER) --network=$(TEST_NETWORK) $(DB_IMAGE) --log-bin-trust-function-creators=1
 	$(SCOPED_DOCKER_RUN) --role server-test -- -d --name=$(TEST_SERVER_CONTAINER) --network=$(TEST_NETWORK) $(TEST_SERVER_IMAGE)
+	# Копируем ./tests при создании окружения, а не в образе, чтобы правки e2e-тестов
+	# не сбрасывали кэш сборки, и при этом server-test сразу был готов к выборочному
+	# запуску pytest tests после make test-env и make test-unit.
+	docker cp ./tests $(TEST_SERVER_CONTAINER):/app/tests
 	# Ждём реального TCP-подключения к целевой БД: временный init-сервер MySQL
 	# запускается с --skip-networking, поэтому --protocol=TCP отсекает ложную готовность.
 	@i=0; while [ $$i -lt 60 ]; do \
@@ -136,7 +140,6 @@ test-unit: test-env ## Запуск только unit-тестов (без се�
 
 .PHONY: test
 test: test-env ## Запуск unit- и end-to-end тестов.
-	docker cp ./tests $(TEST_SERVER_CONTAINER):/app/tests
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.

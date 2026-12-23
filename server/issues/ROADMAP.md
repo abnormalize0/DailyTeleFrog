@@ -52,7 +52,6 @@
 | P2 | [0162](0162-sync-backend-docstrings-and-dead-status.md) — синхронизировать докстринги `backend` и убрать недостижимые проверки `status.is_error` (`AUD-20261221-0456784-011`) | — | `auto` | `none` |
 | P2 | [0164](0164-strengthen-e2e-read-and-feed-assertions.md) — усилить мягкие ассерты в e2e-тестах чтения профиля, статей и фильтров ленты (`AUD-20261221-0456784-013`) | — | `auto` | `none` |
 | P2 | [0165](0165-restore-schema-in-test-init-db.md) — гарантировать восстановление схемы в `test_init_db_schema_creates_tables_idempotently` (`AUD-20261221-0456784-014`) | — | `auto` | `none` |
-| P2 | [0167](0167-sync-test-env-and-dev-commands-e2e.md) — синхронизировать `make test-env` и `docs/dev-commands.md` для выборочного запуска e2e-тестов (`AUD-20261221-0456784-021`) | — | `auto` | `none` |
 
 ---
 
