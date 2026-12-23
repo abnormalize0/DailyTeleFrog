@@ -65,7 +65,11 @@ def test_default_app_cors_is_fail_closed(restore_cors: None) -> None:
             "Access-Control-Request-Headers": "Authorization",
         },
     )
+    assert preflight_response.status_code in (200, 204)
+    assert preflight_response.data == b""
     assert "Access-Control-Allow-Origin" not in preflight_response.headers
+    assert "Access-Control-Allow-Headers" not in preflight_response.headers
+    assert "Access-Control-Allow-Methods" not in preflight_response.headers
 
 
 def test_cors_allows_only_configured_origins() -> None:
@@ -122,9 +126,56 @@ def test_options_preflight_works_for_all_routes_without_custom_json(
             )
             assert response.status_code in (200, 204), (rule_path, method)
             assert response.data == b"", (rule_path, method)
-            assert response.headers.get("Access-Control-Allow-Origin") == origin
-            assert method in response.headers.get("Access-Control-Allow-Methods", ""), (
+            assert response.headers.get("Access-Control-Allow-Origin") == origin, (
                 rule_path,
                 method,
                 response.headers,
             )
+            allowed_methods = {
+                item.strip().upper()
+                for item in response.headers.get(
+                    "Access-Control-Allow-Methods", ""
+                ).split(",")
+                if item.strip()
+            }
+            assert method in allowed_methods, (
+                rule_path,
+                method,
+                response.headers,
+            )
+            allowed_headers = {
+                item.strip().lower()
+                for item in response.headers.get(
+                    "Access-Control-Allow-Headers", ""
+                ).split(",")
+                if item.strip()
+            }
+            assert "authorization" in allowed_headers or "*" in allowed_headers, (
+                rule_path,
+                method,
+                response.headers,
+            )
+
+
+def test_options_preflight_disallowed_origin_receives_no_cors_headers(
+    restore_cors: None,
+) -> None:
+    """Посторонний origin не получает CORS-заголовков на `OPTIONS`."""
+    del restore_cors
+    shared.configure_cors("http://client.test")
+    client = shared.app.test_client()
+
+    for disallowed_origin in ("http://evil.test", "http://clientXtest"):
+        response = client.options(
+            "/users/me",
+            headers={
+                "Origin": disallowed_origin,
+                "Access-Control-Request-Method": "PATCH",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        )
+        assert response.status_code in (200, 204), disallowed_origin
+        assert response.data == b"", disallowed_origin
+        assert "Access-Control-Allow-Origin" not in response.headers, response.headers
+        assert "Access-Control-Allow-Headers" not in response.headers, response.headers
+        assert "Access-Control-Allow-Methods" not in response.headers, response.headers

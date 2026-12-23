@@ -211,14 +211,23 @@ def read_field(endpoint: str, field: str, access_token: str | None = None) -> ob
     return answer.json()[field]
 
 
-def assert_preflight_allows(endpoint: str, method: str) -> None:
+def assert_preflight_allows(
+    endpoint: str, method: str, origin: str = "http://client.test"
+) -> None:
     """Проверяет, что CORS-запрос браузера перед method разрешён. PUT, PATCH и
     DELETE браузер без него не отправит, а обычными тестами это не поймать:
     requests ограничений CORS не соблюдает.
 
+    Проверяет полный контракт CORS preflight (см. decisions/0025): статус
+    200/204, пустое тело ответа, точный `Access-Control-Allow-Origin`, точный
+    метод в `Access-Control-Allow-Methods` и разрешение `Authorization`
+    (регистронезависимо или `*`) в `Access-Control-Allow-Headers`.
+
     Args:
         endpoint: путь запроса.
         method: HTTP-метод в верхнем регистре.
+        origin: разрешённый origin запроса; по умолчанию соответствует
+            `CORS_ORIGINS` тестового сервера в `tests/conftest.py`.
 
     Returns:
         None
@@ -226,13 +235,31 @@ def assert_preflight_allows(endpoint: str, method: str) -> None:
     answer = requests.options(
         LOCALHOST + endpoint,
         headers={
-            "Origin": "http://client.test",
+            "Origin": origin,
             "Access-Control-Request-Method": method,
             "Access-Control-Request-Headers": "Authorization",
         },
         timeout=REQUEST_TIMEOUT_S,
     )
-    assert method in answer.headers["Access-Control-Allow-Methods"], answer.headers
+    assert answer.status_code in (200, 204), (
+        answer.status_code,
+        answer.headers,
+        answer.content,
+    )
+    assert answer.content == b"", answer.content
+    assert answer.headers.get("Access-Control-Allow-Origin") == origin, answer.headers
+    allowed_methods = {
+        item.strip().upper()
+        for item in answer.headers.get("Access-Control-Allow-Methods", "").split(",")
+        if item.strip()
+    }
+    assert method.upper() in allowed_methods, answer.headers
+    allowed_headers = {
+        item.strip().lower()
+        for item in answer.headers.get("Access-Control-Allow-Headers", "").split(",")
+        if item.strip()
+    }
+    assert "authorization" in allowed_headers or "*" in allowed_headers, answer.headers
 
 
 def _valid_value(field: dict[str, object]) -> object:
