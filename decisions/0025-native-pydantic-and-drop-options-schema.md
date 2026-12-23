@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/schemas/, server/src/api/validation.py, server/src/api/text_rules.py, server/src/api/openapi.py, server/src/api/api.py, server/openapi.json, server/src/api/tests/test_native_pydantic_validation.py, server/src/api/tests/test_openapi.py, server/src/api/tests/test_cors.py, server/src/api/tests/test_shared.py, server/tests/helpers.py, server/tests/routes/test_cors.py]
 date: 2026-12-08
-updated: 2026-12-21
+updated: 2026-12-23
 superseded_by:
 supersedes: 0020
 ---
@@ -32,12 +32,12 @@ supersedes: 0020
 1. **Удаление `src/api/api_info.py`:** маршруты `OPTIONS` больше не отдают кастомный JSON-формат схем; `OPTIONS` обрабатывается стандартным механизмом Flask + `flask-cors` (статус `200`, пустое тело, заголовки `Allow` и CORS).
 2. **Нативные схемы Pydantic v2 (`src/api/schemas/`):**
    - удалена утилита `field_meta`;
-   - перечисления выражены через `Literal` / `Enum`, лимиты списков — через `Field(max_length=...)` и `list[Annotated[int, Field(ge=0)]]`, паттерны — через `Field(pattern=...)` с якорями `^...$`;
+   - перечисления выражены через `Literal` / `Enum`, лимиты списков — через `Field(max_length=...)` и `list[Annotated[...]]` (исторический пример до [0028](0028-articles-feed-filters-and-cursor-pagination.md) — `indexes: list[Annotated[int, Field(ge=0)]]`), паттерны — через `Field(pattern=...)` с якорями `^...$`;
    - общие инварианты (запрет явного `null`, NUL/суррогатов, `NaN`/`Infinity`, глубины > `MAX_JSON_DEPTH`, строгое приведение `Enum` в `strict=True`) вынесены в базовый `_StrictInputModel`;
    - `not_blank`, `no_edge_whitespace`, `max_bytes` и однократная JSON-сериализация `dict`-полей (`body`/`preview` → `SerializedJson`) реализованы через `BeforeValidator`/`AfterValidator` + `ValidationInfo.context`, поэтому прямой `Model.model_validate(...)` применяет все правила.
 3. **Тонкий маппер ошибок (`src/api/validation.py`):**
    - `validation.py` вызывает `model_cls.model_validate(...)` и переводит `pydantic.ValidationError` в RFC 9457 `[{"pointer", "detail"}]` с сохранением прежних человекочитаемых текстов (включая `PATTERN_REASONS`) и поддержкой вложенных моделей (RFC 6901 JSON Pointer `/block/text`, `/blocks/1/text`), `Enum` и `Literal`;
-   - для элементов плоских списков примитивов (`tags`, `indexes`, `requested_data`) изначально сохранялся `pointer` уровня поля (`/tags`, `/indexes`, `/requested_data`); пересмотрено в [0031](0031-list-item-json-pointer-index.md) на полный RFC 6901 с индексом (`/tags/1`, `/indexes/0`, `/requested_data/0`).
+   - для элементов плоских списков примитивов (`tags`, `requested_data`, а также исторического `indexes` до [0028](0028-articles-feed-filters-and-cursor-pagination.md)) изначально сохранялся `pointer` уровня поля (`/tags`, `/requested_data`, исторически `/indexes`); пересмотрено в [0031](0031-list-item-json-pointer-index.md) на полный RFC 6901 с индексом (`/tags/1`, `/requested_data/0`).
 4. **Чистый OpenAPI 3.1 (`server/openapi.json`):**
    - legacy-ключи `OPTIONS` полностью удалены;
    - `max_bytes`, `not_blank` и `no_edge_whitespace` отражены стандартными OpenAPI-расширениями `x-max-bytes`, `x-not-blank` и `x-no-edge-whitespace`;

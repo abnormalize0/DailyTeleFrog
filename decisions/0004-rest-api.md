@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/schemas/, server/src/api/decorators.py, server/src/api/routes/, server/openapi.json, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-14
+updated: 2026-12-23
 superseded_by:
 supersedes: 0001
 ---
@@ -17,7 +17,7 @@ supersedes: 0001
 Единственная действующая запись про базовое устройство API-методов. Заменяет [0001](0001-api-method-conventions.md) целиком: правила структуры из неё перенесены сюда, чтобы всё про API лежало в одном месте.
 
 > [!NOTE]
-> Коды валидации `400` vs `422` и формат `errors` (`pointer`/`detail`) уточнены в [0011](0011-validation-422-and-pointer-detail.md). Валидация, нативные схемы и автогенерация `openapi.json` переведены на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`, `src/api/registry.py`), а кастомные схемы в `OPTIONS` удалены в [0025](0025-native-pydantic-and-drop-options-schema.md). Подписки и блокировки вынесены из `PATCH /users/me` в отдельные REST-эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md), `GET /health` и `503 ServiceUnavailable` добавлены в [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md), курсорная пагинация `GET /articles` — в [0028](0028-articles-feed-filters-and-cursor-pagination.md), а разделение `GET /comments/{id}` и `GET /comments/{id}/data` — в [0029](0029-comment-resource-get-contract.md).
+> Коды валидации `400` vs `422` и формат `errors` (`pointer`/`detail`) уточнены в [0011](0011-validation-422-and-pointer-detail.md). Валидация, нативные схемы и автогенерация `openapi.json` переведены на Pydantic v2 (`src/api/schemas/`, `src/api/validation.py`, `src/api/registry.py`), а кастомные схемы в `OPTIONS` удалены в [0025](0025-native-pydantic-and-drop-options-schema.md). Подписки и блокировки вынесены из `PATCH /users/me` в отдельные REST-эндпоинты в [0024](0024-subscriptions-and-blacklists-rest-api.md), `GET /health` и `503 ServiceUnavailable` добавлены в [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md), курсорная пагинация `GET /articles` — в [0028](0028-articles-feed-filters-and-cursor-pagination.md), разделение `GET /comments/{id}` и `GET /comments/{id}/data` — в [0029](0029-comment-resource-get-contract.md), а компактное логирование запросов и отказ от логирования тела ошибок (`detail`/`errors`) — в [0030](0030-redact-error-response-logs.md).
 
 ## Правило для агента
 
@@ -130,7 +130,7 @@ return response_body, 201, {"Location": f"/articles/{article_id}"}
 ## Последствия
 - **Клиент:** все вызовы API нужно перевести на новые пути и методы. Успех определяется HTTP-кодом, а не `status.type`. Лайк больше не переключатель: клиент сам выбирает `PUT` или `DELETE` по текущему состоянию. Для `axios` ошибки 4xx и 5xx становятся исключениями.
 - **Тело успешного ответа** больше не содержит `status`; остальные поля не изменились.
-- **Логи:** тело успешного ответа не пишется, потому что в ответах `/auth/*` лежат токены. У ошибок тело пишется для разбора.
+- **Логи:** тело успешного ответа не пишется, потому что в ответах `/auth/*` лежат токены. Логирование тела ошибок отменено в [0030](0030-redact-error-response-logs.md): для ответов `status >= 400` (`application/problem+json`) пишутся только фиксированные поля `type` и `title` (`error_type` и `error_title`), без `detail`, `errors` и сырого тела.
 
 ## Условия пересмотра
 - Если клиенту потребуется отличать разные случаи 403 или 409 без чтения `detail`, добавить отдельные значения в `ErrorType`.

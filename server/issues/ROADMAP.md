@@ -53,7 +53,6 @@
 | P2 | [0163](0163-strengthen-cors-preflight-assertions.md) — усилить ассерты CORS preflight (`Access-Control-Allow-Headers` и `assert_preflight_allows`) (`AUD-20261221-0456784-012`) | — | `auto` | `none` |
 | P2 | [0164](0164-strengthen-e2e-read-and-feed-assertions.md) — усилить мягкие ассерты в e2e-тестах чтения профиля, статей и фильтров ленты (`AUD-20261221-0456784-013`) | — | `auto` | `none` |
 | P2 | [0165](0165-restore-schema-in-test-init-db.md) — гарантировать восстановление схемы в `test_init_db_schema_creates_tables_idempotently` (`AUD-20261221-0456784-014`) | — | `auto` | `none` |
-| P2 | [0166](0166-sync-adrs-0004-0025-0031.md) — синхронизировать принятые ADR `0004`, `0025` и `0031` с кодом и историей задач (`AUD-20261221-0456784-019`, `020`) | — | `auto` | `none` |
 | P2 | [0167](0167-sync-test-env-and-dev-commands-e2e.md) — синхронизировать `make test-env` и `docs/dev-commands.md` для выборочного запуска e2e-тестов (`AUD-20261221-0456784-021`) | — | `auto` | `none` |
 
 ---
