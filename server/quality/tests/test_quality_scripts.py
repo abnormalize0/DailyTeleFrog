@@ -1112,7 +1112,7 @@ def test_quality_gate_fails_on_e2e_mypy_error_and_passes_when_fixed(
 def test_collect_vulture_does_not_duplicate_whitelist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`collect_vulture_findings` не передаёт `vulture_whitelist.py` повторно."""
+    """`collect_vulture_findings` не дублирует whitelist и исключает тесты/conftest."""
     captured: list[list[str]] = []
 
     def fake_run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -1124,17 +1124,18 @@ def test_collect_vulture_does_not_duplicate_whitelist(
     monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
 
     assert quality_checks.collect_vulture_findings(sys.executable) == []
-    assert captured == [
-        [
-            sys.executable,
-            "-m",
-            "vulture",
-            "src",
-            "start.py",
-            "quality",
-            "deployment/scoped_env.py",
-        ]
-    ]
+    assert len(captured) == 1
+    assert captured[0][:3] == [sys.executable, "-m", "vulture"]
+    targets = captured[0][3:]
+    assert targets.count("quality/vulture_whitelist.py") == 1
+    assert "start.py" in targets
+    assert "deployment/scoped_env.py" in targets
+    assert any(path.startswith("src/") for path in targets)
+    assert any(path.startswith("quality/") for path in targets)
+    assert all(
+        "tests" not in Path(path).parts and Path(path).name != "conftest.py"
+        for path in targets
+    ), targets
 
 
 def test_audit_prep_checks_requirements_test_and_allows_gunicorn(
@@ -1660,3 +1661,126 @@ def test_import_linter_blocks_db_scheme_importing_new_db_modules(
         assert (
             "DB scheme stays isolated from queries and upper layers BROKEN" in combined
         ), (case_name, combined)
+
+
+def test_collect_vulture_detects_prod_orphan_called_only_from_tests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`vulture` не сканирует `*/tests/*` и `conftest.py` и ловит мёртвый код.
+
+    Репозиторий намеренно размещён внутри родительского каталога `tests/`, чтобы
+    проверить устойчивость фильтра к сегменту `tests` выше `SERVER_ROOT`.
+    """
+    real_pyproject = (quality_checks.SERVER_ROOT / "pyproject.toml").read_text(
+        encoding="utf-8"
+    )
+    repo_root = tmp_path / "tests" / "repo" / "server"
+    (repo_root / "src" / "tests").mkdir(parents=True)
+    (repo_root / "src" / "pkg" / "tests").mkdir(parents=True)
+    (repo_root / "quality" / "tests").mkdir(parents=True)
+    (repo_root / "pyproject.toml").write_text(real_pyproject, encoding="utf-8")
+    (repo_root / "start.py").write_text(
+        "from quality.helper import live_quality\n"
+        "from src.mod import live_helper\n"
+        "_ = (live_helper(), live_quality())\n",
+        encoding="utf-8",
+    )
+    (repo_root / "src" / "mod.py").write_text(
+        "def live_helper() -> int:\n"
+        "    return 1\n\n"
+        "def orphan_from_unit_test() -> int:\n"
+        "    return 2\n\n"
+        "def orphan_from_nested_test() -> int:\n"
+        "    return 3\n\n"
+        "def orphan_from_conftest() -> int:\n"
+        "    return 4\n",
+        encoding="utf-8",
+    )
+    (repo_root / "src" / "tests" / "test_mod.py").write_text(
+        "from src.mod import orphan_from_unit_test\n"
+        "def test_it() -> None:\n"
+        "    assert orphan_from_unit_test() == 2\n",
+        encoding="utf-8",
+    )
+    (repo_root / "src" / "pkg" / "tests" / "test_pkg.py").write_text(
+        "from src.mod import orphan_from_nested_test\n"
+        "def test_nested() -> None:\n"
+        "    assert orphan_from_nested_test() == 3\n",
+        encoding="utf-8",
+    )
+    (repo_root / "src" / "conftest.py").write_text(
+        "from src.mod import orphan_from_conftest\n" "_ = orphan_from_conftest()\n",
+        encoding="utf-8",
+    )
+    (repo_root / "quality" / "helper.py").write_text(
+        "def live_quality() -> int:\n"
+        "    return 5\n\n"
+        "def orphan_from_quality_test() -> int:\n"
+        "    return 6\n",
+        encoding="utf-8",
+    )
+    (repo_root / "quality" / "tests" / "test_helper.py").write_text(
+        "from quality.helper import orphan_from_quality_test\n"
+        "def test_helper() -> None:\n"
+        "    assert orphan_from_quality_test() == 6\n",
+        encoding="utf-8",
+    )
+    (repo_root / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", repo_root)
+    findings = quality_checks.collect_vulture_findings(sys.executable)
+
+    assert {(f.file, f.code) for f in findings} == {
+        ("src/mod.py", "unused function 'orphan_from_unit_test' (60% confidence)"),
+        ("src/mod.py", "unused function 'orphan_from_nested_test' (60% confidence)"),
+        ("src/mod.py", "unused function 'orphan_from_conftest' (60% confidence)"),
+        (
+            "quality/helper.py",
+            "unused function 'orphan_from_quality_test' (60% confidence)",
+        ),
+    }
+
+
+def test_collect_vulture_ignores_field_validator_without_test_references(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`@field_validator` распознаётся конфигом `pyproject.toml` без тестовых ссылок."""
+    real_pyproject = (quality_checks.SERVER_ROOT / "pyproject.toml").read_text(
+        encoding="utf-8"
+    )
+    repo_root = tmp_path / "server"
+    (repo_root / "src").mkdir(parents=True)
+    (repo_root / "quality").mkdir(parents=True)
+    (repo_root / "pyproject.toml").write_text(real_pyproject, encoding="utf-8")
+    (repo_root / "start.py").write_text(
+        "from src.schema import SampleModel\n"
+        'sample = SampleModel(title="ok")\n'
+        "_ = sample.title\n",
+        encoding="utf-8",
+    )
+    (repo_root / "src" / "schema.py").write_text(
+        "from pydantic import BaseModel, field_validator\n\n"
+        "class SampleModel(BaseModel):\n"
+        "    title: str\n\n"
+        '    @field_validator("title", mode="before")\n'
+        "    @classmethod\n"
+        "    def _check_title(cls, value: str) -> str:\n"
+        "        _ = cls.model_fields\n"
+        "        return value\n",
+        encoding="utf-8",
+    )
+    (repo_root / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", repo_root)
+    assert quality_checks.collect_vulture_findings(sys.executable) == []
+
+
+def test_collect_vulture_handles_empty_tree_without_crashing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Пустой корень без Python-файлов возвращает `[]`, не роняя `vulture`."""
+    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
+    assert quality_checks.collect_vulture_findings(sys.executable) == []

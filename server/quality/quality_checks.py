@@ -184,7 +184,12 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
 
 
 def collect_vulture_findings(python_bin: str) -> list[Finding]:
-    """Запускает vulture для поиска потенциально мёртвого кода.
+    """Запускает vulture для поиска потенциально мёртвого prod-кода.
+
+    Передаёт в `vulture` явный список из `iter_source_files(include_tests=False)`,
+    чтобы вызовы из `src/**/tests/`, `quality/tests/` и `conftest.py` не «оживляли»
+    неиспользуемые функции. Фильтрация ведётся относительно `SERVER_ROOT`, поэтому
+    проверка не зависит от имён родительских каталогов выше корня проекта.
 
     Args:
         python_bin: путь к интерпретатору Python.
@@ -192,20 +197,14 @@ def collect_vulture_findings(python_bin: str) -> list[Finding]:
     Returns:
         Список находок `Finding`.
     """
-    # `quality/vulture_whitelist.py` уже лежит внутри каталога `quality`,
-    # поэтому передавать его отдельным аргументом не нужно (иначе vulture
-    # сканирует whitelist дважды).
-    proc = run_tool(
-        [
-            python_bin,
-            "-m",
-            "vulture",
-            "src",
-            "start.py",
-            "quality",
-            *_deployment_targets(),
-        ]
-    )
+    # `quality/vulture_whitelist.py` уже входит в `iter_source_files` ровно один раз,
+    # поэтому передавать его отдельным аргументом не нужно.
+    targets = [
+        normalize_path(str(path)) for path in iter_source_files(include_tests=False)
+    ]
+    if not targets:
+        return []
+    proc = run_tool([python_bin, "-m", "vulture", *targets])
     # У vulture: 0 — чисто, 3 — найден мёртвый код, 1 — синтаксическая/входная ошибка.
     if proc.returncode not in (0, 3):
         err = (proc.stderr or proc.stdout).strip()
@@ -225,12 +224,16 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
     """Возвращает список Python-файлов проекта (без `.venv` и кэшей).
 
     Args:
-        include_tests: включать ли тесты и conftest (`tests/`, `src/**/tests/`).
+        include_tests: включать ли тесты и conftest (`tests/`, `src/**/tests/`,
+            `quality/tests/`).
 
     Returns:
         Отсортированный список путей к `.py` файлам.
     """
-    files: list[Path] = [SERVER_ROOT / "start.py"]
+    files: list[Path] = []
+    start_path = SERVER_ROOT / "start.py"
+    if start_path.is_file():
+        files.append(start_path)
     scoped_env_path = SERVER_ROOT / "deployment" / "scoped_env.py"
     if scoped_env_path.is_file():
         files.append(scoped_env_path)
