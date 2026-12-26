@@ -55,7 +55,7 @@
 | 4. Реализация со спекой (`/run-change`, `spec_required: true`) | `coding_standard` | Для сложной БД/конкурентности/Auth — `strong_reasoning` (по `recommended_model`) |
 | 5. Diff Review (`Pragmatic Diff Reviewer`, read-only) | `strong_reasoning` | Субагент `TypeName: "research"`, `Model: "pro"` |
 | 6. Синк `specs/` и документации | `fast` | Перенос утверждённой дельты, `ROADMAP.md`, `docs/` |
-| 7. Baseline Audit (полный и регрессионный аудит) | `strong_reasoning` | По [docs/audit-methodology.md](docs/audit-methodology.md) |
+| 7. Baseline Audit (`baseline` / `recheck`) | `strong_reasoning` + `fast` | По [docs/audit-methodology.md](docs/audit-methodology.md): `pro` — координатор и 5 технических групп (`API`, `Безопасность`, `БД`, `Архитектура`, `Тестирование`); `flash` — группа `Инфраструктура и документация` (`A14`, `A16`) |
 
 **Текущий маппинг на модели Antigravity** (и `recommended_model` в `proposal.md`):
 - `strong_reasoning` → старшая reasoning-модель (`pro`: Gemini Pro / Claude Opus; `recommended_model: pro`).
@@ -95,4 +95,4 @@ make check-review FILE=<path>         # fail-closed проверка JSON-вер
 
 ## Аудит сервера
 
-По запросу на полный аудит используй [промпт полного аудита](.agents/prompts/architectural-audit.md), для проверки блока исправлений — [регрессионный](.agents/prompts/regression-audit.md). Общие [правила и вердикты](docs/audit-methodology.md) и [программа проверок](docs/audit-checklist.md) обязательны для обоих режимов в пределах их охвата. Отчёт включает обязательный план P0–P2. P3 не оформляй задачами. Создание тикетов и правки ROADMAP требуют отдельного поручения.
+По запросу пользователя используй единый [промпт Baseline Audit `v2`](.agents/prompts/architectural-audit.md) в режиме `baseline` (полный аудит по 48 пунктам) или `recheck` (diff-проверка блока исправлений). [Методика `v2`](docs/audit-methodology.md) (порог `P2` / Admissibility Gate, Anti-Drift, норма `0`, fail-closed `INSUFFICIENT_EVIDENCE`) и [программа проверок `v2`](docs/audit-checklist.md) обязательны для обоих режимов в пределах их охвата. Отчёт включает обязательный план `P0`–`P2`. `P3` не оформляй задачами. Создание тикетов и правки `ROADMAP.md` требуют отдельного поручения.

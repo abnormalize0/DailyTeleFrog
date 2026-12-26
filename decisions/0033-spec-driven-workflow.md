@@ -2,12 +2,12 @@
 id: 0033
 title: Spec-driven процесс разработки — changes/, specs/ и отказ от issues/done/
 status: accepted
-implementation: partial
+implementation: done
 scope: [backend]
 areas: [process, docs, api, tests]
-files: [server/AGENTS.md, server/specs/, server/changes/, server/docs/audits/, server/docs/REJECT_LOG.md, server/.agents/skills/, server/.agents/prompts/, server/quality/guard_checks.py]
+files: [server/AGENTS.md, server/specs/, server/changes/, server/docs/audit-methodology.md, server/docs/audit-checklist.md, server/docs/audits/, server/docs/REJECT_LOG.md, server/.agents/skills/, server/.agents/prompts/, server/quality/guard_checks.py]
 date: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-26
 superseded_by:
 supersedes:
 ---
@@ -87,7 +87,7 @@ supersedes:
 - [x] Создать `decisions/0033-spec-driven-workflow.md`, каркас `server/specs/` (`README.md`, `_templates/`) и `server/changes/` (`README.md`, `ROADMAP.md`).
 - [x] Перенести `issues/audits/` → `docs/audits/`, `issues/REJECT_LOG.md` → `docs/REJECT_LOG.md`, удалить `server/issues/` и синхронизировать пути в `AGENTS.md`, скиллах, промптах, `quality/` и ADR.
 - [x] Наполнить канонические доменные спецификации в `server/specs/{system,auth,users,articles,comments}.md` по текущему поведению бэкенда.
-- [ ] Доработать скиллы (`dailytelefrog-self-review`, `dailytelefrog-backend`), проверки `quality/` и методику аудита под работу с `specs/`, `REQ-ID` и `approved.sha256`.
+- [x] Доработать скиллы (`dailytelefrog-self-review`, `dailytelefrog-backend`), проверки `quality/` и методику аудита под работу с `specs/`, `REQ-ID` и `approved.sha256`.
 
 ## Условия пересмотра
 - Если к бэкенду подключатся несколько параллельных разработчиков/команд и потребуется внешний трекер задач с правами и CI-гейтами вместо локального `server/changes/`.
