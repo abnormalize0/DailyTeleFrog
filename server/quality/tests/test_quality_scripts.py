@@ -5,6 +5,7 @@ Unit-тесты для скриптов Quality Gate (guard, quality_checks, cyc
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,8 @@ from quality_checks import (
     collect_suppression_findings,
 )
 import quality_gate
+import review_gate
+import spec_guard
 
 from guard import find_guard_violations, is_existing_test_file, is_protected_file
 
@@ -550,6 +553,7 @@ def _copy_guard_scripts(tmp_path: Path) -> Path:
         "guard_checks.py",
         "guard_git.py",
         "quality_checks.py",
+        "spec_guard.py",
     ):
         src_file = Path(quality_checks.SERVER_ROOT / "quality" / script_name)
         dst = tmp_path / "server" / "quality" / script_name
@@ -2028,3 +2032,824 @@ def test_install_hooks_pre_commit_triggers_on_non_ascii_server_path(
     )
     assert hook_proc.returncode == 0, hook_proc.stderr
     assert marker.read_text(encoding="utf-8").strip() == "triggered"
+
+
+def _create_demo_change(
+    root: Path,
+    slug: str = "0999-demo",
+    *,
+    spec_required: bool = True,
+    with_spec: bool = True,
+    with_design: bool = False,
+) -> Path:
+    """Создаёт тестовую папку задачи в `server/changes/<slug>/`."""
+    change_dir = root / "server" / "changes" / slug
+    change_dir.mkdir(parents=True, exist_ok=True)
+    flag = "true" if spec_required else "false"
+    (change_dir / "proposal.md").write_text(
+        f"---\nid: 0999\nspec_required: {flag}\n---\n\n# Demo\n\n- [ ] AC-01. Check.\n",
+        encoding="utf-8",
+    )
+    if with_spec:
+        (change_dir / "spec.md").write_text(
+            "# Spec\n\n### REQ-SYS-999. Demo\n", encoding="utf-8"
+        )
+    if with_design:
+        (change_dir / "design.md").write_text("# Design\n", encoding="utf-8")
+    (change_dir / "tasks.md").write_text("- [ ] Step 1\n", encoding="utf-8")
+    return change_dir
+
+
+def test_spec_guard_approve_canonical_manifest_and_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """AC-01: `approve` нормализует LF, исключает `tasks.md` и флаг `spec_required`."""
+    change_dir = _create_demo_change(
+        tmp_path, "0999-demo", spec_required=True, with_spec=True, with_design=True
+    )
+    # Записываем CRLF в spec.md, чтобы проверить нормализацию переводов строк.
+    (change_dir / "spec.md").write_bytes(b"# Spec\r\n\r\n### REQ-SYS-999. Demo\r\n")
+
+    rc = spec_guard.main(
+        ["approve", "--change", "0999-demo", "--server-root", str(tmp_path / "server")]
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Закоммитьте server/changes/0999-demo/approved.sha256" in captured.out
+
+    approved_file = change_dir / "approved.sha256"
+    lines = approved_file.read_text(encoding="utf-8").splitlines()
+    assert [line.split("  ", 1)[1] for line in lines] == [
+        "proposal.md",
+        "spec.md",
+        "design.md",
+    ]
+    assert all("tasks.md" not in line for line in lines)
+
+    # Перезапись spec.md тем же текстом с LF даёт идентичный дайджест.
+    (change_dir / "spec.md").write_bytes(b"# Spec\n\n### REQ-SYS-999. Demo\n")
+    assert spec_guard.verify_approved_dir(change_dir) == []
+
+    # Отсутствие spec.md при spec_required: true блокируется.
+    missing_spec_dir = _create_demo_change(
+        tmp_path, "0998-no-spec", spec_required=True, with_spec=False
+    )
+    assert (
+        spec_guard.main(
+            [
+                "approve",
+                "--change",
+                missing_spec_dir.name,
+                "--server-root",
+                str(tmp_path / "server"),
+            ]
+        )
+        == 1
+    )
+
+    # При spec_required: false отсутствие spec.md допустимо.
+    no_spec_needed = _create_demo_change(
+        tmp_path, "0997-infra", spec_required=False, with_spec=False
+    )
+    assert (
+        spec_guard.main(
+            [
+                "approve",
+                "--change",
+                no_spec_needed.name,
+                "--server-root",
+                str(tmp_path / "server"),
+            ]
+        )
+        == 0
+    )
+    entries = spec_guard.parse_approved_manifest(
+        (no_spec_needed / "approved.sha256").read_text(encoding="utf-8")
+    )
+    assert list(entries.keys()) == ["proposal.md"]
+
+    # Пустое значение spec_required: в шапке отклоняется fail-closed.
+    empty_flag_dir = tmp_path / "server" / "changes" / "0996-empty-flag"
+    empty_flag_dir.mkdir(parents=True)
+    (empty_flag_dir / "proposal.md").write_text(
+        "---\nid: 0996\nspec_required:\n---\n# Empty\n", encoding="utf-8"
+    )
+    assert (
+        spec_guard.main(
+            [
+                "approve",
+                "--change",
+                empty_flag_dir.name,
+                "--server-root",
+                str(tmp_path / "server"),
+            ]
+        )
+        == 1
+    )
+
+    # Path traversal и отсутствие proposal.md отклоняются.
+    assert (
+        spec_guard.main(
+            [
+                "approve",
+                "--change",
+                "../escape",
+                "--server-root",
+                str(tmp_path / "server"),
+            ]
+        )
+        == 1
+    )
+    (no_spec_needed / "proposal.md").unlink()
+    assert (
+        spec_guard.main(
+            [
+                "approve",
+                "--change",
+                no_spec_needed.name,
+                "--server-root",
+                str(tmp_path / "server"),
+            ]
+        )
+        == 1
+    )
+
+
+def test_guard_approved_sha256_feature_branch_head_protection(
+    tmp_path: Path,
+) -> None:
+    """AC-02: защита `approved.sha256` от `HEAD` на ветке фичи и негативные кейсы."""
+    _init_git_repo(tmp_path)
+    # Гарантируем ветку main и ответвляемся в change-0999-demo, где approved.sha256
+    # отсутствует в merge-base main HEAD.
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0999-demo"], cwd=tmp_path, check=True
+    )
+
+    change_dir = _create_demo_change(
+        tmp_path, "0999-demo", spec_required=True, with_spec=True, with_design=True
+    )
+    approved_path = spec_guard.generate_approved_sha256(change_dir)
+
+    # 1. Незакоммиченный untracked approved.sha256 (?) → FAIL.
+    untracked_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(?)" in v for v in untracked_violations
+    ), untracked_violations
+
+    # 2. Staged-only новый approved.sha256 (A) до коммита → FAIL.
+    subprocess.run(["git", "add", "server/changes/0999-demo"], cwd=tmp_path, check=True)
+    staged_new_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(A)" in v for v in staged_new_violations
+    ), staged_new_violations
+
+    # 3. После коммита пользователем на ветке фичи (при отсутствии в main) → PASS.
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "approve spec"], cwd=tmp_path, check=True
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 4. Правка tasks.md и ROADMAP.md разрешена без переутверждения → PASS.
+    (change_dir / "tasks.md").write_text("- [x] Step 1\n", encoding="utf-8")
+    (tmp_path / "server" / "changes" / "ROADMAP.md").write_text(
+        "# Roadmap\n", encoding="utf-8"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 5. Правка 1 символа в spec.md → FAIL.
+    orig_spec = (change_dir / "spec.md").read_text(encoding="utf-8")
+    (change_dir / "spec.md").write_text(orig_spec + "!", encoding="utf-8")
+    spec_edit_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "changes/0999-demo/spec.md" in v and "изменён после утверждения" in v
+        for v in spec_edit_violations
+    ), spec_edit_violations
+
+    # 6. Staged-only правка spec.md (working tree откачен к HEAD) → FAIL.
+    subprocess.run(
+        ["git", "add", "server/changes/0999-demo/spec.md"], cwd=tmp_path, check=True
+    )
+    subprocess.run(
+        [
+            "git",
+            "restore",
+            "--worktree",
+            "--source=HEAD",
+            "server/changes/0999-demo/spec.md",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    staged_spec_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "changes/0999-demo/spec.md" in v and "git-индексе" in v
+        for v in staged_spec_violations
+    ), staged_spec_violations
+    assert not any(
+        "изменён после утверждения" in v for v in staged_spec_violations
+    ), staged_spec_violations
+    subprocess.run(
+        ["git", "reset", "-q", "HEAD", "--", "server/changes/0999-demo/spec.md"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 7. Перезапись approved.sha256 (working tree и staged-only) без allowlist → FAIL.
+    orig_approved = approved_path.read_text(encoding="utf-8")
+    approved_path.write_text(orig_approved + "# tampered\n", encoding="utf-8")
+    tampered_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(M)" in v for v in tampered_violations
+    ), tampered_violations
+    assert any("Битый" in v for v in tampered_violations), tampered_violations
+
+    subprocess.run(
+        ["git", "add", "server/changes/0999-demo/approved.sha256"],
+        cwd=tmp_path,
+        check=True,
+    )
+    approved_path.write_text(orig_approved, encoding="utf-8")
+    staged_approved_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(M)" in v for v in staged_approved_violations
+    ), staged_approved_violations
+    subprocess.run(
+        [
+            "git",
+            "reset",
+            "-q",
+            "HEAD",
+            "--",
+            "server/changes/0999-demo/approved.sha256",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 8. Одиночное удаление approved.sha256 (working tree и --cached) → FAIL.
+    approved_path.unlink()
+    single_rm_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(D)" in v for v in single_rm_violations
+    ), single_rm_violations
+    subprocess.run(
+        ["git", "checkout", "--", "server/changes/0999-demo/approved.sha256"],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", "server/changes/0999-demo/approved.sha256"],
+        cwd=tmp_path,
+        check=True,
+    )
+    cached_rm_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved.sha256" in v and "(D)" in v for v in cached_rm_violations
+    ), cached_rm_violations
+    subprocess.run(
+        [
+            "git",
+            "reset",
+            "-q",
+            "HEAD",
+            "--",
+            "server/changes/0999-demo/approved.sha256",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 9. Удаление перечисленного в approved.sha256 файла design.md → FAIL.
+    (change_dir / "design.md").unlink()
+    missing_listed_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "Отсутствует файл changes/0999-demo/design.md" in v
+        for v in missing_listed_violations
+    ), missing_listed_violations
+    subprocess.run(
+        ["git", "checkout", "--", "server/changes/0999-demo/design.md"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 10. ALLOW_PROTECTED_PATHS разрешает пересчёт approved.sha256, если хеши валидны,
+    # но битая staged-версия approved.sha256 в индексе всё равно отклоняется.
+    (change_dir / "design.md").write_text("# Design v2\n", encoding="utf-8")
+    spec_guard.generate_approved_sha256(change_dir)
+    assert (
+        find_guard_violations(
+            tmp_path,
+            "server/",
+            None,
+            allowed_protected={"changes/0999-demo/approved.sha256"},
+        )
+        == []
+    )
+    valid_recomputed = approved_path.read_text(encoding="utf-8")
+    approved_path.write_text("not-a-valid-hash  proposal.md\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", "server/changes/0999-demo/approved.sha256"],
+        cwd=tmp_path,
+        check=True,
+    )
+    approved_path.write_text(valid_recomputed, encoding="utf-8")
+    broken_staged_approved = find_guard_violations(
+        tmp_path,
+        "server/",
+        None,
+        allowed_protected={"changes/0999-demo/approved.sha256"},
+    )
+    assert any(
+        "Битый staged-файл changes/0999-demo/approved.sha256" in v
+        for v in broken_staged_approved
+    ), broken_staged_approved
+    subprocess.run(
+        [
+            "git",
+            "reset",
+            "-q",
+            "HEAD",
+            "--",
+            "server/changes/0999-demo/approved.sha256",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "checkout", "--", "server/changes/0999-demo"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 11. Полное удаление папки rm -rf (working tree) → PASS.
+    shutil.rmtree(change_dir)
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 12. Полное удаление папки git rm -rf (staged + working tree) → PASS.
+    subprocess.run(
+        ["git", "checkout", "--", "server/changes/0999-demo"],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "rm", "-rq", "server/changes/0999-demo"],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+
+def test_guard_approved_sha256_non_ascii_slug_and_partial_staged_rm(
+    tmp_path: Path,
+) -> None:
+    """AC-02/AC-04: не-ASCII папка задачи и гибридное staged-удаление fail-closed."""
+    _init_git_repo(tmp_path)
+    subprocess.run(
+        ["git", "config", "core.quotepath", "true"], cwd=tmp_path, check=True
+    )
+
+    change_dir = _create_demo_change(tmp_path, "0999-демо", spec_required=True)
+    spec_guard.generate_approved_sha256(change_dir)
+    subprocess.run(["git", "add", "server/changes/0999-демо"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "approve non-ascii spec"],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Правка spec.md в не-ASCII папке блокируется.
+    (change_dir / "spec.md").write_text("# Changed\n", encoding="utf-8")
+    violations = find_guard_violations(tmp_path, "server/", None)
+    assert any("changes/0999-демо/spec.md" in v for v in violations), violations
+    subprocess.run(
+        ["git", "checkout", "--", "server/changes/0999-демо/spec.md"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # `git rm --cached -r` при оставшихся файлах на диске НЕ считается полным удалением.
+    subprocess.run(
+        ["git", "rm", "-rq", "--cached", "server/changes/0999-демо"],
+        cwd=tmp_path,
+        check=True,
+    )
+    partial_rm_violations = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "changes/0999-демо/approved.sha256" in v for v in partial_rm_violations
+    ), partial_rm_violations
+
+    # После удаления папки на диске полное удаление проходит.
+    shutil.rmtree(change_dir)
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+
+def test_review_gate_diff_review_five_scenarios_and_staged_non_ascii(
+    tmp_path: Path,
+) -> None:
+    """AC-03/AC-04: 5 сценариев diff_review + staged-only, non-ASCII и REJECT."""
+    _init_git_repo(tmp_path)
+    subprocess.run(
+        ["git", "config", "core.quotepath", "true"], cwd=tmp_path, check=True
+    )
+    (tmp_path / "server" / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "server" / "src" / "новый.py").write_text("y = 1\n", encoding="utf-8")
+
+    fp = spec_guard.compute_diff_fingerprint(tmp_path, "server/")
+
+    def _make_payload(
+        *,
+        verdict: str = "APPROVE",
+        target_fp: str = fp,
+        acceptance: list[dict[str, str]] | None = None,
+        findings: list[dict[str, str]] | None = None,
+    ) -> str:
+        return json.dumps(
+            {
+                "mode": "diff_review",
+                "target_fingerprint": target_fp,
+                "verdict": verdict,
+                "acceptance": (
+                    acceptance
+                    if acceptance is not None
+                    else [{"id": "AC-01", "status": "PASS", "evidence": "pytest ok"}]
+                ),
+                "findings": findings if findings is not None else [],
+            }
+        )
+
+    # (a) Валидный APPROVE с MINOR → PASS (rc=0).
+    passed_a, errs_a = review_gate.evaluate_review_verdict(
+        _make_payload(
+            findings=[
+                {
+                    "severity": "MINOR",
+                    "location": "src/app.py:1",
+                    "summary": "minor note",
+                }
+            ]
+        ),
+        tmp_path,
+        "server/",
+    )
+    assert passed_a and errs_a == []
+
+    # (b) APPROVE с MAJOR или BLOCKER → FAIL.
+    for sev in ("MAJOR", "BLOCKER"):
+        passed_b, errs_b = review_gate.evaluate_review_verdict(
+            _make_payload(
+                findings=[
+                    {
+                        "severity": sev,
+                        "location": "src/app.py:1",
+                        "summary": "real bug",
+                    }
+                ]
+            ),
+            tmp_path,
+            "server/",
+        )
+        assert not passed_b
+        assert any(sev in err for err in errs_b), errs_b
+
+    # (c) APPROVE с INSUFFICIENT_EVIDENCE или FAIL → FAIL.
+    for status in ("INSUFFICIENT_EVIDENCE", "FAIL"):
+        passed_c, errs_c = review_gate.evaluate_review_verdict(
+            _make_payload(
+                acceptance=[
+                    {"id": "AC-01", "status": status, "evidence": "missing test"}
+                ]
+            ),
+            tmp_path,
+            "server/",
+        )
+        assert not passed_c
+        assert any(status in err for err in errs_c), errs_c
+
+    # (e) Битый JSON, пустой acceptance, отсутствующие поля, enum и дубли → FAIL.
+    passed_e, errs_e = review_gate.evaluate_review_verdict(
+        "{broken", tmp_path, "server/"
+    )
+    assert not passed_e
+    assert any("Невалидный JSON" in err for err in errs_e), errs_e
+
+    passed_empty_ac, errs_empty_ac = review_gate.evaluate_review_verdict(
+        _make_payload(acceptance=[]), tmp_path, "server/"
+    )
+    assert not passed_empty_ac
+    assert any("acceptance" in err for err in errs_empty_ac), errs_empty_ac
+
+    base_dict: dict[str, object] = {
+        "mode": "diff_review",
+        "target_fingerprint": fp,
+        "verdict": "APPROVE",
+        "acceptance": [{"id": "AC-01", "status": "PASS", "evidence": "ok"}],
+        "findings": [
+            {"severity": "MINOR", "location": "src/app.py:1", "summary": "note"}
+        ],
+    }
+    for missing_key in (
+        "mode",
+        "target_fingerprint",
+        "verdict",
+        "acceptance",
+        "findings",
+    ):
+        broken_obj = {k: v for k, v in base_dict.items() if k != missing_key}
+        ok_missing, errs_missing = review_gate.evaluate_review_verdict(
+            json.dumps(broken_obj), tmp_path, "server/"
+        )
+        assert not ok_missing, missing_key
+        assert any(missing_key in err for err in errs_missing), (
+            missing_key,
+            errs_missing,
+        )
+
+    for bad_ac in (
+        {"status": "PASS", "evidence": "ok"},
+        {"id": "AC-01", "status": "UNKNOWN", "evidence": "ok"},
+        {"id": "AC-01", "status": "PASS", "evidence": "   "},
+    ):
+        ok_ac, errs_ac = review_gate.evaluate_review_verdict(
+            json.dumps({**base_dict, "acceptance": [bad_ac]}), tmp_path, "server/"
+        )
+        assert not ok_ac and errs_ac
+
+    ok_dup, errs_dup = review_gate.evaluate_review_verdict(
+        json.dumps(
+            {
+                **base_dict,
+                "acceptance": [
+                    {"id": "AC-01", "status": "PASS", "evidence": "one"},
+                    {"id": "AC-01", "status": "PASS", "evidence": "two"},
+                ],
+            }
+        ),
+        tmp_path,
+        "server/",
+    )
+    assert not ok_dup and any("Дублирующийся" in err for err in errs_dup), errs_dup
+
+    for bad_finding in (
+        {"location": "a:1", "summary": "x"},
+        {"severity": "CRITICAL", "location": "a:1", "summary": "x"},
+        {"severity": "MINOR", "location": "", "summary": "x"},
+        {"severity": "MINOR", "location": "a:1", "summary": ""},
+    ):
+        ok_find, errs_find = review_gate.evaluate_review_verdict(
+            json.dumps({**base_dict, "findings": [bad_finding]}), tmp_path, "server/"
+        )
+        assert not ok_find and errs_find
+
+    ok_bad_mode, errs_bad_mode = review_gate.evaluate_review_verdict(
+        json.dumps({**base_dict, "mode": "unknown_review"}), tmp_path, "server/"
+    )
+    assert not ok_bad_mode and any("mode" in err for err in errs_bad_mode)
+
+    ok_bad_verdict, errs_bad_verdict = review_gate.evaluate_review_verdict(
+        json.dumps({**base_dict, "verdict": "MAYBE"}), tmp_path, "server/"
+    )
+    assert not ok_bad_verdict and any("verdict" in err for err in errs_bad_verdict)
+
+    # Валидный REJECT также не проходит fail-closed гейт.
+    passed_rej, errs_rej = review_gate.evaluate_review_verdict(
+        _make_payload(
+            verdict="REJECT",
+            findings=[
+                {"severity": "MAJOR", "location": "src/app.py:1", "summary": "bug"}
+            ],
+        ),
+        tmp_path,
+        "server/",
+    )
+    assert not passed_rej
+    assert any("REJECT" in err for err in errs_rej), errs_rej
+
+    # (d) Старый target_fingerprint после правки не-ASCII untracked файла → FAIL.
+    (tmp_path / "server" / "src" / "новый.py").write_text("y = 2\n", encoding="utf-8")
+    passed_d1, errs_d1 = review_gate.evaluate_review_verdict(
+        _make_payload(), tmp_path, "server/"
+    )
+    assert not passed_d1
+    assert any("target_fingerprint" in err for err in errs_d1), errs_d1
+
+    # Staged-only правка (с откатом working tree) тоже меняет diff fingerprint → FAIL.
+    fp_before_staged = spec_guard.compute_diff_fingerprint(tmp_path, "server/")
+    (tmp_path / "server" / "src" / "app.py").write_text("x = 99\n", encoding="utf-8")
+    subprocess.run(["git", "add", "server/src/app.py"], cwd=tmp_path, check=True)
+    (tmp_path / "server" / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
+    passed_d2, errs_d2 = review_gate.evaluate_review_verdict(
+        _make_payload(target_fp=fp_before_staged), tmp_path, "server/"
+    )
+    assert not passed_d2
+    assert any("target_fingerprint" in err for err in errs_d2), errs_d2
+
+
+def test_review_gate_spec_review_and_cli_exit_codes(tmp_path: Path) -> None:
+    """AC-03: `spec_review`, независимость от `tasks.md` и CLI-коды выхода."""
+    _init_git_repo(tmp_path)
+    for script_name in (
+        "guard_git.py",
+        "spec_guard.py",
+        "review_gate.py",
+    ):
+        src_file = quality_checks.SERVER_ROOT / "quality" / script_name
+        dst = tmp_path / "server" / "quality" / script_name
+        dst.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+    change_dir = _create_demo_change(tmp_path, "0999-demo", spec_required=True)
+    spec_fp = spec_guard.compute_spec_fingerprint(change_dir)
+
+    verdict_file = tmp_path / "verdict.json"
+    verdict_file.write_text(
+        json.dumps(
+            {
+                "mode": "spec_review",
+                "target_fingerprint": spec_fp,
+                "verdict": "APPROVE",
+                "acceptance": [
+                    {"id": "REQ-SYS-999", "status": "PASS", "evidence": "spec.md"}
+                ],
+                "findings": [
+                    {
+                        "severity": "MINOR",
+                        "location": "spec.md:1",
+                        "summary": "minor clarity",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    gate_script = tmp_path / "server" / "quality" / "review_gate.py"
+    env = dict(os.environ, PYTHONPATH=str(tmp_path / "server" / "quality"))
+
+    # Правка tasks.md не ломает spec_review fingerprint → rc=0.
+    (change_dir / "tasks.md").write_text("- [x] Step 1\n", encoding="utf-8")
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(gate_script),
+            "--file",
+            str(verdict_file),
+            "--change",
+            "0999-demo",
+        ],
+        cwd=tmp_path / "server",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+
+    # Правка 1 символа в spec.md инвалидирует fingerprint → rc!=0.
+    (change_dir / "spec.md").write_text(
+        "# Spec\n\n### REQ-SYS-999. Demo!\n", encoding="utf-8"
+    )
+    stale_proc = subprocess.run(
+        [
+            sys.executable,
+            str(gate_script),
+            "--file",
+            str(verdict_file),
+            "--change",
+            "0999-demo",
+        ],
+        cwd=tmp_path / "server",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert stale_proc.returncode == 1
+    assert "target_fingerprint" in stale_proc.stderr
+
+    # Без --change (и без поля change в JSON) spec_review падает fail-closed.
+    no_change_proc = subprocess.run(
+        [sys.executable, str(gate_script), "--file", str(verdict_file)],
+        cwd=tmp_path / "server",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_change_proc.returncode == 1
+    assert "--change" in no_change_proc.stderr
+
+    # Даже с --allow-empty-acceptance задача с AC-01 не допускает пустой acceptance.
+    fresh_fp = spec_guard.compute_spec_fingerprint(change_dir)
+    verdict_file.write_text(
+        json.dumps(
+            {
+                "mode": "spec_review",
+                "target_fingerprint": fresh_fp,
+                "verdict": "APPROVE",
+                "acceptance": [],
+                "findings": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    empty_ac_proc = subprocess.run(
+        [
+            sys.executable,
+            str(gate_script),
+            "--file",
+            str(verdict_file),
+            "--change",
+            "0999-demo",
+            "--allow-empty-acceptance",
+        ],
+        cwd=tmp_path / "server",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty_ac_proc.returncode == 1
+    assert "acceptance" in empty_ac_proc.stderr
+
+
+def test_makefile_approve_spec_and_check_review_targets(tmp_path: Path) -> None:
+    """AC-01/AC-03: реальные цели `make approve-spec` и `make check-review`."""
+    _init_git_repo(tmp_path)
+    srv = tmp_path / "server"
+    for rel in (
+        "Makefile",
+        "quality/guard_git.py",
+        "quality/spec_guard.py",
+        "quality/review_gate.py",
+    ):
+        src_file = quality_checks.SERVER_ROOT / rel
+        dst = srv / rel
+        dst.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+    change_dir = _create_demo_change(tmp_path, "0999-demo", spec_required=True)
+
+    # Без CHANGE / FILE цели завершаются с ошибкой.
+    no_change = subprocess.run(
+        ["make", "approve-spec"],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_change.returncode != 0
+    assert "CHANGE=" in no_change.stderr
+
+    no_file = subprocess.run(
+        ["make", "check-review"],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_file.returncode != 0
+    assert "FILE=" in no_file.stderr
+
+    # `make approve-spec CHANGE=0999-demo` создаёт approved.sha256 и даёт подсказку.
+    approved = subprocess.run(
+        ["make", "approve-spec", "CHANGE=0999-demo"],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert approved.returncode == 0, approved.stderr
+    assert "Закоммитьте" in approved.stdout
+    assert (change_dir / "approved.sha256").is_file()
+
+    # `make check-review FILE=... CHANGE=0999-demo` проверяет spec_review.
+    verdict_file = tmp_path / "verdict.json"
+    verdict_file.write_text(
+        json.dumps(
+            {
+                "mode": "spec_review",
+                "target_fingerprint": spec_guard.compute_spec_fingerprint(change_dir),
+                "verdict": "APPROVE",
+                "acceptance": [
+                    {"id": "AC-01", "status": "PASS", "evidence": "verified"}
+                ],
+                "findings": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    checked = subprocess.run(
+        [
+            "make",
+            "check-review",
+            f"FILE={verdict_file}",
+            "CHANGE=0999-demo",
+        ],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert checked.returncode == 0, checked.stderr

@@ -204,3 +204,13 @@ openapi: ## Сгенерировать server/openapi.json из актуальн
 .PHONY: audit-prep
 audit-prep: ## Собрать компактную сводку quality/.cache/audit_snapshot.md для архитектурного аудита.
 	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/audit_prep.py; else PYTHONPATH=.:quality python3 quality/audit_prep.py; fi
+
+.PHONY: approve-spec
+approve-spec: ## Зафиксировать approved.sha256 для задачи (только пользователь: make approve-spec CHANGE=<slug>).
+	@if [ -z "$(CHANGE)" ]; then echo "Error: укажите CHANGE=<slug> (например, make approve-spec CHANGE=0172-unique-nickname)" >&2; exit 1; fi
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/spec_guard.py approve --change "$(CHANGE)"; else PYTHONPATH=.:quality python3 quality/spec_guard.py approve --change "$(CHANGE)"; fi
+
+.PHONY: check-review
+check-review: ## Проверить JSON-вердикт ревьюера fail-closed (make check-review FILE=<path> [CHANGE=<slug>]).
+	@if [ -z "$(FILE)" ]; then echo "Error: укажите FILE=<path> (например, make check-review FILE=/tmp/verdict.json)" >&2; exit 1; fi
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/review_gate.py --file "$(FILE)" $(if $(CHANGE),--change "$(CHANGE)",); else PYTHONPATH=.:quality python3 quality/review_gate.py --file "$(FILE)" $(if $(CHANGE),--change "$(CHANGE)",); fi

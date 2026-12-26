@@ -24,6 +24,7 @@ from guard_git import (
     resolve_diff_ref,
     run_git,
 )
+from spec_guard import check_approved_specs
 
 PROTECTED_EXACT = {
     "pyproject.toml",
@@ -210,6 +211,7 @@ def find_guard_report(
     protected_allow = allowed_protected or set()
     test_allow = allowed_test_changes or set()
     violations: list[str] = check_outside_server_changes(repo_root, prefix, base_ref)
+    violations.extend(check_approved_specs(repo_root, prefix, protected_allow))
     external_markers: list[str] = []
     for status, rel_path in collect_changed_entries(repo_root, prefix, base_ref):
         if is_protected_file(rel_path) and rel_path not in protected_allow:

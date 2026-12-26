@@ -2,7 +2,7 @@
 
 - **Целевая спецификация:** `server/specs/{domain}.md`
 - **Связанные ADR:** `decisions/NNNN-*.md`
-- **Статус утверждения:** `draft` | `approved` *(после утверждения пользователем зафиксировать SHA-256 этого файла в `approved.sha256`)*
+- **Статус утверждения:** `draft` | `approved` *(после утверждения **только пользователь** фиксирует `approved.sha256` командой `make approve-spec CHANGE=<slug>` по `proposal.md`, `spec.md` и опционально `design.md` и коммитит его)*
 
 ## ADDED
 
