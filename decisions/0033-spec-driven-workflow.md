@@ -86,7 +86,7 @@ supersedes:
 ## Что осталось сделать
 - [x] Создать `decisions/0033-spec-driven-workflow.md`, каркас `server/specs/` (`README.md`, `_templates/`) и `server/changes/` (`README.md`, `ROADMAP.md`).
 - [x] Перенести `issues/audits/` → `docs/audits/`, `issues/REJECT_LOG.md` → `docs/REJECT_LOG.md`, удалить `server/issues/` и синхронизировать пути в `AGENTS.md`, скиллах, промптах, `quality/` и ADR.
-- [ ] Наполнить канонические доменные спецификации в `server/specs/{system,auth,users,articles,comments}.md` по текущему поведению бэкенда.
+- [x] Наполнить канонические доменные спецификации в `server/specs/{system,auth,users,articles,comments}.md` по текущему поведению бэкенда.
 - [ ] Доработать скиллы (`dailytelefrog-self-review`, `dailytelefrog-backend`), проверки `quality/` и методику аудита под работу с `specs/`, `REQ-ID` и `approved.sha256`.
 
 ## Условия пересмотра
