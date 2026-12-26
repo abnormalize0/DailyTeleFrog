@@ -846,8 +846,10 @@ def test_users_post_vs_change_email_same_email(
         )
         assert first_resp.status_code == 204
         # Гонка доходит до IntegrityError на INSERT (см. db/user.py::add_user),
-        # поэтому возвращается общий текст конфликта уникальности.
-        assert_error(second_resp, "conflict", "Username or email is already taken")
+        # и по явному имени ключа uq_users_email возвращается точное поле.
+        assert_error(
+            second_resp, "conflict", f"User with email {target_email} already exists"
+        )
 
     users = read_all_rows()["users"]
     emails = [row.email for row in users]
@@ -1043,29 +1045,35 @@ def test_profile_patch_concurrent_nickname_history(
         db_engine, "UPDATE", "users", _patch_first, _patch_second
     )
 
+    # Первый запрос меняет ник и запускает 7-дневный таймер, второй ждёт FOR UPDATE,
+    # видит активный таймер под READ COMMITTED и получает 429 (REQ-USR-003).
     assert first_resp.status_code == 204
-    assert second_resp.status_code == 204
+    assert_error(
+        second_resp,
+        "too-many-requests",
+        "Nickname can only be changed once every 7 days",
+    )
+    assert int(second_resp.headers["Retry-After"]) >= 1
 
     rows = read_all_rows()
     assert len(rows["users"]) == 1
-    assert rows["users"][0].nickname == second_nick
-    assert sorted(row.old_name for row in rows["user_name_history"]) == sorted(
-        ["Alpha", first_nick]
-    )
+    assert rows["users"][0].nickname == first_nick
+    assert sorted(row.old_name for row in rows["user_name_history"]) == ["Alpha"]
 
-    # Повторная отправка текущего имени не создаёт лишней записи в истории.
+    # Повторная отправка текущего имени не блокируется таймером и не создаёт
+    # лишней записи в истории.
     repeat_resp = requests.patch(
         LOCALHOST + "/users/me",
-        json={"nickname": second_nick},
+        json={"nickname": first_nick},
         headers=auth_headers(access_token),
         timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
     )
     assert repeat_resp.status_code == 204
     rows_after_repeat = read_all_rows()
-    assert rows_after_repeat["users"][0].nickname == second_nick
-    assert sorted(
-        row.old_name for row in rows_after_repeat["user_name_history"]
-    ) == sorted(["Alpha", first_nick])
+    assert rows_after_repeat["users"][0].nickname == first_nick
+    assert sorted(row.old_name for row in rows_after_repeat["user_name_history"]) == [
+        "Alpha"
+    ]
 
 
 def test_run_ordered_race_joins_first_worker_on_wait_failure(

@@ -2,7 +2,7 @@
 id: 0034
 title: Уникальность nickname, вечное закрепление и ограничение частоты смены
 status: accepted
-implementation: not-started
+implementation: partial
 scope: [product, backend, frontend]
 areas: [api, db, users, ui]
 files: [server/src/db/scheme/__init__.py, server/src/db/scheme/user.py, server/src/db/scheme/user_nickname.py, server/src/db/user.py, server/src/db/rows.py, server/src/backend.py, server/src/config.py, server/src/request_status.py, server/src/api/errors.py, server/src/api/openapi.py, server/src/api/schemas/users.py, server/src/api/routes/users.py, server/src/api/routes/users_me.py, server/openapi.json]
@@ -127,8 +127,8 @@ supersedes:
   - на `POST /users` учитывать `409 /errors/conflict` также по полю `nickname`.
 
 ## Что осталось сделать
-- [ ] Реализовать уникальность, вечное закрепление `nickname`, 7-дневный таймер, `429`/`Retry-After`, `nickname_change_available_at` и `x-no-edge-whitespace` на бэкенде (`#0172`).
-- [ ] Обновить `server/specs/users.md`, `server/specs/system.md`, `server/openapi.json` и связанные ADR (`0004`, `0005`, `0007`, `0009`).
+- [x] Реализовать уникальность, вечное закрепление `nickname`, 7-дневный таймер, `429`/`Retry-After`, `nickname_change_available_at` и `x-no-edge-whitespace` на бэкенде (`#0172`).
+- [x] Обновить `server/specs/users.md`, `server/specs/system.md`, `server/openapi.json` и связанные ADR (`0004`, `0005`, `0007`, `0009`).
 - [ ] Поддержать отображение `nickname_change_available_at` и обработку `409`/`429`/`422` на клиенте (`client/`).
 
 ## Условия пересмотра

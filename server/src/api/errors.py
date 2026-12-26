@@ -26,6 +26,7 @@ ERROR_HTTP_MAP: dict[ErrorType, tuple[str, str, int]] = {
     ErrorType.Forbidden: ("forbidden", "Forbidden", 403),
     ErrorType.NotFound: ("not-found", "Resource not found", 404),
     ErrorType.Conflict: ("conflict", "Resource conflict", 409),
+    ErrorType.TooManyRequests: ("too-many-requests", "Too many requests", 429),
     ErrorType.ServiceUnavailable: ("service-unavailable", "Service unavailable", 503),
     ErrorType.UnexpectedError: ("internal-error", "Internal server error", 500),
 }
@@ -69,10 +70,16 @@ def problem_response(status: Status) -> Response:
     if status.error_type is None:
         raise ValueError("OK status does not have Problem Details")
     _, _, http_code = ERROR_HTTP_MAP[status.error_type]
+    headers = (
+        {"Retry-After": str(status.retry_after)}
+        if status.retry_after is not None
+        else None
+    )
     return Response(
         json.dumps(body, allow_nan=False),
         status=http_code,
         mimetype="application/problem+json",
+        headers=headers,
     )
 
 

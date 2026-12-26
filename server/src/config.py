@@ -69,3 +69,8 @@ log_server_api = DynamicPath("log", "server_api.log")
 # использовании (см. AccessToken/RefreshToken в db/scheme/).
 access_token_lifetime_ms = 60 * 60 * 1000  # 1 час
 refresh_token_lifetime_ms = 30 * 24 * 60 * 60 * 1000  # 30 дней
+
+# Минимальный интервал между сменами nickname на другой, мс (защита от массовой
+# скупки вечно закрепляемых имён, см.
+# decisions/0034-nickname-uniqueness-and-cooldown.md).
+nickname_change_cooldown_ms = 7 * 24 * 60 * 60 * 1000  # 7 дней

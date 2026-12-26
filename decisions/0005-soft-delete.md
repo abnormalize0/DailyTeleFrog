@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, db, articles, comments, users]
 files: [server/src/db/scheme/user.py, server/src/db/scheme/article.py, server/src/db/scheme/comment.py, server/src/db/user.py, server/src/db/article.py, server/src/db/comment.py, server/src/backend.py, server/src/api/routes/articles_item.py, server/src/api/routes/comments_item.py, server/src/api/routes/users_me.py]
 date: 2026-11-01
-updated: 2026-12-10
+updated: 2026-12-26
 superseded_by:
 supersedes:
 ---
@@ -45,7 +45,7 @@ supersedes:
 - Почему не выбран: ломает ветки комментариев.
 
 ## Последствия
-- Username и email удалённого аккаунта заняты навсегда, а email и хеш пароля остаются в базе. Пользователь подтвердил это поведение.
+- Username, email, текущий nickname и все ранее использованные nickname удалённого аккаунта заняты навсегда (см. также [0034](0034-nickname-uniqueness-and-cooldown.md)), а email и хеш пароля остаются в базе. Пользователь подтвердил это поведение.
 - Реакции удалённого пользователя продолжают считаться.
 - `parent_id` объявлен с `ondelete="SET NULL"`, чтобы строку статьи можно было удалить вручную при любой глубине веток.
 - **Пересмотр прав на удаление комментариев:** решением [0016](0016-comments-inline-and-author-bans.md) автору комментария запрещено удалять свой комментарий — удалять могут только автор статьи, модератор сообщества или админ (реализовано для автора статьи в `#0046`). Сама механика мягкого удаления и обезличенная заглушка `deleted` из этого решения сохраняются.

@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, tests]
 files: [server/src/api/api.py, server/src/api/errors.py, server/src/api/shared.py, server/src/api/validation.py, server/src/api/registry.py, server/src/api/openapi.py, server/src/api/schemas/, server/src/api/decorators.py, server/src/api/routes/, server/openapi.json, server/src/request_status.py, server/src/log.py, server/tests/routes/, server/tests/conftest.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-23
+updated: 2026-12-26
 superseded_by:
 supersedes: 0001
 ---
@@ -74,7 +74,8 @@ supersedes: 0001
 | `InvalidCredentials` | `/errors/invalid-credentials` | 401 | Неверный пароль при входе |
 | `Forbidden` | `/errors/forbidden` | 403 | Реакция на свой объект, подписка на себя или блокировка себя, неверный текущий пароль при смене |
 | `NotFound` | `/errors/not-found` | 404 | Нет объекта из URL |
-| `Conflict` | `/errors/conflict` | 409 | Занят username или email |
+| `Conflict` | `/errors/conflict` | 409 | Занят `username`, `email` или `nickname` *(расширено на `nickname` в [0034](0034-nickname-uniqueness-and-cooldown.md))* |
+| `TooManyRequests` | `/errors/too-many-requests` | 429 | Превышение доменного лимита частоты (опциональный заголовок `Retry-After`, добавлено в [0034](0034-nickname-uniqueness-and-cooldown.md)) |
 | `ServiceUnavailable` | `/errors/service-unavailable` | 503 | Недоступность БД на `GET /health` *(добавлено в [0027](0027-reproducible-env-db-bootstrap-and-healthcheck.md))* |
 | `UnexpectedError` | `/errors/internal-error` | 500 | Необработанное исключение |
 

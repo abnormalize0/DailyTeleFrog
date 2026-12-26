@@ -4,7 +4,11 @@
 """
 
 from . import scheme
-from .rows import add_if_missing, is_duplicate_entry_error
+from .rows import (
+    add_if_missing,
+    extract_duplicate_key_name,
+    is_duplicate_entry_error,
+)
 from .scheme.base import ReactionType, RelationType
 from collections.abc import Sequence
 from sqlalchemy import case, false, func, select
@@ -17,13 +21,14 @@ import hmac
 import os
 import time
 
-from .. import request_status
+from .. import config, request_status
 
 _T = TypeVar("_T")
 _UserScalarColumn = (
     InstrumentedAttribute[str]
     | InstrumentedAttribute[str | None]
     | InstrumentedAttribute[int]
+    | InstrumentedAttribute[int | None]
 )
 _USER_SCALAR_COLUMNS: dict[str, _UserScalarColumn] = {
     "avatar": scheme.User.avatar,
@@ -31,6 +36,7 @@ _USER_SCALAR_COLUMNS: dict[str, _UserScalarColumn] = {
     "email": scheme.User.email,
     "description": scheme.User.description,
     "creation_date": scheme.User.creation_date,
+    "nickname_change_available_at": scheme.User.nickname_change_available_at,
 }
 
 # PBKDF2-HMAC-SHA256 — хеш пароля из стандартной библиотеки (hashlib), без
@@ -147,15 +153,18 @@ def add_user(
 
     Returns:
         `Status`:
-            - OK — пользователь успешно создан.
-            - Conflict — username или email уже заняты. Откат транзакции делает
-              API-метод.
+            - OK — пользователь успешно создан и его стартовый nickname закреплён.
+            - Conflict — username, email или nickname уже заняты (включая прошлые
+              ники других пользователей и мягко удалённые аккаунты). Откат
+              транзакции делает API-метод.
     """
     # Храним username строго в нижнем регистре, чтобы Python-сравнения не
     # расходились с регистронезависимой collation MySQL (utf8mb4_0900_ai_ci).
     username = username.lower()
-    # Без is_user_not_exist: username и email удалённого аккаунта тоже заняты,
-    # его строка остаётся в таблице.
+    # Без is_user_not_exist: username, email и nickname удалённого аккаунта
+    # (а также прошлые ники в user_nicknames) остаются заняты навсегда (см.
+    # decisions/0005-soft-delete.md и
+    # decisions/0034-nickname-uniqueness-and-cooldown.md).
     if session.get(scheme.User, username) is not None:
         return request_status.Status.error(
             request_status.ErrorType.Conflict,
@@ -165,6 +174,11 @@ def add_user(
         return request_status.Status.error(
             request_status.ErrorType.Conflict,
             f"User with email {email} already exists",
+        )
+    if get_username_by_nickname(session, nickname) is not None:
+        return request_status.Status.error(
+            request_status.ErrorType.Conflict,
+            f"User with nickname {nickname} already exists",
         )
     user = scheme.User(
         username=username,
@@ -176,20 +190,42 @@ def add_user(
         description=description,
     )
     session.add(user)
-    # Проверки выше не защищают от параллельной регистрации: она может занять значения
-    # между проверкой и записью. Какое из двух значений занято, ошибка MySQL сообщает
-    # только именем ключа, а повторить чтение нельзя: транзакция уже откачена.
-    # Перехватываем только MySQL 1062 (ER_DUP_ENTRY): прочие сбои целостности
-    # (FK 1452, CHECK 3819 и т.д.) пробрасываются наверх, не маскируясь под 409.
+    # Раздельные flush для users и user_nicknames задают единый порядок блокировок
+    # (users.uq_users_nickname -> user_nicknames.PRIMARY, как в update_nickname)
+    # и позволяют точно различать PRIMARY users и user_nicknames. При гонке
+    # определяем сработавший ключ строго по явному имени (без тихого фолбэка:
+    # нераспознанный ключ пробрасывается как 500, см. decisions/0034).
     try:
         session.flush()
     except IntegrityError as exc:
-        if not is_duplicate_entry_error(exc):
-            raise
-        return request_status.Status.error(
-            request_status.ErrorType.Conflict,
-            "Username or email is already taken",
-        )
+        dup_key = extract_duplicate_key_name(exc)
+        if dup_key in ("users.PRIMARY", "PRIMARY"):
+            return request_status.Status.error(
+                request_status.ErrorType.Conflict,
+                f"User with username {username} already exists",
+            )
+        if dup_key in ("users.uq_users_email", "uq_users_email"):
+            return request_status.Status.error(
+                request_status.ErrorType.Conflict,
+                f"User with email {email} already exists",
+            )
+        if dup_key in ("users.uq_users_nickname", "uq_users_nickname"):
+            return request_status.Status.error(
+                request_status.ErrorType.Conflict,
+                f"User with nickname {nickname} already exists",
+            )
+        raise
+
+    session.add(scheme.UserNickname(nickname=nickname, username=username))
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        if extract_duplicate_key_name(exc) in ("user_nicknames.PRIMARY", "PRIMARY"):
+            return request_status.Status.error(
+                request_status.ErrorType.Conflict,
+                f"User with nickname {nickname} already exists",
+            )
+        raise
     return request_status.Status.ok()
 
 
@@ -254,6 +290,35 @@ def get_username_by_email(session: Session, email: str) -> str | None:
     """
     row = session.query(scheme.User.username).where(scheme.User.email == email).first()
     return None if row is None else row[0]
+
+
+def get_username_by_nickname(session: Session, nickname: str) -> str | None:
+    """Возвращает username владельца `nickname` среди всех закреплённых текущих
+    и прошлых ников (включая мягко удалённые аккаунты, сравнение по MySQL
+    `utf8mb4_0900_ai_ci`).
+
+    Args:
+        session: сессия SQLAlchemy.
+        nickname: проверяемое отображаемое имя.
+
+    Returns:
+        username (str) владельца или `None`, если никнейм свободен.
+    """
+    row = (
+        session.query(scheme.UserNickname.username)
+        .where(scheme.UserNickname.nickname == nickname)
+        .first()
+    )
+    if row is not None:
+        return row[0]
+    # Страховка для пользователей, добавленных прямой вставкой в `users` без
+    # `add_user` (например, через фикстуру `user_row` в unit-тестах).
+    user_row_match = (
+        session.query(scheme.User.username)
+        .where(scheme.User.nickname == nickname)
+        .first()
+    )
+    return None if user_row_match is None else user_row_match[0]
 
 
 def authenticate(
@@ -454,7 +519,8 @@ def update_email(session: Session, username: str, email: str) -> request_status.
 def update_nickname(
     session: Session, username: str, nickname: str
 ) -> request_status.Status:
-    """Обновляет nickname пользователя и добавляет прежний nickname в name_history.
+    """Обновляет nickname пользователя с проверкой 7-дневного ограничения,
+    вечного закрепления ников и записью прежнего написания в name_history.
 
     Args:
         session: сессия SQLAlchemy.
@@ -463,21 +529,111 @@ def update_nickname(
 
     Returns:
         `Status`:
-            - OK — nickname успешно обновлен.
-            - NotFound — пользователь не найден.
+            - OK — nickname успешно обновлён (или не изменился).
+            - NotFound — пользователь не найден или удалён.
+            - TooManyRequests — действует 7-дневное ограничение частоты смены
+              (с полем `retry_after >= 1`). Откат транзакции делает API-метод.
+            - Conflict — nickname закреплён за другим пользователем (текущим,
+              прошлым или удалённым). Откат транзакции делает API-метод.
     """
     username = username.lower()
-    user = _get_active_user(session, username)
-    if user is None:
-        return request_status.not_found("user with username", username)
-    # Повторный PATCH с тем же nickname не смена: в истории только прошлые значения.
-    if user.nickname != nickname:
-        # При повторной смене на ранее использованный nickname запись уже есть.
-        add_if_missing(
-            session, scheme.UserNameHistory, username=username, old_name=user.nickname
+    # Один SELECT к users загружает строку и сразу проверяет эквивалентность
+    # нового и текущего ника по MySQL utf8mb4_0900_ai_ci (включая е/ё и регистр).
+    row = (
+        session.query(
+            scheme.User,
+            (scheme.User.nickname == nickname).label("is_same_ci"),
         )
-    user.nickname = nickname
-    session.flush()
+        .where(scheme.User.username == username, scheme.User.is_deleted.is_(False))
+        .first()
+    )
+    if row is None:
+        return request_status.not_found("user with username", username)
+    user_obj: scheme.User = row[0]
+    is_same_ci = bool(row[1])
+
+    # Повторный PATCH с точно таким же nickname — no-op: не пишем в историю и не
+    # трогаем 7-дневный таймер (см. decisions/0034-nickname-uniqueness-and-cooldown.md).
+    if user_obj.nickname == nickname:
+        return request_status.Status.ok()
+
+    # Смена только регистра/диакритики текущего ника не занимает новое имя,
+    # поэтому не блокируется 7-дневным таймером и не запускает его.
+    if is_same_ci:
+        add_if_missing(
+            session,
+            scheme.UserNameHistory,
+            username=username,
+            old_name=user_obj.nickname,
+        )
+        user_obj.nickname = nickname
+        session.flush()
+        return request_status.Status.ok()
+
+    # Приоритет 429 выше 409: если таймер активен, сразу сообщаем время ожидания,
+    # не заставляя пользователя перебирать свободные варианты впустую.
+    now_ms = round(time.time() * 1000)
+    available_at = user_obj.nickname_change_available_at
+    if available_at is not None and now_ms < available_at:
+        retry_after = (available_at - now_ms + 999) // 1000
+        return request_status.Status.error(
+            request_status.ErrorType.TooManyRequests,
+            "Nickname can only be changed once every 7 days",
+            retry_after=retry_after,
+        )
+
+    nickname_taken = request_status.Status.error(
+        request_status.ErrorType.Conflict,
+        f"User with nickname {nickname} already exists",
+    )
+    owner = (
+        session.query(scheme.UserNickname.username)
+        .where(scheme.UserNickname.nickname == nickname)
+        .scalar()
+    )
+    if owner is not None and owner.lower() != username:
+        return nickname_taken
+
+    old_nickname = user_obj.nickname
+    # При повторной смене на ранее использованный nickname запись в истории уже есть.
+    add_if_missing(
+        session, scheme.UserNameHistory, username=username, old_name=old_nickname
+    )
+    user_obj.nickname = nickname
+    user_obj.nickname_change_available_at = now_ms + config.nickname_change_cooldown_ms
+    # Обновляем users.nickname ДО вставки в user_nicknames: такой же порядок
+    # блокировок (users.uq_users_nickname -> user_nicknames.PRIMARY), как в
+    # add_user, исключает перекрёстный дедлок 1213 в гонке POST /users vs PATCH.
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        if extract_duplicate_key_name(exc) in (
+            "users.uq_users_nickname",
+            "uq_users_nickname",
+        ):
+            return nickname_taken
+        raise
+
+    if owner is None:
+        # Страховка для пользователей, добавленных прямой вставкой (user_row) без
+        # add_user: гарантируем закрепление прежнего ника до вставки нового.
+        add_if_missing(
+            session,
+            scheme.UserNickname,
+            nickname=old_nickname,
+            username=username,
+        )
+        session.add(scheme.UserNickname(nickname=nickname, username=username))
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            if extract_duplicate_key_name(exc) in (
+                "user_nicknames.PRIMARY",
+                "PRIMARY",
+            ):
+                return nickname_taken
+            raise
+
     return request_status.Status.ok()
 
 
@@ -968,6 +1124,10 @@ def get_scalar_fields(
     values: dict[str, object] = {
         name: row[idx] for idx, name in enumerate(selected, start=1)
     }
+    if "nickname_change_available_at" in values:
+        available_at = values["nickname_change_available_at"]
+        if isinstance(available_at, int) and available_at <= round(time.time() * 1000):
+            values["nickname_change_available_at"] = None
     return request_status.Status.ok(), values
 
 

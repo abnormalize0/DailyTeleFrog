@@ -7,7 +7,7 @@ scope: [backend]
 areas: [api, tests]
 files: [server/src/api/routes/, server/src/api/shared.py, server/src/backend.py, server/src/db/, server/src/db/rows.py, server/src/api/tests/test_transactions.py, server/src/conftest.py, server/src/tests/helpers.py, server/tests/routes/test_atomicity.py, server/tests/routes/test_concurrency.py, server/tests/conftest.py, server/Makefile]
 date: 2026-11-01
-updated: 2026-12-08
+updated: 2026-12-26
 superseded_by:
 supersedes:
 ---
@@ -41,7 +41,9 @@ supersedes:
 - Сервер работает на READ COMMITTED. Иначе запрос, дождавшийся блокировки, читал бы снимок из начала транзакции и не видел бы реакцию предыдущего запроса.
 
 > [!NOTE]
-> **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1) и [0026](0026-unified-reaction-tables.md):** функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). Реакции перенесены на единые таблицы `article_reactions` и `comment_reactions` с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` ([0026](0026-unified-reaction-tables.md)), что закрывает гонку параллельных `PUT /like` и `PUT /dislike` на уровне схемы БД.
+> **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1), [0026](0026-unified-reaction-tables.md) и [0034](0034-nickname-uniqueness-and-cooldown.md):**
+> - Функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). Реакции перенесены на единые таблицы `article_reactions` и `comment_reactions` с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` ([0026](0026-unified-reaction-tables.md)), что закрывает гонку параллельных `PUT /like` и `PUT /dislike` на уровне схемы БД.
+> - По [0034](0034-nickname-uniqueness-and-cooldown.md) (`#0172`) `user.add_user` и `user.update_nickname` определяют конфликтующее поле при гонке MySQL `1062 ER_DUP_ENTRY` строго по явным именам ограничений (`users.PRIMARY`, `uq_users_email`, `uq_users_nickname`, `user_nicknames.PRIMARY`) и возвращают точное сообщение `User with <field> <value> already exists` без запасного общего текста (нераспознанный ключ пробрасывается как `500`, fail-loud). `POST /users` теперь выполняет 2 записи (`users` → `user_nicknames`), а `PATCH /users/me` при смене на новый ник дополнительно пишет в `user_nicknames`; атомарность обеих операций проверена сбоем `fail_write("INSERT", "user_nicknames")` в `tests/routes/test_nickname_rules.py`.
 
 ### Результат проверки методов
 Просмотрены все методы в `src/api/routes/`. Каждый работает в одной транзакции, правило соблюдается.

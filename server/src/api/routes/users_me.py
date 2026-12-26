@@ -49,6 +49,7 @@ register_contract(
         auth="required",
         body_model=UsersMePatchRequest,
         success_status=204,
+        error_types=(ErrorType.Conflict, ErrorType.TooManyRequests),
     )
 )
 
@@ -80,7 +81,8 @@ def api_users_me_get() -> ResponseReturnValue:
           schemas.UsersMeGetQuery) — запрашиваемые поля, параметр повторяется:
           ?requested_data=nickname&requested_data=email. Допустимые значения:
           nickname, email, name_history, avatar, sub_tags, blocked_tags, sub_users,
-          blocked_users, description, creation_date, rating.
+          blocked_users, description, creation_date, rating,
+          nickname_change_available_at.
 
         Заголовок Authorization: Bearer <access_token> (обязательно) —
         определяет, чей профиль возвращается.
@@ -89,9 +91,11 @@ def api_users_me_get() -> ResponseReturnValue:
         200 и JSON с одним ключом на каждое поле из requested_data: nickname (str),
         email (str), name_history (list[str] — прежние nickname пользователя без
         повторов и порядка; текущий nickname здесь только если пользователь к нему
-        вернулся), avatar (str), sub_tags/blocked_tags (list[str]),
-        sub_users/blocked_users (list[str] — username'ы), description (str),
-        creation_date (int, мс с 1970 года), rating (int).
+        вернулся), avatar (str | None), sub_tags/blocked_tags (list[str]),
+        sub_users/blocked_users (list[str] — username'ы), description (str | None),
+        creation_date (int, мс с 1970 года), rating (int),
+        nickname_change_available_at (int | None — мс с 1970 года, когда снова
+        станет доступна смена nickname, либо null, если менять можно прямо сейчас).
 
     Ошибки:
         - 422 /errors/validation — если query-параметры нарушают схему
@@ -152,16 +156,26 @@ def api_users_me_patch() -> ResponseReturnValue:
         - 400 /errors/bad-request — если тело не является корректным JSON-объектом
           или отсутствует подходящий Content-Type.
         - 422 /errors/validation — если параметры тела запроса нарушают схему
-          schemas.UsersMePatchRequest.
+          schemas.UsersMePatchRequest (включая запрет крайних пробельных/невидимых
+          символов в nickname).
         - 401 /errors/invalid-token — если заголовок Authorization отсутствует,
           токен не найден или истёк.
+        - 409 /errors/conflict — если новый nickname закреплён за другим
+          пользователем (текущий или прошлый ник, в т.ч. удалённого аккаунта).
+        - 429 /errors/too-many-requests — если с прошлой смены nickname на другой
+          прошло меньше 7 дней (содержит заголовок Retry-After в секундах;
+          приоритет выше 409).
 
     Контракт:
-        Повторный запрос с прежним nickname не является ошибкой: PATCH описывает
-        нужное состояние, и оно уже достигнуто. Обрабатываются только переданные
-        в запросе поля, остальные остаются без изменений. Если nickname меняется,
-        прежний добавляется в name_history пользователя. Весь запрос применяется
-        атомарно: при ошибке ни одно изменение из этого запроса не сохраняется.
+        Повторный запрос с прежним nickname и смена только регистра/диакритики
+        текущего nickname не ограничиваются 7-дневным таймером и не запускают его.
+        Смена на другой nickname (включая возврат к своему прошлому) разрешена не
+        чаще 1 раза в 7 дней (первая смена после регистрации доступна сразу),
+        навсегда закрепляет новый nickname за пользователем и добавляет прежний в
+        name_history (см. decisions/0034-nickname-uniqueness-and-cooldown.md).
+        Обрабатываются только переданные в запросе поля, остальные остаются без
+        изменений. Весь запрос применяется атомарно: при ошибке ни одно изменение
+        из этого запроса не сохраняется.
     """
     payload, error = parse_body(UsersMePatchRequest)
     if error is not None:
@@ -217,10 +231,10 @@ def api_users_me_delete() -> ResponseReturnValue:
     Контракт:
         Удаление мягкое (см. decisions/0005-soft-delete.md): войти в аккаунт больше
         нельзя, все токены отозваны, подписки и блокировки других пользователей на него
-        сняты, username и email остаются занятыми. Статьи и комментарии аккаунта
-        остаются доступны, в author_preview вместо его данных отдаётся
-        is_deleted (True). Повторный вызов даст 401, потому что токен уже отозван:
-        идемпотентность DELETE здесь недостижима.
+        сняты, username, email и все использованные nickname остаются занятыми.
+        Статьи и комментарии аккаунта остаются доступны, в author_preview вместо
+        его данных отдаётся is_deleted (True). Повторный вызов даст 401, потому
+        что токен уже отозван: идемпотентность DELETE здесь недостижима.
     """
     payload, error = parse_body(UsersMeDeleteRequest)
     if error is not None:

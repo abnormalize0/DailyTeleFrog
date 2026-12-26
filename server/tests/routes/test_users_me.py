@@ -4,6 +4,7 @@
 """
 
 import requests
+from sqlalchemy import Engine, text
 
 from tests.helpers import (
     BAD_BODY_ERROR,
@@ -65,11 +66,11 @@ def test_users_me_get(add_user: AddUserFixture) -> None:
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
 
-def test_users_me_patch(add_user: AddUserFixture) -> None:
+def test_users_me_patch(add_user: AddUserFixture, db_engine: Engine) -> None:
     check_endpoint_structure(ENDPOINT, "patch")
     assert_preflight_allows(ENDPOINT, "PATCH")
 
-    _, _, user_name, _, access_token, _ = add_user()
+    username, _, user_name, _, access_token, _ = add_user()
     headers = auth_headers(access_token)
 
     # happy path
@@ -157,7 +158,29 @@ def test_users_me_patch(add_user: AddUserFixture) -> None:
     assert_error(answer, "validation", "Wrong request parameters structure")
     assert answer.json()["errors"] == [{"pointer": "/email", "detail": "unknown field"}]
 
-    # Проверка, что можно вернуться к прежнему nickname.
+    # Проверка, что возврат к прежнему nickname раньше чем через 7 дней
+    # отклоняется с 429, а после истечения 7-дневного таймера проходит.
+    answer = requests.patch(
+        LOCALHOST + ENDPOINT,
+        json={"nickname": user_name},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(
+        answer,
+        "too-many-requests",
+        "Nickname can only be changed once every 7 days",
+    )
+    assert int(answer.headers["Retry-After"]) >= 1
+
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE users SET nickname_change_available_at = 1 "
+                "WHERE username = :username"
+            ),
+            {"username": username},
+        )
     answer = requests.patch(
         LOCALHOST + ENDPOINT,
         json={"nickname": user_name},

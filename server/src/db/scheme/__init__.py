@@ -10,6 +10,7 @@
 from .base import Base
 from .user import User
 from .user_name_history import UserNameHistory
+from .user_nickname import UserNickname
 from .tag_relation import TagRelation
 from .user_relation import UserRelation
 from .article import Article
@@ -32,6 +33,7 @@ __all__ = [
     "TagRelation",
     "User",
     "UserNameHistory",
+    "UserNickname",
     "UserRelation",
 ]
 

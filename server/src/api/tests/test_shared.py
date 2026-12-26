@@ -1395,7 +1395,7 @@ def test_require_auth_lock_user_rejects_concurrent_revocation(
 def test_list_fields_max_items_limits() -> None:
     # Проверка, что maxItems для requested_data и tags отражён в JSON Schema.
     expected_limits = (
-        (schemas.UsersMeGetQuery, "requested_data", 11),
+        (schemas.UsersMeGetQuery, "requested_data", 12),
         (schemas.ArticlesDataGetQuery, "requested_data", 8),
         (schemas.CommentsDataGetQuery, "requested_data", 6),
         (schemas.ArticlesPostRequest, "tags", 30),
@@ -1407,7 +1407,7 @@ def test_list_fields_max_items_limits() -> None:
     # Проверка, что превышение max_items для requested_data отклоняется с 422,
     # а ровно max_items элементов принимается.
     query_cases = (
-        (schemas.UsersMeGetQuery, "rating", 11),
+        (schemas.UsersMeGetQuery, "rating", 12),
         (schemas.ArticlesDataGetQuery, "rating", 8),
         (schemas.CommentsDataGetQuery, "rating", 6),
     )

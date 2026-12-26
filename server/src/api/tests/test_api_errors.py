@@ -27,6 +27,7 @@ def test_error_type_table() -> None:
         ErrorType.Forbidden: ("forbidden", "Forbidden", 403),
         ErrorType.NotFound: ("not-found", "Resource not found", 404),
         ErrorType.Conflict: ("conflict", "Resource conflict", 409),
+        ErrorType.TooManyRequests: ("too-many-requests", "Too many requests", 429),
         ErrorType.ServiceUnavailable: (
             "service-unavailable",
             "Service unavailable",

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, get_args
 
-from pydantic import BeforeValidator, Field
+from pydantic import AfterValidator, BeforeValidator, Field
 
 from .base import (
     AUTH_FIELD_MAX_LENGTH,
@@ -24,6 +24,7 @@ from .base import (
     ApiResponseModel,
     StrictBodyModel,
     StrictQueryModel,
+    make_no_edge_whitespace_validator,
     make_not_blank_validator,
 )
 
@@ -39,6 +40,7 @@ UserDataField = Literal[
     "description",
     "creation_date",
     "rating",
+    "nickname_change_available_at",
 ]
 
 USER_DATA_FIELDS: tuple[str, ...] = get_args(UserDataField)
@@ -48,9 +50,10 @@ _NicknameStr = Annotated[
     Field(
         max_length=NICKNAME_MAX_LENGTH,
         pattern=NO_CONTROL_CHARS_PATTERN,
-        json_schema_extra={"x-not-blank": True},
+        json_schema_extra={"x-not-blank": True, "x-no-edge-whitespace": True},
     ),
     BeforeValidator(make_not_blank_validator(max_length=NICKNAME_MAX_LENGTH)),
+    AfterValidator(make_no_edge_whitespace_validator()),
 ]
 _AvatarStr = Annotated[
     str,
@@ -119,6 +122,9 @@ class UserMeDataResponse(ApiResponseModel):
     )
     creation_date: int | None = None
     rating: int | None = None
+    nickname_change_available_at: int | None = Field(
+        default=None, json_schema_extra={"nullable_response": True}
+    )
 
 
 class UsersMePatchRequest(StrictBodyModel):

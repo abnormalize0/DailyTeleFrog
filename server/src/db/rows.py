@@ -4,6 +4,8 @@
 повторная вставка означает, что нужное состояние уже достигнуто.
 """
 
+import re
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,9 @@ from . import scheme
 
 # Код ошибки MySQL ER_DUP_ENTRY (нарушение PRIMARY KEY / UNIQUE).
 MYSQL_ER_DUP_ENTRY = 1062
+# Заякорено в конце строки: пользовательское значение (например nickname),
+# содержащее подстроку "for key '", не может подменить имя сработавшего ключа.
+_DUPLICATE_KEY_RE = re.compile(r"for key '([^']+)'$")
 
 
 def is_duplicate_entry_error(exc: IntegrityError) -> bool:
@@ -31,6 +36,30 @@ def is_duplicate_entry_error(exc: IntegrityError) -> bool:
         return False
     code: object = orig.args[0]
     return isinstance(code, int) and code == MYSQL_ER_DUP_ENTRY
+
+
+def extract_duplicate_key_name(exc: IntegrityError) -> str | None:
+    """Извлекает имя ключа/ограничения MySQL из ошибки 1062 (`ER_DUP_ENTRY`).
+
+    Используется при гонках уникальных ключей (см.
+    decisions/0034-nickname-uniqueness-and-cooldown.md), чтобы вернуть клиенту
+    точное конфликтующее поле без тихого запасного текста.
+
+    Args:
+        exc: перехваченное исключение SQLAlchemy IntegrityError.
+
+    Returns:
+        Имя ключа из хвоста сообщения MySQL (например `'users.uq_users_email'`,
+        `'users.PRIMARY'`, `'user_nicknames.PRIMARY'`) или `None`, если ошибка не
+        1062 либо формат сообщения не распознан.
+    """
+    if not is_duplicate_entry_error(exc):
+        return None
+    orig = exc.orig
+    if orig is None or len(orig.args) < 2 or not isinstance(orig.args[1], str):
+        return None
+    match = _DUPLICATE_KEY_RE.search(orig.args[1])
+    return None if match is None else match.group(1)
 
 
 def add_if_missing(session: Session, model: type, **columns: str | int) -> None:

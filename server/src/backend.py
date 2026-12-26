@@ -616,7 +616,7 @@ def get_user_data(
         username: чей профиль запрашивается.
         requested_data: список запрашиваемых полей (avatar, name_history,
             sub_tags, blocked_tags, sub_users, blocked_users, nickname, email,
-            description, creation_date, rating).
+            description, creation_date, rating, nickname_change_available_at).
 
     Returns:
         Кортеж (`Status`, dict):
@@ -665,6 +665,10 @@ def get_user_data(
         "creation_date": lambda: (
             request_status.Status.ok(),
             scalar_values["creation_date"],
+        ),
+        "nickname_change_available_at": lambda: (
+            request_status.Status.ok(),
+            scalar_values["nickname_change_available_at"],
         ),
         "rating": lambda: user.get_rating(session, username, check_exists=False),
     }

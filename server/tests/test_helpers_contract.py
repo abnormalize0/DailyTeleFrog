@@ -94,9 +94,11 @@ def test_helpers_extract_no_edge_whitespace_only_where_declared() -> None:
         assert "no_edge_whitespace" not in get_fields[other_field]
         assert "item_no_edge_whitespace" not in get_fields[other_field]
 
-    # Обычные строковые поля в других операциях не получают ограничение.
+    # nickname в POST /users объявляет x-no-edge-whitespace (ADR 0034),
+    # остальные строковые поля — без этого расширения.
     user_fields = _extract_fields_from_spec(spec, "/users", "post")
-    for field_name in ("username", "nickname", "email", "description"):
+    assert user_fields["nickname"].get("no_edge_whitespace") is True
+    for field_name in ("username", "email", "description"):
         assert "no_edge_whitespace" not in user_fields[field_name]
 
 
@@ -156,7 +158,14 @@ def test_helpers_build_exact_edge_whitespace_scenarios_from_openapi() -> None:
         assert helpers._edge_whitespace_scenarios(get_fields[other_field]) == ([], [])
 
     user_fields = _extract_fields_from_spec(spec, "/users", "post")
-    for field_name in ("username", "nickname", "email", "description"):
+    assert helpers._edge_whitespace_scenarios(user_fields["nickname"]) == (
+        [
+            (" tag", "/nickname", "must not have leading or trailing whitespace"),
+            ("tag ", "/nickname", "must not have leading or trailing whitespace"),
+        ],
+        ["tag name"],
+    )
+    for field_name in ("username", "email", "description"):
         assert helpers._edge_whitespace_scenarios(user_fields[field_name]) == ([], [])
 
 

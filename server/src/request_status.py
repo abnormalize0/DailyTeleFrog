@@ -27,6 +27,9 @@ class ErrorType(enum.Enum):
     Forbidden = enum.auto()
     NotFound = enum.auto()
     Conflict = enum.auto()
+    # Превышение доменного лимита частоты (например, 7-дневный интервал смены
+    # nickname, см. decisions/0034-nickname-uniqueness-and-cooldown.md): 429.
+    TooManyRequests = enum.auto()
     ServiceUnavailable = enum.auto()
     UnexpectedError = enum.auto()
 
@@ -78,6 +81,7 @@ def _validate_error_status(
     error_type: ErrorType | None,
     msg: str | None,
     errors: object,
+    retry_after: object,
 ) -> None:
     """Проверяет инварианты полей для статуса `StatusType.ERROR`.
 
@@ -85,6 +89,8 @@ def _validate_error_status(
         error_type: вид ошибки.
         msg: текст описания ошибки.
         errors: список ошибок полей (только для `InvalidParameters`).
+        retry_after: число секунд до повторной попытки (только для
+            `TooManyRequests`, строго положительный `int`).
 
     Returns:
         None
@@ -99,6 +105,13 @@ def _validate_error_status(
         _validate_invalid_parameters_errors(errors)
     elif errors is not None:
         raise ValueError("errors is only allowed for InvalidParameters")
+    if retry_after is not None:
+        if error_type != ErrorType.TooManyRequests:
+            raise ValueError("retry_after is only allowed for TooManyRequests")
+        if type(retry_after) is not int:
+            raise TypeError("retry_after must be an int")
+        if retry_after < 1:
+            raise ValueError("retry_after must be >= 1")
 
 
 class Status:
@@ -108,6 +121,7 @@ class Status:
         error_type: ErrorType | None = None,
         msg: str | None = None,
         errors: list[dict[str, str]] | None = None,
+        retry_after: int | None = None,
     ) -> None:
         """Инициализирует объект статуса операции и проверяет его инварианты.
 
@@ -120,6 +134,8 @@ class Status:
             errors: непустой список неверных полей вида {"pointer", "detail"},
                 обязателен для `InvalidParameters` и запрещён (`None`) для
                 остальных видов ошибок (см. decisions/0011).
+            retry_after: опциональное число секунд (`>= 1`) для заголовка
+                `Retry-After`, допустимо только для `ErrorType.TooManyRequests`.
 
         Returns:
             None
@@ -127,15 +143,23 @@ class Status:
         if not isinstance(status_type, StatusType):
             raise TypeError("status_type must be a StatusType")
         if status_type == StatusType.OK:
-            if error_type is not None or msg is not None or errors is not None:
-                raise ValueError("OK status must not have error_type, msg, or errors")
+            if (
+                error_type is not None
+                or msg is not None
+                or errors is not None
+                or retry_after is not None
+            ):
+                raise ValueError(
+                    "OK status must not have error_type, msg, errors, or retry_after"
+                )
         else:
-            _validate_error_status(error_type, msg, errors)
+            _validate_error_status(error_type, msg, errors, retry_after)
 
         self._status_type = status_type
         self._error_type = error_type
         self._msg = msg
         self._errors = errors
+        self._retry_after = retry_after
 
     @classmethod
     def ok(cls) -> "Status":
@@ -155,6 +179,7 @@ class Status:
         error_type: ErrorType,
         msg: str,
         errors: list[dict[str, str]] | None = None,
+        retry_after: int | None = None,
     ) -> "Status":
         """Создаёт статус ошибки с обязательными типом и сообщением.
 
@@ -164,11 +189,19 @@ class Status:
             errors: непустой список неверных полей вида {"pointer", "detail"};
                 обязателен для `InvalidParameters` и запрещён (`None`) для
                 остальных видов ошибок.
+            retry_after: опциональное число секунд (`>= 1`) для заголовка
+                `Retry-After`, допустимо только для `ErrorType.TooManyRequests`.
 
         Returns:
             `Status` с типом `StatusType.ERROR`.
         """
-        return cls(StatusType.ERROR, error_type=error_type, msg=msg, errors=errors)
+        return cls(
+            StatusType.ERROR,
+            error_type=error_type,
+            msg=msg,
+            errors=errors,
+            retry_after=retry_after,
+        )
 
     @property
     def is_error(self) -> bool:
@@ -217,6 +250,18 @@ class Status:
             Список словарей ошибок полей, если передан, иначе `None`.
         """
         return self._errors
+
+    @property
+    def retry_after(self) -> int | None:
+        """Возвращает число секунд до повторной попытки (`Retry-After`) или `None`.
+
+        Args:
+            None
+
+        Returns:
+            Целое число секунд (`>= 1`) для `TooManyRequests`, иначе `None`.
+        """
+        return self._retry_after
 
 
 def not_found(entity: str, id_value: int | str) -> Status:

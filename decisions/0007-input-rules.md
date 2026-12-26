@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-22
+updated: 2026-12-26
 superseded_by:
 supersedes:
 ---
@@ -26,7 +26,7 @@ supersedes:
 | Поле | Правило |
 |---|---|
 | `username` | 3–32 символа, строчные латинские буквы, цифры, `_` и `-` |
-| `nickname` | до 32 символов, хотя бы один видимый символ, без управляющих символов |
+| `nickname` | до 32 символов, хотя бы один видимый символ, без управляющих символов, без ведущих и хвостовых пробельных/невидимых символов (`x-no-edge-whitespace`, см. [0034](0034-nickname-uniqueness-and-cooldown.md); внутренние пробелы разрешены) |
 | `email` | до 255 символов, вид `имя@домен.зона`, без пробелов и управляющих символов |
 | `avatar` | до 4096 символов, без управляющих символов (пустая строка `""` допустима для сброса) |
 | `description` | до 256 символов (многострочный: `\n`, `\r`, `\t` разрешены; пустая строка `""` допустима) |

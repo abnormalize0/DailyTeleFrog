@@ -226,7 +226,7 @@ def _build_error_responses(contract: RouteContract) -> dict[str, dict[str, objec
             else "#/components/schemas/ProblemDetails"
         )
         titles = _format_error_titles(types)
-        responses[str(http_code)] = {
+        response_obj: dict[str, object] = {
             "description": titles,
             "content": {
                 "application/problem+json": {
@@ -234,6 +234,14 @@ def _build_error_responses(contract: RouteContract) -> dict[str, dict[str, objec
                 }
             },
         }
+        if http_code == 429:
+            response_obj["headers"] = {
+                "Retry-After": {
+                    "description": "Seconds until the action can be retried",
+                    "schema": {"type": "integer", "minimum": 1},
+                }
+            }
+        responses[str(http_code)] = response_obj
     if contract.body_model is not None:
         responses["413"] = {
             "description": "Request Entity Too Large",

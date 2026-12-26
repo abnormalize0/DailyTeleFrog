@@ -60,6 +60,7 @@ ERROR_CODES = {
     "forbidden": 403,
     "not-found": 404,
     "conflict": 409,
+    "too-many-requests": 429,
     "internal-error": 500,
     "service-unavailable": 503,
 }

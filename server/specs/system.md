@@ -1,7 +1,7 @@
 # Домен `system`: инфраструктура API, контракты ошибок, валидация и транзакционные инварианты
 
 Каноническая спецификация системного слоя бэкенда DailyTeleFrog (`as-is`).
-Машиночитаемые схемы запросов и ответов находятся в [server/openapi.json](../openapi.json); архитектурные обоснования — в [decisions/0004-rest-api.md](../decisions/0004-rest-api.md), [0007](../decisions/0007-input-rules.md), [0009](../decisions/0009-api-atomicity.md), [0011](../decisions/0011-validation-422-and-pointer-detail.md), [0025](../decisions/0025-native-pydantic-and-drop-options-schema.md), [0027](../decisions/0027-reproducible-env-db-bootstrap-and-healthcheck.md), [0030](../decisions/0030-redact-error-response-logs.md), [0031](../decisions/0031-list-item-json-pointer-index.md), [0032](../decisions/0032-content-limits-blocks-and-server-preview.md) и [ARCH_INVARIANTS.md](../ARCH_INVARIANTS.md).
+Машиночитаемые схемы запросов и ответов находятся в [server/openapi.json](../openapi.json); архитектурные обоснования — в [decisions/0004-rest-api.md](../decisions/0004-rest-api.md), [0007](../decisions/0007-input-rules.md), [0009](../decisions/0009-api-atomicity.md), [0011](../decisions/0011-validation-422-and-pointer-detail.md), [0025](../decisions/0025-native-pydantic-and-drop-options-schema.md), [0027](../decisions/0027-reproducible-env-db-bootstrap-and-healthcheck.md), [0030](../decisions/0030-redact-error-response-logs.md), [0031](../decisions/0031-list-item-json-pointer-index.md), [0032](../decisions/0032-content-limits-blocks-and-server-preview.md), [0034](../decisions/0034-nickname-uniqueness-and-cooldown.md) и [ARCH_INVARIANTS.md](../ARCH_INVARIANTS.md).
 
 ## Покрытие HTTP-операций (`meta`)
 
@@ -56,8 +56,9 @@
 | неверный логин или пароль при входе | 401 | `/errors/invalid-credentials` | `Invalid credentials` | нет |
 | запрещённое действие или неверный текущий пароль | 403 | `/errors/forbidden` | `Forbidden` | нет |
 | сущность из URL не найдена или скрыта удалением | 404 | `/errors/not-found` | `Resource not found` | нет |
-| конфликт уникальности (`username` / `email`) | 409 | `/errors/conflict` | `Resource conflict` | нет |
+| конфликт уникальности (`username` / `email` / `nickname`) | 409 | `/errors/conflict` | `Resource conflict` | нет |
 | семантическая ошибка валидации параметров/значений | 422 | `/errors/validation` | `Invalid request parameters` | да (непустой `[{"pointer", "detail"}]`) |
+| превышение доменного лимита частоты (опциональный заголовок `Retry-After` с целым `>= 1`, обязателен для `REQ-USR-012`) | 429 | `/errors/too-many-requests` | `Too many requests` | нет |
 | недоступность БД на `GET /health` | 503 | `/errors/service-unavailable` | `Service unavailable` | нет |
 | необработанное внутреннее исключение | 500 | `/errors/internal-error` | `Internal server error` | нет |
 | HTTP-ошибка уровня маршрутизации/транспорта (`404`, `405`, `413` и др.) | код HTTP-ошибки | `about:blank` | стандартное имя статуса | нет |
@@ -138,6 +139,6 @@
 ### REQ-SYS-009. Правила сравнения строк в MySQL (`utf8mb4_0900_ai_ci` и `utf8mb4_0900_bin`)
 
 - **GIVEN** таблицы MySQL 8 используют collation по умолчанию `utf8mb4_0900_ai_ci` (регистро- и диакритико-независимое сравнение, правило `NO PAD`)
-- **WHEN** сервер проверяет уникальность или ищет идентификаторы (`username`, `email`, теги, история имён)
-- **THEN** равенство и уникальность определяются на стороне MySQL: варианты, различающиеся регистром или диакритикой (`Bob`/`bob`, `Игра`/`игра`, `е`/`ё`), считаются равными, а строки с крайними пробелами считаются разными (`NO PAD`, поэтому для тегов крайние пробельные/невидимые символы запрещены на входе API)
+- **WHEN** сервер проверяет уникальность или ищет идентификаторы (`username`, `email`, `nickname`, теги, история имён)
+- **THEN** равенство и уникальность определяются на стороне MySQL: варианты, различающиеся регистром или диакритикой (`Bob`/`bob`, `Игра`/`игра`, `е`/`ё`), считаются равными, а строки с крайними пробелами считаются разными (`NO PAD`, поэтому для тегов и `nickname` крайние пробельные/невидимые символы запрещены на входе API)
 - **AND** служебные enum-колонки типов реакций (`'like'`, `'dislike'`) и типов связей (`'subscription'`, `'blacklist'`) используют бинарную collation `utf8mb4_0900_bin` и `CHECK`-ограничение в MySQL, отклоняющее неканонический регистр, диакритику и хвостовые пробелы (см. [0021](../decisions/0021-unified-subscription-blacklist-tables.md), [0026](../decisions/0026-unified-reaction-tables.md))

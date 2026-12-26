@@ -123,20 +123,25 @@ def test_delete_is_soft_and_keeps_names_taken(
 
 
 @pytest.mark.parametrize(
-    "username, email",
-    [("frog", "other@test.test"), ("other", "frog@test.test")],
+    "username, email, expected_detail",
+    [
+        ("frog", "other@test.test", "User with username frog already exists"),
+        ("other", "frog@test.test", "User with email frog@test.test already exists"),
+    ],
 )
 def test_add_user_lost_race(
-    session: Session, commit_rows: CommitRows, username: str, email: str
+    session: Session,
+    commit_rows: CommitRows,
+    username: str,
+    email: str,
+    expected_detail: str,
 ) -> None:
     open_snapshot(session)
     commit_rows(user_row("frog"))
 
     status = user.add_user(session, username, "n", "p", email)
 
-    assert_error_status(
-        status, ErrorType.Conflict, "Username or email is already taken"
-    )
+    assert_error_status(status, ErrorType.Conflict, expected_detail)
 
 
 def test_update_email_lost_race(session: Session, commit_rows: CommitRows) -> None:
@@ -176,9 +181,15 @@ def test_update_nickname_history(
 ) -> None:
     add_user("frog")
 
-    # Смена, повтор того же значения, возврат к старому и вторая смена: возврат
-    # упал бы на первичном ключе истории без проверки на существующую запись.
+    # Смена, повтор того же значения, возврат к старому (после истечения 7 дней)
+    # и вторая смена: возврат упал бы на первичном ключе истории без проверки на
+    # существующую запись.
+    frog = session.get(scheme.User, "frog")
+    assert frog is not None
     for nickname in ["second", "second", "frog_nickname", "second"]:
+        if nickname != "second" or frog.nickname != "second":
+            frog.nickname_change_available_at = None
+            session.flush()
         assert not user.update_nickname(session, "frog", nickname).is_error
 
     _, history = user.get_name_history(session, "frog")
