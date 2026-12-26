@@ -4,14 +4,16 @@
 
 ## Обязательный цикл разработки
 
-Стандарт постановки, выбора следующей задачи и доказательств — [changes/README.md](changes/README.md). Для запроса «следующая задача» используй порядок [ROADMAP](changes/ROADMAP.md). Текущее поведение бэкенда фиксируется в [specs/README.md](specs/README.md) (процесс — в [decisions/0033-spec-driven-workflow.md](decisions/0033-spec-driven-workflow.md)). Перед реализацией проверь готовность постановки, зависимости, актуальность проблемы и аналогичные пути по этому стандарту.
+Стандарт постановки, выбора следующей задачи и доказательств — [changes/README.md](changes/README.md). Для запроса «следующая задача» используй порядок [ROADMAP](changes/ROADMAP.md). Текущее поведение бэкенда фиксируется в [specs/README.md](specs/README.md) (процесс — в [decisions/0033-spec-driven-workflow.md](decisions/0033-spec-driven-workflow.md)). Сквозной цикл разбит на два slash-скилла Antigravity: планирование — [`/plan-change`](.agents/skills/plan-change/SKILL.md), исполнение и закрытие — [`/run-change`](.agents/skills/run-change/SKILL.md).
 
 1. **Отдельная ветка на каждую задачу:**
    - Перед началом работы над задачей из `changes/` создавай от `main` ветку `change-<номер>-<короткое-имя>` (по имени папки в `changes/`), если она ещё не создана. Коммиты, PR и мержи делает пользователь.
-2. **Закрытие открытых вопросов до начала работы:**
-   - Если в `proposal.md` задачи (`changes/NNNN-slug/`) есть незакрытые вопросы, не начинай решение до получения полных и однозначных ответов от пользователя.
-3. **Новая фича и `spec_required: true` — сначала grill, потом спека и план работы:**
-   - Не пиши код новой фичи (и любой задачи с `spec_required: true`) сразу: проведи короткий **grill** (контракт API, крайние случаи, ошибки, схема БД, права доступа), затем подготовь дельту спецификации `spec.md` (и при необходимости `design.md` / `tasks.md`) и дождись подтверждения (после утверждения спеки **только пользователь** запускает `make approve-spec CHANGE=<slug>` и коммитит `approved.sha256`). Для задач с `spec_required: false` и мелких однозначных правок документации/форматирования/точечного рефакторинга не требуется.
+2. **Планирование, открытые вопросы и `grill` (`/plan-change`):**
+   - Единый источник правил планирования — [plan-change](.agents/skills/plan-change/SKILL.md): триаж `spec_required`, закрытие открытых вопросов до начала работы (без предположений), подача развилок (сначала рекомендуемый вариант + цена альтернатив) и `grill`.
+   - Планировщик меняет только `changes/<slug>/` (и `ROADMAP.md` при создании задачи) и не трогает `src/`/`tests/`.
+3. **Спецификация, `Spec Reviewer` и Human Gate (при `spec_required: true`):**
+   - После `grill` подготовь дельту `spec.md` (и при необходимости `design.md` / `tasks.md`) и прогони независимого read-only `Spec Reviewer` (`TypeName: "research"`, `Model: "pro"`) с валидацией JSON-вердикта через `make check-review` (`quality/review_gate.py`; 1 прогон при `APPROVE`, максимум 1 перепроверка при `REJECT`, итого ≤ 2 прогона).
+   - Только после `APPROVE` передай спеку пользователю на Human Gate: **только пользователь** запускает `make approve-spec CHANGE=<slug>` и коммитит `approved.sha256`. Если в ходе реализации найден дефект утверждённой спеки — остановись и эскалируй пользователю (возврат к `/plan-change`), не обходи `approved.sha256`. Для задач с `spec_required: false` и мелких однозначных правок документации/форматирования/точечного рефакторинга `spec.md` и Human Gate не требуются.
 4. **TDD с доказательством Red-фазы (для багов и нетривиальной бизнес-логики):**
    - При исправлении багов и реализации нетривиальной бизнес-логики до изменения кода в `src/` напиши тест, убедись, что он падает на ожидаемом `assert` / статусе ответа (не `SyntaxError`/`ImportError`), сохрани компактную выжимку (имя теста + 3–10 финальных строк падения, без полного трейсбека) и только потом правь `src/`.
    - Для простых CRUD-ручек, конфигов, инфраструктуры и документации достаточно написать/обновить тесты и убедиться, что всё зелёное.
@@ -31,15 +33,34 @@
    - При удалении/переименовании символов, флагов или смене механизма выполни `grep` по старому имени/механизму в `decisions/`, `specs/`, `.agents/skills/`, `docs/`, `Makefile` и комментариях в `src/`/`tests/` (в пределах разрешённых путей) и отметь выполненные чекбоксы `- [ ]` в напрямую затронутых ADR.
 9. **Детерминированный Quality Gate и независимое ревью:**
    - Для задачи с критериями AC сопоставь каждый с тестом или иной воспроизводимой проверкой, включая аналогичные пути. Передай ревьюеру исходные критерии и согласованные уточнения без выводов исполнителя.
-   - После форматирования (`black`) запусти `make verify`, затем полный `make test` (unit + e2e).
-   - После их прохождения выполни скилл `dailytelefrog-self-review` (независимый read-only `pro`-субагент с чистого контекста, не более 1 прогона).
-   - **Журнал замечаний:** каждую найденную ревьюером проблему (при любом вердикте) дописывай в [docs/REJECT_LOG.md](docs/REJECT_LOG.md) по его формату.
+   - Заверши все правки в `server/` (включая отметки в `tasks.md`), прогони `black`, `make verify` и полный `make test` (unit + e2e).
+   - После их прохождения выполни [dailytelefrog-self-review](.agents/skills/dailytelefrog-self-review/SKILL.md) (независимый read-only `pro`-субагент с чистого контекста + валидация JSON-вердикта через `make check-review` на файле вне `server/` без правок в `server/` между снятием `target_fingerprint` и `make check-review`): при `APPROVE` — строго 1 прогон, при `REJECT` — максимум 1 перепроверка исправлений (итого ≤ 2 прогона; при повторном `REJECT` — остановка и эскалация пользователю).
+   - **Журнал замечаний:** строго после прохождения `make check-review` каждую найденную ревьюером проблему (при любом вердикте) дописывай в [docs/REJECT_LOG.md](docs/REJECT_LOG.md) по его формату.
    - **Пропуск ревьюера:** разрешено пропускать `dailytelefrog-self-review` для чисто документационных правок, а также для мелких локальных правок (<= 100 изменённых строк в 1–3 файлах без изменения схемы БД, Auth или API-контракта).
-10. **Закрытие задачи, синк `specs/` и удаление папки (строго ПОСЛЕ `APPROVE` или разрешённого пропуска ревью):**
+10. **Закрытие задачи, синк `specs/` и удаление папки (строго ПОСЛЕ `APPROVE` + `make check-review` или разрешённого пропуска ревью):**
     - Закрывай задачу только при подтверждении каждого обязательного AC. Не ослабляй постановку без согласования.
-    - Перенеси изменения поведения в целевой `specs/{domain}.md` (и при необходимости в напрямую затронутый ADR в `decisions/`).
-    - Удали папку задачи `changes/NNNN-slug/` в рабочем дереве (без создания коммита — коммиты и мержи делает пользователь; при наличии задачи в `changes/ROADMAP.md` удали её строку из таблицы, а если в категории не осталось задач — замени таблицу на `*Открытых задач нет.*`).
+    - Запиши замечания ревьюера (если были) в [docs/REJECT_LOG.md](docs/REJECT_LOG.md), перенеси изменения поведения в целевой `specs/{domain}.md` (и при необходимости в напрямую затронутый ADR в `decisions/`).
+    - Удали папку задачи `changes/NNNN-slug/` в рабочем дереве (без создания коммита — коммиты и мержи делает пользователь; при наличии задачи в `changes/ROADMAP.md` удали её строку из таблицы, а если в категории не осталось задач — замени таблицу на `*Открытых задач нет.*`) и выполни короткий финальный `make verify` (без повторного ревьюера и `make test`).
     - Таблица доказательств AC и проверенные аналогичные места (по [образцу](changes/README.md#подтверждение-и-закрытие)) выводятся **только в финальном отчёте в чате** (для приёмки пользователем), а не в сообщении коммита.
+
+## Матрица выбора моделей
+
+Выбор модели по этапам цикла задаётся модель-независимым классом (в `proposal.md` фиксируется `recommended_model` для фазы реализации):
+
+| Этап цикла | Класс модели | Примечание |
+|---|---|---|
+| 1. Планирование (`/plan-change`: `grill`, `spec.md`, `design.md`) | `strong_reasoning` | Архитектурные развилки, контракты, инварианты |
+| 2. Spec Review (`Spec Reviewer`, read-only) | `strong_reasoning` | Субагент `TypeName: "research"`, `Model: "pro"` |
+| 3. Лёгкая реализация (`spec_required: false`, доки/мелкие фиксы) | `fast` | Или `coding_standard` для нетривиального рефакторинга |
+| 4. Реализация со спекой (`/run-change`, `spec_required: true`) | `coding_standard` | Для сложной БД/конкурентности/Auth — `strong_reasoning` (по `recommended_model`) |
+| 5. Diff Review (`Pragmatic Diff Reviewer`, read-only) | `strong_reasoning` | Субагент `TypeName: "research"`, `Model: "pro"` |
+| 6. Синк `specs/` и документации | `fast` | Перенос утверждённой дельты, `ROADMAP.md`, `docs/` |
+| 7. Baseline Audit (полный и регрессионный аудит) | `strong_reasoning` | По [docs/audit-methodology.md](docs/audit-methodology.md) |
+
+**Текущий маппинг на модели Antigravity** (и `recommended_model` в `proposal.md`):
+- `strong_reasoning` → старшая reasoning-модель (`pro`: Gemini Pro / Claude Opus; `recommended_model: pro`).
+- `coding_standard` → стандартная coding-модель (`sonnet`: Claude Sonnet / Gemini Pro; `recommended_model: sonnet`).
+- `fast` → быстрая модель (`flash`: Gemini Flash; `recommended_model: flash`).
 
 **Общие решения (`decisions/`):** журнал решений вынесен в `../decisions` (симлинк `server/decisions`). Учитывай `scope` (`backend` / `product`) и сверяйся с `decisions/0019-accepted-risks-and-open-backlog.md`.
 
@@ -61,9 +82,11 @@
 Стек: Flask, SQLAlchemy + MySQL, pytest, `black`, `ruff`, `mypy --strict`, `import-linter`, `vulture`. Подробная шпаргалка по `venv`, `start.py` и Docker — в [docs/dev-commands.md](docs/dev-commands.md).
 
 ```bash
-make verify      # guard, quality/tests + test_openapi.py + test_cors.py, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
-make test        # полный прогон unit + e2e в Docker (логи сохраняются в test_logs/)
-make test-unit   # только unit-тесты в Docker
+make verify                           # guard, quality/tests + test_openapi.py + test_cors.py, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
+make test                             # полный прогон unit + e2e в Docker (логи сохраняются в test_logs/)
+make test-unit                        # только unit-тесты в Docker
+make approve-spec CHANGE=<slug>       # фиксация approved.sha256 (только пользователь)
+make check-review FILE=<path>         # fail-closed проверка JSON-вердикта ревьюера (+ CHANGE=<slug>)
 ```
 
 - **Форматирование:** после каждой задачи прогонять `python -m black src tests start.py quality deployment/scoped_env.py`.
