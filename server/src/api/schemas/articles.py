@@ -26,6 +26,7 @@ from ...db.article_feed import (
     PopularPeriod,
     decode_cursor,
 )
+from ...db.comment import DEFAULT_COMMENT_SORT, CommentSort
 from ...db.scheme.base import INT32_MAX, INT64_MAX, INT64_MIN
 from .base import (
     ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
@@ -467,6 +468,12 @@ class ArticleFullPayload(ApiResponseModel):
     is_liked: bool
     is_disliked: bool
     tags: list[str]
+
+
+class ArticlesItemGetQuery(StrictQueryModel):
+    """Query-параметры GET /articles/{id}."""
+
+    comments_sort: CommentSort = Field(default=DEFAULT_COMMENT_SORT)
 
 
 class ArticleItemResponse(ApiResponseModel):

@@ -21,7 +21,6 @@
 
 | ID | Задача | Приоритет | Спека | Старт | Клиент | Зависимости |
 |---|---|---|---|---|---|---|
-| [0174](0174-comment-rating-sorting/proposal.md) | Добавить сортировку комментариев по рейтингу в `GET /articles/{id}` | P1 | `true` | `grill` | `breaking` | — |
 | [0175](0175-email-verification/proposal.md) | Добавить подтверждение email при регистрации и смене адреса | P1 | `true` | `grill` | `breaking` | — |
 | [0176](0176-account-restoration/proposal.md) | Добавить восстановление мягко удалённого аккаунта | P2 | `true` | `grill` | `new` | — |
 | [0177](0177-admin-and-owner-roles/proposal.md) | Добавить роли администратора и владельца сайта | P2 | `true` | `grill` | `new` | — |

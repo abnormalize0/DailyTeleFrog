@@ -5,6 +5,7 @@
 
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
+from typing import Literal
 from . import scheme, user
 from .scheme.base import ReactionType
 import time
@@ -342,6 +343,12 @@ def remove_dislike(
 
 _CommentRow = Row[str, int, int | None, str, bool, int]
 
+# Поддерживаемые режимы сортировки дерева комментариев в `GET /articles/{id}`
+# (см. decisions/0016-comments-inline-and-author-bans.md и REQ-CMT-004).
+CommentSort = Literal["rating", "newest"]
+DEFAULT_COMMENT_SORT: CommentSort = "rating"
+_VALID_COMMENT_SORTS: frozenset[str] = frozenset({"rating", "newest"})
+
 
 def answers(
     id: int | None,
@@ -351,15 +358,31 @@ def answers(
     liked_ids: AbstractSet[int] | None = None,
     disliked_ids: AbstractSet[int] | None = None,
     authors_by_username: Mapping[str, dict[str, object]] | None = None,
+    sort_mode: CommentSort = DEFAULT_COMMENT_SORT,
 ) -> list[dict[str, object]]:
-    """Итеративно за O(N) строит дерево ответов на id (при любом порядке строк).
+    """Итеративно за O(N log N) строит и сортирует дерево ответов на id
+    (при любом порядке входных строк).
 
     Неудалённый узел включает превью автора (`author_preview`), текст, дату
     создания, счётчики реакций и флаги реакций вызывающего. Удалённый узел
     отдаётся только заглушкой без этих полей (см. decisions/0005-soft-delete.md).
 
+    Правила сортировки едины для каждого уровня дерева (корней и всех вложенных
+    `answers`, включая детей удалённых заглушек):
+    - `"rating"` (по умолчанию): `(rating DESC, creation_date DESC, id DESC)`;
+      мягко удалённая заглушка получает эффективный рейтинг `0`, чтобы её
+      позиция не раскрывала прежние реакции до удаления;
+    - `"newest"`: `(creation_date DESC, id DESC)`; свежие ответы не поднимают
+      старую корневую ветку, так как каждый узел сортируется по собственному
+      `creation_date`.
+
+    Предварительная сортировка плоского списка строк гарантирует нужный порядок
+    в каждом списке `children_by_parent[parent_id]` без рекурсии и без чтения
+    отсутствующего `creation_date` из словаря удалённой заглушки.
+
     Экстремальная глубина (5000+ уровней) осознанно не ограничивается на этапе
-    прототипа: на сервере сериализация итеративна, риск остаётся на клиенте.
+    прототипа: на сервере сборка, сортировка и сериализация итеративны, риск
+    остаётся на клиенте.
 
     Args:
         id: id родительского комментария (или None для верхнего уровня).
@@ -370,12 +393,30 @@ def answers(
         disliked_ids: множество id комментариев, дизлайкнутых вызывающим.
         authors_by_username: карта `{username_lower: author_preview}` для авторов
             неудалённых комментариев.
+        sort_mode: режим сортировки дерева (`"rating"` или `"newest"`).
 
     Returns:
-        Дерево ответов (list[dict]).
+        Отсортированное дерево ответов (list[dict]).
     """
+    if sort_mode not in _VALID_COMMENT_SORTS:
+        raise ValueError(f"Unsupported comment sort mode: {sort_mode!r}")
+
+    def _sort_key(item: _CommentRow) -> tuple[int, int, int]:
+        if sort_mode == "rating" and not item.is_deleted:
+            likes_val = likes_by_id.get(item.id, 0) if likes_by_id is not None else 0
+            dislikes_val = (
+                dislikes_by_id.get(item.id, 0) if dislikes_by_id is not None else 0
+            )
+            rating_val = likes_val - dislikes_val
+        else:
+            # В режиме `rating` мягко удалённая заглушка получает нейтральный
+            # рейтинг 0 (старые реакции не учитываются и не раскрываются);
+            # в режиме `newest` сравнение идёт строго по (creation_date, id).
+            rating_val = 0
+        return (rating_val, item.creation_date, item.id)
+
     children_by_parent: dict[int | None, list[dict[str, object]]] = {}
-    for item in comments:
+    for item in sorted(comments, key=_sort_key, reverse=True):
         children = children_by_parent.setdefault(item.id, [])
         node: dict[str, object] = {
             "id": item.id,
@@ -411,14 +452,15 @@ def from_article(
     article_id: int,
     username: str | None = None,
     check_exists: bool = True,
+    comments_sort: CommentSort = DEFAULT_COMMENT_SORT,
 ) -> tuple[request_status.Status, list[dict[str, object]] | None]:
-    """Строит дерево комментариев статьи с метаданными и реакциями за O(1) SQL-запросов.
+    """Строит и сортирует дерево комментариев статьи за O(1) SQL-запросов.
 
     Авторы активных комментариев загружаются пакетно по уже полученным
     `author_username` без повторного JOIN к `comments`. Счётчики и флаги реакций
     собираются пакетно через JOIN с `comments` (размер SQL не зависит от числа
     комментариев). Если у статьи нет неудалённых комментариев, таблицы `users` и
-    реакций не опрашиваются.
+    реакций не опрашиваются, но сортировка заглушек всё равно применяется.
 
     Args:
         session: сессия SQLAlchemy.
@@ -428,12 +470,16 @@ def from_article(
         check_exists: проверять ли существование и `is_deleted=False` у статьи.
             Из `backend.get_article` передаётся `False`, так как `article.get`
             уже проверил статью в начале транзакции.
+        comments_sort: режим сортировки дерева (`"rating"` или `"newest"`).
 
     Returns:
         Кортеж (`Status`, list[dict] | None):
-            - OK и список корней (creation_date ASC, id ASC) — при успехе.
+            - OK и отсортированный список корней дерева — при успехе.
             - NotFound и `None` — если статья не найдена или удалена.
     """
+    if comments_sort not in _VALID_COMMENT_SORTS:
+        raise ValueError(f"Unsupported comment sort mode: {comments_sort!r}")
+
     if check_exists:
         # Проверяем существование статьи напрямую через scheme.Article, чтобы
         # не вводить циклический импорт между db/comment.py и db/article.py.
@@ -465,7 +511,9 @@ def from_article(
         {row.author_username.lower() for row in comments if not row.is_deleted}
     )
     if not active_author_usernames:
-        return request_status.Status.ok(), answers(None, comments)
+        return request_status.Status.ok(), answers(
+            None, comments, sort_mode=comments_sort
+        )
 
     # Загружаем уникальных авторов активных комментариев пакетным SELECT по уже
     # полученным author_username (O(1) SQL-запросов): это не дублирует
@@ -566,6 +614,7 @@ def from_article(
         liked_ids,
         disliked_ids,
         authors_by_username,
+        sort_mode=comments_sort,
     )
 
 

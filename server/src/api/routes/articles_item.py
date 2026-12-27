@@ -17,12 +17,14 @@ from ..registry import RouteContract, register_contract
 from ..schemas import (
     ArticleItemResponse,
     ArticlePreviewPayload,
+    ArticlesItemGetQuery,
     CommentTreeNodeResponse,
 )
 from ..shared import (
     app,
     get_session,
     optional_auth,
+    parse_query,
     problem_response,
     require_auth,
     require_no_params,
@@ -40,6 +42,7 @@ register_contract(
         summary="Получить полную информацию о статье",
         tag="articles",
         auth="optional",
+        query_model=ArticlesItemGetQuery,
         response_model=ArticleItemResponse,
         success_status=200,
         error_types=(ErrorType.NotFound,),
@@ -179,6 +182,13 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
 
     Принимает:
         - article_id (int, в пути) — id запрашиваемой статьи.
+        - comments_sort (str, опционально в query, по умолчанию `"rating"`) —
+          режим сортировки дерева комментариев:
+          `"rating"` (на каждом уровне `(rating DESC, creation_date DESC, id DESC)`,
+          мягко удалённая заглушка участвует с эффективным рейтингом `0` без
+          раскрытия прежних реакций) или `"newest"` (на каждом уровне
+          `(creation_date DESC, id DESC)` без поднятия старой ветки свежими
+          ответами).
 
         Заголовок Authorization: Bearer <access_token> (опционально) — если
         передан и валиден, используется для полей is_liked/is_disliked; если
@@ -198,8 +208,8 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
               `{"text", "image"}`.
             - likes (int), dislikes (int), rating (int = likes - dislikes).
             - comments_count (int) — без удалённых комментариев.
-            - comments (list) — дерево комментариев статьи (на каждом уровне
-              отсортированы от старых к новым: creation_date ASC, id ASC).
+            - comments (list) — дерево комментариев статьи, отсортированное на
+              каждом уровне согласно `comments_sort` (по умолчанию `"rating"`).
               Каждый узел: id, parent_id (-1 у верхнего уровня), is_deleted,
               answers (вложенные ответы) и, только у неудалённого комментария,
               author_preview (формат как у статьи: avatar, nickname, description,
@@ -212,8 +222,8 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
             - tags (list[str]).
 
     Ошибки:
-        - 422 /errors/validation — если переданы лишние query-параметры или тело
-          запроса.
+        - 422 /errors/validation — если передано невалидное или повторённое
+          значение `comments_sort`, неизвестные query-параметры или тело запроса.
         - 401 /errors/invalid-token — если заголовок Authorization передан, но
           токен не найден или истёк.
         - 404 /errors/not-found — если статьи с таким id не существует или она удалена.
@@ -221,15 +231,21 @@ def api_articles_item_get(article_id: int) -> ResponseReturnValue:
     Контракт:
         Метод только читает данные, побочных эффектов не имеет.
     """
-    error = require_no_params()
-    if error:
+    query, error = parse_query(ArticlesItemGetQuery)
+    if error is not None:
         return error
+    if query is None:
+        raise RuntimeError("Unreachable")
     with get_session() as session:
         username, auth_error = optional_auth(session)
         if auth_error:
             return auth_error
         status, article = backend.get_article(
-            session, article_id, username, raw_json=True
+            session,
+            article_id,
+            username,
+            raw_json=True,
+            comments_sort=query.comments_sort,
         )
         if status.is_error:
             session.rollback()

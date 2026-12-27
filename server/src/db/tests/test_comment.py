@@ -93,11 +93,11 @@ def test_answers_are_nested() -> None:
 
     tree = comment.answers(1, rows)
 
-    assert [node["id"] for node in tree] == [2, 4]
-    answers_list = tree[0]["answers"]
+    assert [node["id"] for node in tree] == [4, 2]
+    assert tree[0]["answers"] == []
+    answers_list = tree[1]["answers"]
     assert isinstance(answers_list, list)
     assert [node["id"] for node in answers_list] == [3]
-    assert tree[1]["answers"] == []
 
 
 def test_from_article_returns_only_this_article(
@@ -507,18 +507,18 @@ def test_from_article_orders_by_creation_date_then_id(
     assert not status.is_error
     assert tree is not None
     assert [node["id"] for node in tree] == [
-        root_early.id,
-        root_tie_1.id,
-        root_tie_2.id,
         root_late.id,
+        root_tie_2.id,
+        root_tie_1.id,
+        root_early.id,
     ]
-    answers_list = tree[0]["answers"]
+    answers_list = tree[3]["answers"]
     assert isinstance(answers_list, list)
     assert [node["id"] for node in answers_list] == [
-        ans_early.id,
-        ans_tie_1.id,
-        ans_tie_2.id,
         ans_late.id,
+        ans_tie_2.id,
+        ans_tie_1.id,
+        ans_early.id,
     ]
 
 
@@ -744,23 +744,23 @@ def test_from_article_enriches_active_comments_and_keeps_deleted_as_stub(
 
     answers_list = root_node["answers"]
     assert isinstance(answers_list, list)
-    assert [node["id"] for node in answers_list] == [reply_id, deleted_id]
+    assert [node["id"] for node in answers_list] == [deleted_id, reply_id]
 
-    reply_node = answers_list[0]
-    assert reply_node["creation_date"] == reply_date
-    assert reply_node["likes"] == 0
-    assert reply_node["dislikes"] == 1
-    assert reply_node["rating"] == -1
-    assert reply_node["is_liked"] is False
-    assert reply_node["is_disliked"] is True
-
-    deleted_node = answers_list[1]
+    deleted_node = answers_list[0]
     assert deleted_node == {
         "id": deleted_id,
         "parent_id": root_id,
         "is_deleted": True,
         "answers": [],
     }
+
+    reply_node = answers_list[1]
+    assert reply_node["creation_date"] == reply_date
+    assert reply_node["likes"] == 0
+    assert reply_node["dislikes"] == 1
+    assert reply_node["rating"] == -1
+    assert reply_node["is_liked"] is False
+    assert reply_node["is_disliked"] is True
 
     # Гость (username=None): счётчики и creation_date есть, флаги реакций False.
     status_guest, guest_tree = comment.from_article(session, article_id, None)
@@ -774,8 +774,8 @@ def test_from_article_enriches_active_comments_and_keeps_deleted_as_stub(
     assert guest_root["is_disliked"] is False
     guest_answers = guest_root["answers"]
     assert isinstance(guest_answers, list)
-    assert guest_answers[0]["is_liked"] is False
-    assert guest_answers[0]["is_disliked"] is False
+    assert guest_answers[1]["is_liked"] is False
+    assert guest_answers[1]["is_disliked"] is False
 
 
 def test_from_article_uses_constant_query_count(
@@ -856,9 +856,9 @@ def test_from_article_author_preview_active_and_deleted_author(
     status, tree = comment.from_article(session, article_id)
     assert not status.is_error
     assert tree is not None
-    assert [node["id"] for node in tree] == [active_cid, deleted_author_cid]
+    assert [node["id"] for node in tree] == [deleted_author_cid, active_cid]
 
-    active_node, deleted_author_node = tree
+    deleted_author_node, active_node = tree
     assert "author_username" not in active_node
     assert active_node["author_preview"] == {
         "username": "active_commenter",
@@ -930,3 +930,381 @@ def test_get_status_and_creation_date_covers_all_states(
             f"Cannot find comment with id: {hidden_id}",
         )
         assert hidden_header is None
+
+
+def test_answers_sorts_by_rating_desc_and_tie_breaker_desc_default() -> None:
+    """REQ-CMT-004 (AC-01, AC-02): по умолчанию дерево сортируется на каждом
+    уровне по (rating DESC, creation_date DESC, id DESC), а мягко удалённая
+    заглушка получает эффективный рейтинг 0 без раскрытия прежних реакций.
+    """
+    rows = [
+        _row(1, parent_id=None, creation_date=500),  # D: rating -1
+        _row(2, parent_id=None, creation_date=1000),  # A: rating +2 (ранний)
+        _row(3, parent_id=None, creation_date=2000),  # B: rating +2 (поздний)
+        _row(4, parent_id=None, creation_date=3000),  # C: rating 0
+        # Вложенный уровень под корнем 3: P(+1), X(deleted, +3 в БД), Z(0), N(-1).
+        _row(10, parent_id=3, creation_date=500),  # N: rating -1
+        _row(11, parent_id=3, is_deleted=True, creation_date=1000),  # X: deleted
+        _row(12, parent_id=3, creation_date=1500),  # Z: rating 0
+        _row(13, parent_id=3, creation_date=2000),  # P: rating +1
+        # Третий уровень под удалённой заглушкой 11.
+        _row(20, parent_id=11, creation_date=2100),  # X1: rating -1
+        _row(21, parent_id=11, creation_date=2200),  # X2: rating +2
+    ]
+    likes = {2: 2, 3: 3, 11: 3, 13: 1, 21: 2}
+    dislikes = {1: 1, 3: 1, 10: 1, 20: 1}
+
+    tree = comment.answers(None, rows, likes_by_id=likes, dislikes_by_id=dislikes)
+
+    assert [node["id"] for node in tree] == [3, 2, 4, 1]
+    nested = tree[0]["answers"]
+    assert isinstance(nested, list)
+    assert [node["id"] for node in nested] == [13, 12, 11, 10]
+    deleted_node = nested[2]
+    assert deleted_node["is_deleted"] is True
+    assert "rating" not in deleted_node
+    deleted_answers = deleted_node["answers"]
+    assert isinstance(deleted_answers, list)
+    assert [node["id"] for node in deleted_answers] == [21, 20]
+
+    # Проверка tie-breaker по id DESC при равных rating и creation_date.
+    tie_rows = [
+        _row(100, parent_id=None, creation_date=5000),
+        _row(101, parent_id=None, creation_date=5000),
+    ]
+    tie_tree = comment.answers(None, tie_rows, likes_by_id={100: 1, 101: 1})
+    assert [node["id"] for node in tie_tree] == [101, 100]
+
+    # Проверка, что неподдерживаемый sort_mode отклоняется явно (без фолбэка).
+    with pytest.raises(ValueError, match="Unsupported comment sort mode"):
+        comment.answers(None, rows, sort_mode=cast(comment.CommentSort, "oldest"))
+
+
+def test_answers_sorts_by_newest_desc_on_every_level() -> None:
+    """REQ-CMT-004 (AC-01, AC-02): в режиме newest на каждом уровне дерева
+    (корни, ответы, дети удалённой заглушки) действует единый порядок
+    (creation_date DESC, id DESC); свежий ответ не поднимает старый корень.
+    """
+    rows = [
+        _row(1, parent_id=None, creation_date=500),  # D (старый корень)
+        _row(2, parent_id=None, creation_date=1000),  # A
+        _row(3, parent_id=None, creation_date=2000),  # B
+        _row(4, parent_id=None, creation_date=3000),  # C (самый свежий корень)
+        _row(5, parent_id=1, creation_date=9000),  # очень свежий ответ в ветке D
+        _row(10, parent_id=3, creation_date=500),
+        _row(11, parent_id=3, is_deleted=True, creation_date=1000),
+        _row(12, parent_id=3, creation_date=1500),
+        _row(13, parent_id=3, creation_date=2000),
+        _row(20, parent_id=11, creation_date=2100),
+        _row(21, parent_id=11, creation_date=2100),  # tie-breaker по id DESC
+    ]
+    # Высокий рейтинг у старых узлов не влияет на порядок в режиме newest.
+    likes = {1: 50, 10: 20, 20: 10}
+
+    tree = comment.answers(None, rows, likes_by_id=likes, sort_mode="newest")
+
+    assert [node["id"] for node in tree] == [4, 3, 2, 1]
+    nested_b = tree[1]["answers"]
+    assert isinstance(nested_b, list)
+    assert [node["id"] for node in nested_b] == [13, 12, 11, 10]
+    deleted_answers = nested_b[2]["answers"]
+    assert isinstance(deleted_answers, list)
+    assert [node["id"] for node in deleted_answers] == [21, 20]
+
+
+def test_from_article_sorts_by_rating_and_newest_with_deleted_stubs(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """REQ-CMT-004 (AC-01, AC-02, AC-05): интеграционная проверка сортировки
+    rating и newest на MySQL для корней, вложенных уровней, отрицательного
+    рейтинга, ничьих и мягко удалённой заглушки со старыми реакциями.
+    """
+    add_user("author")
+    add_user("u1")
+    add_user("u2")
+    add_user("u3")
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+
+    root_d = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="D",
+        parent_id=None,
+        creation_date=500,
+    )
+    root_a = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="A",
+        parent_id=None,
+        creation_date=1000,
+    )
+    root_b = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="B",
+        parent_id=None,
+        creation_date=2000,
+    )
+    root_c = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="C",
+        parent_id=None,
+        creation_date=3000,
+    )
+    session.add_all([root_d, root_a, root_b, root_c])
+    session.flush()
+
+    # Свежий ответ внутри старой ветки D не должен поднимать D в newest.
+    fresh_in_d = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="fresh_in_D",
+        parent_id=root_d.id,
+        creation_date=9000,
+    )
+    # Вложенный уровень под B: P(+1), X(deleted, до удаления +3), Z(0), N(-1).
+    ans_n = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="N",
+        parent_id=root_b.id,
+        creation_date=500,
+    )
+    ans_x = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="X",
+        parent_id=root_b.id,
+        creation_date=1000,
+    )
+    ans_z = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="Z",
+        parent_id=root_b.id,
+        creation_date=1500,
+    )
+    ans_p = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="P",
+        parent_id=root_b.id,
+        creation_date=2000,
+    )
+    session.add_all([fresh_in_d, ans_n, ans_x, ans_z, ans_p])
+    session.flush()
+
+    ans_x1 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="X1",
+        parent_id=ans_x.id,
+        creation_date=2200,
+    )
+    ans_x2 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="X2",
+        parent_id=ans_x.id,
+        creation_date=2100,
+    )
+    session.add_all([ans_x1, ans_x2])
+    session.flush()
+
+    # Реакции: A(+2), B(+2), C(0), D(-1), P(+1), X(+3 до удаления), Z(0), N(-1),
+    # X1(-1, более новый), X2(+2, более старый).
+    for voter in ("u1", "u2"):
+        assert not comment.like(session, root_a.id, voter).is_error
+        assert not comment.like(session, root_b.id, voter).is_error
+        assert not comment.like(session, ans_x2.id, voter).is_error
+    assert not comment.dislike(session, root_d.id, "u1").is_error
+    assert not comment.like(session, ans_p.id, "u1").is_error
+    for voter in ("u1", "u2", "u3"):
+        assert not comment.like(session, ans_x.id, voter).is_error
+    assert not comment.dislike(session, ans_n.id, "u1").is_error
+    assert not comment.dislike(session, ans_x1.id, "u1").is_error
+    assert not comment.delete(session, ans_x.id, "author").is_error
+
+    # Проверка режима rating (по умолчанию и явно).
+    for rating_tree in (
+        comment.from_article(session, article_id, "u1")[1],
+        comment.from_article(session, article_id, "u1", comments_sort="rating")[1],
+    ):
+        assert rating_tree is not None
+        assert [node["id"] for node in rating_tree] == [
+            root_b.id,
+            root_a.id,
+            root_c.id,
+            root_d.id,
+        ]
+        b_answers = rating_tree[0]["answers"]
+        assert isinstance(b_answers, list)
+        assert [node["id"] for node in b_answers] == [
+            ans_p.id,
+            ans_z.id,
+            ans_x.id,
+            ans_n.id,
+        ]
+        x_node = b_answers[2]
+        assert set(x_node.keys()) == {"id", "parent_id", "is_deleted", "answers"}
+        assert x_node["is_deleted"] is True
+        x_answers = x_node["answers"]
+        assert isinstance(x_answers, list)
+        assert [node["id"] for node in x_answers] == [ans_x2.id, ans_x1.id]
+
+    # Проверка режима newest (единый порядок creation_date DESC, id DESC на всех
+    # уровнях).
+    status_newest, newest_tree = comment.from_article(
+        session, article_id, "u1", comments_sort="newest"
+    )
+    assert not status_newest.is_error and newest_tree is not None
+    assert [node["id"] for node in newest_tree] == [
+        root_c.id,
+        root_b.id,
+        root_a.id,
+        root_d.id,
+    ]
+    b_newest = newest_tree[1]["answers"]
+    assert isinstance(b_newest, list)
+    assert [node["id"] for node in b_newest] == [
+        ans_p.id,
+        ans_z.id,
+        ans_x.id,
+        ans_n.id,
+    ]
+    x_newest = b_newest[2]["answers"]
+    assert isinstance(x_newest, list)
+    assert [node["id"] for node in x_newest] == [ans_x1.id, ans_x2.id]
+
+    # Проверка fail-loud при невалидном comments_sort до обращений к БД.
+    with (
+        _capture_sql(session) as sql_invalid,
+        pytest.raises(ValueError, match="Unsupported comment sort mode"),
+    ):
+        comment.from_article(
+            session,
+            article_id,
+            comments_sort=cast(comment.CommentSort, "invalid"),
+        )
+    assert sql_invalid == []
+
+
+def test_from_article_stubs_only_sorts_without_author_or_reaction_queries(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """REQ-CMT-004 (AC-02, AC-04): статья только с мягко удалёнными заглушками
+    сортируется по (creation_date DESC, id DESC) на всех уровнях в обоих
+    режимах без обращений к таблицам users и comment_reactions.
+    """
+    add_user("author")
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+
+    d1 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="D1",
+        parent_id=None,
+        creation_date=1000,
+        is_deleted=True,
+    )
+    d2 = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="D2",
+        parent_id=None,
+        creation_date=2000,
+        is_deleted=True,
+    )
+    session.add_all([d1, d2])
+    session.flush()
+    d2_a = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="D2_a",
+        parent_id=d2.id,
+        creation_date=2100,
+        is_deleted=True,
+    )
+    d2_b = scheme.Comment(
+        article_id=article_id,
+        author_username="author",
+        text="D2_b",
+        parent_id=d2.id,
+        creation_date=2200,
+        is_deleted=True,
+    )
+    session.add_all([d2_a, d2_b])
+    session.flush()
+
+    for mode in ("newest", "rating"):
+        sort_mode: comment.CommentSort = "newest" if mode == "newest" else "rating"
+        with _capture_sql(session) as sql_stmts:
+            status, tree = comment.from_article(
+                session, article_id, "author", comments_sort=sort_mode
+            )
+        assert not status.is_error and tree is not None
+        assert [node["id"] for node in tree] == [d2.id, d1.id]
+        d2_answers = tree[0]["answers"]
+        assert isinstance(d2_answers, list)
+        assert [node["id"] for node in d2_answers] == [d2_b.id, d2_a.id]
+        assert all("users" not in stmt for stmt in sql_stmts)
+        assert all("comment_reactions" not in stmt for stmt in sql_stmts)
+
+
+def test_from_article_deep_branch_newest_no_recursion_error(
+    session: Session, add_user: Callable[[str], str]
+) -> None:
+    """REQ-CMT-004 (AC-04): глубокая ветка (1100 уровней) в режиме newest
+    собирается и сортируется итеративно без RecursionError.
+    """
+    add_user("author")
+    article_id = article.post(
+        session,
+        "t",
+        [{"type": "text", "content": "b"}],
+        "author",
+        {"text": "p", "image": ""},
+    )
+    depth = 1100
+    parent_id: int | None = None
+    created_ids: list[int] = []
+    for idx in range(depth):
+        row = scheme.Comment(
+            article_id=article_id,
+            author_username="author",
+            text=f"c{idx}",
+            parent_id=parent_id,
+            creation_date=1000 + idx,
+        )
+        session.add(row)
+        session.flush()
+        created_ids.append(row.id)
+        parent_id = row.id
+
+    status, tree = comment.from_article(session, article_id, comments_sort="newest")
+    assert not status.is_error and tree is not None
+    assert len(tree) == 1
+    current = tree[0]
+    for level, expected_id in enumerate(created_ids):
+        assert current["id"] == expected_id
+        answers_list = current["answers"]
+        assert isinstance(answers_list, list)
+        if level == depth - 1:
+            assert answers_list == []
+        else:
+            assert len(answers_list) == 1
+            current = answers_list[0]

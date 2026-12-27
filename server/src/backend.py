@@ -103,6 +103,7 @@ def get_article(
     username: str | None,
     *,
     raw_json: bool = False,
+    comments_sort: comment.CommentSort = comment.DEFAULT_COMMENT_SORT,
 ) -> _StatusDict:
     """Собирает полную информацию о статье для страницы статьи.
 
@@ -114,6 +115,8 @@ def get_article(
         raw_json: если `True`, возвращает поля `body` и `article_preview` как
             сырые строки `SerializedJson` без `json.loads` (для прямой вставки
             в HTTP-ответ без повторной пересериализации).
+        comments_sort: режим сортировки дерева комментариев (`"rating"` или
+            `"newest"`).
 
     Returns:
         Кортеж (`Status`, dict): OK и данные статьи, либо ERROR и `None`.
@@ -134,7 +137,11 @@ def get_article(
         return status, None
 
     status, comments_tree = comment.from_article(
-        session, article_id, username, check_exists=False
+        session,
+        article_id,
+        username,
+        check_exists=False,
+        comments_sort=comments_sort,
     )
     if status.is_error or comments_tree is None:
         return status, None

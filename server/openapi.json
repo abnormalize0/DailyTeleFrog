@@ -1907,6 +1907,20 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "comments_sort",
+            "required": false,
+            "schema": {
+              "default": "rating",
+              "enum": [
+                "rating",
+                "newest"
+              ],
+              "title": "Comments Sort",
+              "type": "string"
+            }
           }
         ],
         "responses": {

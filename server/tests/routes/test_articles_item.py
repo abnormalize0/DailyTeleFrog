@@ -342,16 +342,16 @@ def test_articles_item_get_deep_comment_tree(
         sys.setrecursionlimit(old_limit)
     assert article_data["comments_count"] == depth + 3
     comments = article_data["comments"]
-    assert [node["id"] for node in comments] == [earlier_root_id, created_ids[0]]
+    assert [node["id"] for node in comments] == [created_ids[0], earlier_root_id]
 
-    early_answers = comments[0]["answers"]
-    assert [node["id"] for node in early_answers] == sibling_ids
-    assert early_answers[2]["is_deleted"] is True
-    assert "text" not in early_answers[2]
-    assert "author_preview" not in early_answers[2]
-    assert "author_username" not in early_answers[2]
+    early_answers = comments[1]["answers"]
+    assert [node["id"] for node in early_answers] == list(reversed(sibling_ids))
+    assert early_answers[0]["is_deleted"] is True
+    assert "text" not in early_answers[0]
+    assert "author_preview" not in early_answers[0]
+    assert "author_username" not in early_answers[0]
 
-    current = comments[1]
+    current = comments[0]
     for level, expected_id in enumerate(created_ids):
         assert current["id"] == expected_id
         expected_parent = -1 if level == 0 else created_ids[level - 1]
@@ -463,9 +463,18 @@ def test_articles_item_get_comment_metadata_and_reactions(
     assert root_node["is_disliked"] is False
 
     answers_list = root_node["answers"]
-    assert [node["id"] for node in answers_list] == [reply_id, deleted_id]
+    assert [node["id"] for node in answers_list] == [deleted_id, reply_id]
 
-    reply_node = answers_list[0]
+    # Проверка, что удалённый комментарий отдаётся только заглушкой без даты и реакций.
+    deleted_node = answers_list[0]
+    assert deleted_node == {
+        "id": deleted_id,
+        "parent_id": root_id,
+        "is_deleted": True,
+        "answers": [],
+    }
+
+    reply_node = answers_list[1]
     assert "author_username" not in reply_node
     assert reply_node["author_preview"] == {
         "username": other,
@@ -482,15 +491,6 @@ def test_articles_item_get_comment_metadata_and_reactions(
     assert reply_node["is_liked"] is False
     assert reply_node["is_disliked"] is True
 
-    # Проверка, что удалённый комментарий отдаётся только заглушкой без даты и реакций.
-    deleted_node = answers_list[1]
-    assert deleted_node == {
-        "id": deleted_id,
-        "parent_id": root_id,
-        "is_deleted": True,
-        "answers": [],
-    }
-
     # Проверка, что гость получает счётчики и дату, а is_liked/is_disliked равны False.
     guest_answer = requests.get(
         f"{LOCALHOST}/articles/{article_id}",
@@ -504,5 +504,437 @@ def test_articles_item_get_comment_metadata_and_reactions(
     assert guest_root["rating"] == 2
     assert guest_root["is_liked"] is False
     assert guest_root["is_disliked"] is False
-    assert guest_root["answers"][0]["is_liked"] is False
-    assert guest_root["answers"][0]["is_disliked"] is False
+    assert guest_root["answers"][1]["is_liked"] is False
+    assert guest_root["answers"][1]["is_disliked"] is False
+
+
+def test_articles_item_get_comments_sort_rating_and_newest(
+    add_user: AddUserFixture, add_article: AddArticleFixture, db_engine: Engine
+) -> None:
+    """REQ-ART-003, REQ-CMT-004 (AC-01, AC-02, AC-05): сквозная проверка
+    сортировки дерева комментариев по rating (по умолчанию и явно) и newest,
+    включая многоуровневые ответы, ничьи, мягко удалённую заглушку с прежними
+    реакциями, игнор-лист, гостя и статью только с удалёнными заглушками.
+    """
+    _, _, _, _, author_token, _ = add_user()
+    commenter, _, _, _, commenter_token, _ = add_user()
+    _, _, _, _, voter1_token, _ = add_user()
+    _, _, _, _, voter2_token, _ = add_user()
+    _, _, _, _, voter3_token, _ = add_user()
+
+    article_id = add_article(author_token)
+    stubs_article_id = add_article(author_token)
+
+    with Session(db_engine) as db_session:
+        root_d = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="D",
+            parent_id=None,
+            creation_date=500,
+        )
+        root_a = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="A",
+            parent_id=None,
+            creation_date=1000,
+        )
+        root_b = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="B",
+            parent_id=None,
+            creation_date=2000,
+        )
+        root_c = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="C",
+            parent_id=None,
+            creation_date=3000,
+        )
+        db_session.add_all([root_d, root_a, root_b, root_c])
+        db_session.flush()
+
+        # Свежий ответ внутри старой ветки D не должен поднимать D в newest.
+        fresh_in_d = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="fresh_in_D",
+            parent_id=root_d.id,
+            creation_date=9000,
+        )
+        ans_n = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="N",
+            parent_id=root_b.id,
+            creation_date=500,
+        )
+        ans_x = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="X",
+            parent_id=root_b.id,
+            creation_date=1000,
+        )
+        ans_z = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="Z",
+            parent_id=root_b.id,
+            creation_date=1500,
+        )
+        ans_p = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="P",
+            parent_id=root_b.id,
+            creation_date=2000,
+        )
+        db_session.add_all([fresh_in_d, ans_n, ans_x, ans_z, ans_p])
+        db_session.flush()
+
+        # Ответы под удалённой заглушкой X (X1 новее с -1, X2 старее с +2)
+        # и пара ничьих по дате под A (tie_1, tie_2 -> id DESC).
+        ans_x1 = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="X1",
+            parent_id=ans_x.id,
+            creation_date=2200,
+        )
+        ans_x2 = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="X2",
+            parent_id=ans_x.id,
+            creation_date=2100,
+        )
+        tie_1 = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="tie_1",
+            parent_id=root_a.id,
+            creation_date=4000,
+        )
+        tie_2 = scheme.Comment(
+            article_id=article_id,
+            author_username=commenter,
+            text="tie_2",
+            parent_id=root_a.id,
+            creation_date=4000,
+        )
+        # Вторая статья: только мягко удалённые комментарии.
+        stub_d1 = scheme.Comment(
+            article_id=stubs_article_id,
+            author_username=commenter,
+            text="D1",
+            parent_id=None,
+            creation_date=1000,
+            is_deleted=True,
+        )
+        stub_d2 = scheme.Comment(
+            article_id=stubs_article_id,
+            author_username=commenter,
+            text="D2",
+            parent_id=None,
+            creation_date=2000,
+            is_deleted=True,
+        )
+        db_session.add_all([ans_x1, ans_x2, tie_1, tie_2, stub_d1, stub_d2])
+        db_session.flush()
+        stub_d2_a = scheme.Comment(
+            article_id=stubs_article_id,
+            author_username=commenter,
+            text="D2_a",
+            parent_id=stub_d2.id,
+            creation_date=2100,
+            is_deleted=True,
+        )
+        stub_d2_b = scheme.Comment(
+            article_id=stubs_article_id,
+            author_username=commenter,
+            text="D2_b",
+            parent_id=stub_d2.id,
+            creation_date=2200,
+            is_deleted=True,
+        )
+        db_session.add_all([stub_d2_a, stub_d2_b])
+        db_session.commit()
+
+        ids = {
+            "A": root_a.id,
+            "B": root_b.id,
+            "C": root_c.id,
+            "D": root_d.id,
+            "P": ans_p.id,
+            "X": ans_x.id,
+            "Z": ans_z.id,
+            "N": ans_n.id,
+            "X1": ans_x1.id,
+            "X2": ans_x2.id,
+            "tie_1": tie_1.id,
+            "tie_2": tie_2.id,
+            "D1": stub_d1.id,
+            "D2": stub_d2.id,
+            "D2_a": stub_d2_a.id,
+            "D2_b": stub_d2_b.id,
+        }
+
+    # Ставим реакции через API, затем мягко удаляем X автором статьи.
+    for token in (voter1_token, voter2_token):
+        assert_ok(
+            requests.put(
+                f"{LOCALHOST}/comments/{ids['A']}/like",
+                headers=auth_headers(token),
+                timeout=REQUEST_TIMEOUT_S,
+            ),
+            204,
+        )
+        assert_ok(
+            requests.put(
+                f"{LOCALHOST}/comments/{ids['B']}/like",
+                headers=auth_headers(token),
+                timeout=REQUEST_TIMEOUT_S,
+            ),
+            204,
+        )
+        assert_ok(
+            requests.put(
+                f"{LOCALHOST}/comments/{ids['X2']}/like",
+                headers=auth_headers(token),
+                timeout=REQUEST_TIMEOUT_S,
+            ),
+            204,
+        )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{ids['D']}/dislike",
+            headers=auth_headers(voter1_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{ids['P']}/like",
+            headers=auth_headers(voter1_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    for token in (voter1_token, voter2_token, voter3_token):
+        assert_ok(
+            requests.put(
+                f"{LOCALHOST}/comments/{ids['X']}/like",
+                headers=auth_headers(token),
+                timeout=REQUEST_TIMEOUT_S,
+            ),
+            204,
+        )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{ids['N']}/dislike",
+            headers=auth_headers(voter1_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/comments/{ids['X1']}/dislike",
+            headers=auth_headers(voter1_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+    assert_ok(
+        requests.delete(
+            f"{LOCALHOST}/comments/{ids['X']}",
+            headers=auth_headers(author_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+
+    # Добавляем автора комментариев в чёрный список voter1: прямой GET /articles/{id}
+    # не скрывает комментарии и сохраняет сортировку (REQ-ART-003, REQ-CMT-007).
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/users/{commenter}/blacklist",
+            headers=auth_headers(voter1_token),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+
+    # Проверка, что default и ?comments_sort=rating дают одинаковый порядок для
+    # авторизованного читателя (включая игнор-лист) и гостя.
+    for params, headers, expect_liked in (
+        (None, auth_headers(voter1_token), True),
+        ({"comments_sort": "rating"}, auth_headers(voter1_token), True),
+        ({"comments_sort": "rating"}, None, False),
+    ):
+        resp = requests.get(
+            f"{LOCALHOST}/articles/{article_id}",
+            params=params,
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(resp)
+        art = resp.json()["article"]
+        # 13 комментариев всего минус 1 удалённый X = 12 активных.
+        assert art["comments_count"] == 12
+        roots = art["comments"]
+        assert [n["id"] for n in roots] == [ids["B"], ids["A"], ids["C"], ids["D"]]
+        assert roots[0]["is_liked"] is expect_liked
+        assert roots[0]["is_disliked"] is False
+
+        b_answers = roots[0]["answers"]
+        assert [n["id"] for n in b_answers] == [ids["P"], ids["Z"], ids["X"], ids["N"]]
+        x_node = b_answers[2]
+        assert set(x_node.keys()) == {"id", "parent_id", "is_deleted", "answers"}
+        assert x_node["is_deleted"] is True
+        assert [n["id"] for n in x_node["answers"]] == [ids["X2"], ids["X1"]]
+
+        a_answers = roots[1]["answers"]
+        assert [n["id"] for n in a_answers] == [ids["tie_2"], ids["tie_1"]]
+
+    # Проверка, что ?comments_sort=newest сортирует все уровни по
+    # creation_date DESC, id DESC без поднятия ветки D свежим ответом.
+    for headers, expect_liked in (
+        (auth_headers(voter1_token), True),
+        (None, False),
+    ):
+        resp_newest = requests.get(
+            f"{LOCALHOST}/articles/{article_id}",
+            params={"comments_sort": "newest"},
+            headers=headers,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(resp_newest)
+        art_newest = resp_newest.json()["article"]
+        assert art_newest["comments_count"] == 12
+        roots_newest = art_newest["comments"]
+        assert [n["id"] for n in roots_newest] == [
+            ids["C"],
+            ids["B"],
+            ids["A"],
+            ids["D"],
+        ]
+        assert roots_newest[1]["is_liked"] is expect_liked
+        b_newest = roots_newest[1]["answers"]
+        assert [n["id"] for n in b_newest] == [ids["P"], ids["Z"], ids["X"], ids["N"]]
+        assert [n["id"] for n in b_newest[2]["answers"]] == [ids["X1"], ids["X2"]]
+        assert [n["id"] for n in roots_newest[2]["answers"]] == [
+            ids["tie_2"],
+            ids["tie_1"],
+        ]
+
+    # Проверка статьи только из мягко удалённых комментариев.
+    for params in (None, {"comments_sort": "newest"}):
+        resp_stubs = requests.get(
+            f"{LOCALHOST}/articles/{stubs_article_id}",
+            params=params,
+            headers=auth_headers(commenter_token),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_ok(resp_stubs)
+        stubs_art = resp_stubs.json()["article"]
+        assert stubs_art["comments_count"] == 0
+        stub_roots = stubs_art["comments"]
+        assert [n["id"] for n in stub_roots] == [ids["D2"], ids["D1"]]
+        assert [n["id"] for n in stub_roots[0]["answers"]] == [
+            ids["D2_b"],
+            ids["D2_a"],
+        ]
+
+
+def test_articles_item_get_comments_sort_validation_and_priority(
+    add_user: AddUserFixture, add_article: AddArticleFixture
+) -> None:
+    """REQ-ART-003 (AC-03, AC-05): валидация query-параметра comments_sort и
+    тела запроса (422 /errors/validation), а также приоритет 422 > 401 > 404.
+    """
+    _, _, _, _, author_token, _ = add_user()
+    article_id = add_article(author_token)
+    missing_id = article_id + 100
+
+    # Проверка всех негативных кейсов валидации из Scenario Outline REQ-ART-003,
+    # включая приоритет 422 до 401 (невалидный токен) и 404 (несуществующая статья).
+    invalid_cases = [
+        (
+            "comments_sort=oldest",
+            None,
+            None,
+            "/comments_sort",
+            "must be one of ['rating', 'newest']",
+        ),
+        (
+            "comments_sort=RATING",
+            None,
+            None,
+            "/comments_sort",
+            "must be one of ['rating', 'newest']",
+        ),
+        (
+            "comments_sort=",
+            None,
+            None,
+            "/comments_sort",
+            "must be one of ['rating', 'newest']",
+        ),
+        (
+            "comments_sort=rating&comments_sort=newest",
+            None,
+            None,
+            "/comments_sort",
+            "must not be repeated",
+        ),
+        ("unknown=1", None, None, "/unknown", "unknown field"),
+        ("", {"a": 1}, None, "/a", "unknown field"),
+        ("", None, b'"raw"', "", "request body is not allowed"),
+    ]
+    for (
+        query_str,
+        json_body,
+        raw_body,
+        expected_pointer,
+        expected_detail,
+    ) in invalid_cases:
+        url = f"{LOCALHOST}/articles/{missing_id}"
+        if query_str:
+            url = f"{url}?{query_str}"
+        resp = requests.get(
+            url,
+            json=json_body,
+            data=raw_body,
+            headers=auth_headers("bogus_token"),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert_error(
+            resp,
+            "validation",
+            "Wrong request parameters structure",
+            errors=[{"pointer": expected_pointer, "detail": expected_detail}],
+        )
+
+    # Проверка, что при валидном comments_sort срабатывает 401 (приоритет 401 > 404).
+    resp_401 = requests.get(
+        f"{LOCALHOST}/articles/{missing_id}",
+        params={"comments_sort": "newest"},
+        headers=auth_headers("bogus_token"),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(resp_401, "invalid-token", "Missing or invalid token")
+
+    # Проверка, что при валидном comments_sort и отсутствующей статье возвращается 404.
+    resp_404 = requests.get(
+        f"{LOCALHOST}/articles/{missing_id}",
+        params={"comments_sort": "newest"},
+        headers=auth_headers(author_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_error(resp_404, "not-found", f"Cannot find article with id: {missing_id}")

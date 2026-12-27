@@ -76,12 +76,30 @@ HTTP-схемы запросов и ответов находятся в [server
 ### REQ-ART-003. Чтение полной статьи (`GET /articles/{article_id}`)
 
 - **GIVEN** существует активная (`is_deleted = false`) статья с `id = article_id`
-- **WHEN** клиент (гость или залогиненный пользователь с валидным токеном) вызывает `GET /articles/{article_id}` без query-параметров и тела
-- **THEN** сервер возвращает `200 OK` с объектом `{"article": {creation_date, title, body, author_preview, article_preview, likes, dislikes, rating, comments_count, comments, is_liked, is_disliked, tags}}`
+- **WHEN** клиент (гость без заголовка `Authorization` или авторизованный пользователь с валидным Bearer-токеном) вызывает `GET /articles/{article_id}` без тела запроса и с опциональным query-параметром `comments_sort` из набора `["rating", "newest"]` (по умолчанию `"rating"`)
+- **THEN** сервер возвращает `200 OK` (`Content-Type: application/json`) с объектом `{"article": {creation_date, title, body, author_preview, article_preview, likes, dislikes, rating, comments_count, comments, is_liked, is_disliked, tags}}`
 - **AND** `body` (JSON-массив блоков) и `article_preview` (`{"text", "image"}`) проверяются на синтаксическую валидность RFC 8259 (без `NaN`/`Infinity`) и встраиваются в HTTP-ответ без повторной десериализации/сериализации
-- **AND** `(likes, dislikes)` читаются за один SQL-запрос (`rating = likes - dislikes`), `(is_liked, is_disliked)` читаются за один SQL-запрос (для гостя оба `false`), `comments_count` согласован с возвращённым деревом `comments` (без удалённых комментариев), а `author_preview` обезличивается до `{"is_deleted": true}` при удалённом аккаунте автора (`REQ-USR-010`)
-- **AND** если статья не существует или мягко удалена — возвращается `404 /errors/not-found` (`"Cannot find article with id: <article_id>"`)
-- **AND** прямой доступ по `article_id` не блокируется чёрным списком вызывающего (ЧС действует в лентах статей `GET /articles/popular`, `GET /articles/new`, `GET /articles/personal`)
+- **AND** `(likes, dislikes)` читаются за один SQL-запрос (`rating = likes - dislikes`), `(is_liked, is_disliked)` читаются за один SQL-запрос (для гостя оба `false`), `comments_count` согласован с возвращённым деревом `comments` (без мягко удалённых комментариев), `comments` отсортировано согласно `comments_sort` (`REQ-CMT-004`), а `author_preview` обезличивается до `{"is_deleted": true}` при удалённом аккаунте автора (`REQ-USR-010`)
+- **AND** прямой доступ по `article_id` для всех реализованных ролей (`REQ-ART-010`, `REQ-CMT-007`: гость, залогиненный читатель, автор статьи/комментария, пользователь с игнор-листом) поддерживается одинаково для обоих режимов `comments_sort` и не блокируется чёрным списком вызывающего (ЧС действует в лентах статей `GET /articles/popular`, `GET /articles/new`, `GET /articles/personal`)
+- **AND** при валидных query-параметрах и переданном невалидном/пустом/истёкшем заголовке `Authorization` возвращается `401 /errors/invalid-token` (`"Missing or invalid token"`)
+- **AND** при валидных query-параметрах и валидной (или отсутствующей) авторизации, если статья не существует или мягко удалена — возвращается `404 /errors/not-found` (`"Cannot find article with id: <article_id>"`).
+
+**Scenario Outline:** валидация query-параметров и тела запроса `GET /articles/{article_id}` (приоритет `422 > 401 > 404`)
+- **GIVEN** клиент отправляет `GET /articles/{article_id}` с query-строкой `<query>` и телом `<body>` (в т.ч. при несуществующем `article_id` или невалидном токене)
+- **WHEN** сервер валидирует входные параметры запроса до проверки авторизации и обращения к БД
+- **THEN** сервер возвращает HTTP `422`, `Content-Type: application/problem+json`, `type: "/errors/validation"`, `detail: "Wrong request parameters structure"` и элемент ошибки с `<pointer>` и `detail: "<error_detail>"`
+
+**Examples:**
+
+| query | body | pointer | error_detail |
+|---|---|---|---|
+| `comments_sort=oldest` | — | `/comments_sort` | `must be one of ['rating', 'newest']` |
+| `comments_sort=RATING` | — | `/comments_sort` | `must be one of ['rating', 'newest']` |
+| `comments_sort=` | — | `/comments_sort` | `must be one of ['rating', 'newest']` |
+| `comments_sort=rating&comments_sort=newest` | — | `/comments_sort` | `must not be repeated` |
+| `unknown=1` | — | `/unknown` | `unknown field` |
+| — | `{"a": 1}` | `/a` | `unknown field` |
+| — | `"raw"` | `""` | `request body is not allowed` |
 
 ### REQ-ART-004. Выборочное чтение метаданных статьи (`GET /articles/{article_id}/data`)
 
