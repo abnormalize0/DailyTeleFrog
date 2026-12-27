@@ -1,0 +1,174 @@
+{
+  "entries": [
+    {
+      "path": "quality/tests/test_quality_scripts.py",
+      "base_sha256": "80b7f83ae93ab41b14ce9a9a7556131a949ac10c92a71011c9f4854a2a06dd8a",
+      "reason": "Сокращение test_helpers_contract.py до контракта tests/helpers.py и параметризация повторяющихся git-сценариев в test_quality_scripts.py (#182)"
+    },
+    {
+      "path": "tests/infra/ops/test_db_guard.py",
+      "base_sha256": "ded5194a7bb64662ab80a3c360cff6170d5d539cfef59a24e1b48f1c88a1f5d1",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/ops/test_db_guard_e2e.py",
+      "base_sha256": "c48fa78346ea32075b93b1c43c60a4711261e1f6d4e19fb85f54090686c2f563",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/perf/test_article_read_serialization.py",
+      "base_sha256": "202ccbb6c9d7a8e825a34e74d2e7a191fa6939bbbc5540c6fe599ae46824f2f4",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/perf/test_article_serialization.py",
+      "base_sha256": "7199ba0fb796c9f6eb7dff631fe92fd172afc79fe319a7d5401ba430c045f7e8",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/perf/test_comment_authors.py",
+      "base_sha256": "54a39367ea2dfd7a1c4e8526dfe6cdeb2bd0f037aecabf67b1ca6e91b1172aae",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/perf/test_query_efficiency.py",
+      "base_sha256": "552d332c0577d3a18688bcbe802d6ca641d729757afb010f7e3096ba756e939d",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/infra/perf/test_reaction_counts.py",
+      "base_sha256": "2e1af3d141b864b67483513ab026a4da00870e252b23e05af713e3c8275bf890",
+      "reason": "Объединение SQL-perf, serialization-perf и db_guard тестов, адаптация под очищенную сигнатуру user.authenticate (#182)"
+    },
+    {
+      "path": "tests/quality/test_helpers_contract.py",
+      "base_sha256": "76fefb2c961b47fccc5553e29be605c8bb3aeb12440e3cb8c46b1c2e0b95171f",
+      "reason": "Сокращение test_helpers_contract.py до контракта tests/helpers.py и параметризация повторяющихся git-сценариев в test_quality_scripts.py (#182)"
+    },
+    {
+      "path": "tests/security/db/test_consistent_reads.py",
+      "base_sha256": "6d29f0a98dfa906358b66d865cb7229e7cad9a1485f3d199a7f69d4c4a2c3beb",
+      "reason": "Удаление 7 избыточных тестов приватных хелперов из test_concurrency.py, перенос гонки реакций и устранение копипасты в test_consistent_reads.py (#182)"
+    },
+    {
+      "path": "tests/security/e2e/test_concurrency.py",
+      "base_sha256": "4656ab8b5431aed794f1f7869a53ab8616619a46ccb549a1f71e66e1f65f6c0f",
+      "reason": "Удаление 7 избыточных тестов приватных хелперов из test_concurrency.py, перенос гонки реакций и устранение копипасты в test_consistent_reads.py (#182)"
+    },
+    {
+      "path": "tests/spec/contracts/test_canonical_reaction_types.py",
+      "base_sha256": "cb6c97ea37d1bd23523dbb2606131ef23416af0877c78f33c7833ab1e0f4b7aa",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/contracts/test_canonical_relation_types.py",
+      "base_sha256": "0b52b50f3e6962e7f0e3e5237cf83d730ab90d257cfb53cb7c31e1c51e86ff06",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_dislike.py",
+      "base_sha256": "001ff09575fa3cd1c18359da92c63e02cc1d829aeb7b029e68b252ed0001a244",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_feed.py",
+      "base_sha256": "ae2049ac8c647d92a43f640303952efb14835294dcc46002df10e21be000051d",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_like.py",
+      "base_sha256": "deca593f013049f22c1e32ba15e59c83170602a3c668a610b43502cc722c70f5",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_new.py",
+      "base_sha256": "51050df8a3cf1b94b1e9188098fffd6d0133273ce0d71951922826cf0e1b9180",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_personal.py",
+      "base_sha256": "2b696816541be90de7a29d971fda382d874d9602b224e16132357a47fab9fe34",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_auth_max_length.py",
+      "base_sha256": "9c046f3ece65348743f3ce8e37174a6e66d6d14e61d181d0b543f0c8a39b5989",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_comments_dislike.py",
+      "base_sha256": "32502673ac865d3ed318c55da36c31276b733321c6784d64fff76aae697b377a",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_comments_like.py",
+      "base_sha256": "beb81105f6321320d8d68d98543a57539f39c2ccd58ee5e7a139af27e729c80f",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_cors.py",
+      "base_sha256": "37306afc06a6607689169579f1009b02eee1fa52352a2a33c1783ca0e09282a4",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_errors.py",
+      "base_sha256": "d7e826ff8755ca0e75dc7bb2e3438d63820d695fa5a0268376a965171e7adf6f",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_health.py",
+      "base_sha256": "72d2469912c5c66e879bc5bc3000d1887545b0c2a4567319576a388956491351",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_int_bounds_and_path_validation.py",
+      "base_sha256": "520e826eef9dce90cb622640407e491f2496dac3f136ce976c8bd53a00a80eab",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_int_query_path_parsing.py",
+      "base_sha256": "9ea2a58d7f57b8147eaa242cb850c57b54ef1b131cd4a3ff4e558bf90621bad3",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_logging.py",
+      "base_sha256": "52c513fd26621ee840b32653d4bd0286c3503e65a4b7d2fb39ee912457e9be12",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_openapi.py",
+      "base_sha256": "67e5d91d28055416064e53fc58424263a06aa593fac62bde21ee244fe21efe2d",
+      "reason": "Вливание проверок из удаляемых заплаточных файлов, покрытие 503 в REQ-SYS-001, объединение микро-тестов и контрактов CHECK/collation (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_reactions_unified.py",
+      "base_sha256": "8a6c359a776bd8e336caa144ce31abfd31fffabb30bf9906a951a2eb248bf1e5",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_tag_edge_whitespace.py",
+      "base_sha256": "a2170dec6fa5ae114e489329dcf35b84a558c16e8371fea55ae04ae678cdc774",
+      "reason": "Консолидация заплаточных e2e-файлов в доменные spec-файлы и единый test_input_validation.py без потери проверок (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_tags_blacklist.py",
+      "base_sha256": "35b902293c21b98b828d9b8d5b2670b6cf25dd4754aeaa5cfa07bcab964daa39",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_tags_subscription.py",
+      "base_sha256": "5b820977648a116def85b8d8e0e84df65c7ff225e960589e4997c6a433968602",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_users_blacklist.py",
+      "base_sha256": "1767f5aac2d013dbef54d29a67606151a76cae7487475aac564e8216c9ad62d4",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    },
+    {
+      "path": "tests/spec/routes/test_users_subscription.py",
+      "base_sha256": "4971264f2b586b308c2c08be3bf9c6d4b8e9659fbd6c3d5b83c8898260c262df",
+      "reason": "Устранение копипасты зеркальных пар like/dislike и subscription/blacklist через общие хелперы с сохранением collect_missing_route_tests (#182)"
+    }
+  ]
+}
