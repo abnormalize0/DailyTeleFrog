@@ -193,11 +193,10 @@ def test_canonical_reactions_consistent_across_single_and_batch_reads(
             username="reader",
             limit=10,
             cursor=None,
-            include_nonsub=True,
-            sort_column="rating",
-            sort_direction="descending",
+            feed="popular",
             include={},
             exclude={},
+            period="all",
             lower_rating=exp_rating,
             upper_rating=exp_rating,
         )

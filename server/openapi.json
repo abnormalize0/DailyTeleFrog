@@ -241,7 +241,7 @@
       },
       "ArticlePreviewResponse": {
         "additionalProperties": false,
-        "description": "Элемент ленты статей в GET /articles.",
+        "description": "Элемент ленты статей в /articles/popular, /articles/new, /articles/personal.",
         "properties": {
           "article_preview": {
             "$ref": "#/components/schemas/ArticlePreviewPayload"
@@ -344,7 +344,7 @@
       },
       "ArticlesFeedResponse": {
         "additionalProperties": false,
-        "description": "Ответ 200 GET /articles (см. decisions/0028).",
+        "description": "Ответ 200 лент статей (см. decisions/0035).",
         "properties": {
           "articles": {
             "items": {
@@ -1217,8 +1217,92 @@
   "openapi": "3.1.0",
   "paths": {
     "/articles": {
+      "post": {
+        "operationId": "articles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArticlesPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticleCreateResponse"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Location": {
+                "description": "Относительный URI созданной статьи",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Опубликовать новую статью",
+        "tags": [
+          "articles"
+        ]
+      }
+    },
+    "/articles/new": {
       "get": {
-        "operationId": "articles_get",
+        "operationId": "articles_new_get",
         "parameters": [
           {
             "in": "query",
@@ -1240,66 +1324,6 @@
               "maxLength": 256,
               "title": "Cursor",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "include_nonsub",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Include Nonsub",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort_column",
-            "required": false,
-            "schema": {
-              "default": "creation_date",
-              "enum": [
-                "creation_date",
-                "rating"
-              ],
-              "title": "Sort Column",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort_direction",
-            "required": false,
-            "schema": {
-              "default": "descending",
-              "enum": [
-                "descending",
-                "ascending"
-              ],
-              "title": "Sort Direction",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "upper_date",
-            "required": false,
-            "schema": {
-              "maximum": 9223372036854775807,
-              "minimum": -9223372036854775808,
-              "title": "Upper Date",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "lower_date",
-            "required": false,
-            "schema": {
-              "maximum": 9223372036854775807,
-              "minimum": -9223372036854775808,
-              "title": "Lower Date",
-              "type": "integer"
             }
           },
           {
@@ -1385,6 +1409,28 @@
               "type": "array"
             },
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "upper_date",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Upper Date",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lower_date",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Lower Date",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -1425,51 +1471,155 @@
           },
           {}
         ],
-        "summary": "Получить ленту статей",
+        "summary": "Получить ленту «Новая»",
         "tags": [
           "articles"
         ]
-      },
-      "post": {
-        "operationId": "articles_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ArticlesPostRequest"
-              }
+      }
+    },
+    "/articles/personal": {
+      "get": {
+        "operationId": "articles_personal_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "upper_rating",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Upper Rating",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lower_rating",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Lower Rating",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "include_tags",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string",
+                "x-no-edge-whitespace": true
+              },
+              "maxItems": 30,
+              "title": "Include Tags",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "exclude_tags",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string",
+                "x-no-edge-whitespace": true
+              },
+              "maxItems": 30,
+              "title": "Exclude Tags",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "include_authors",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "title": "Include Authors",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "exclude_authors",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "title": "Exclude Authors",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "upper_date",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Upper Date",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lower_date",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Lower Date",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ArticleCreateResponse"
+                  "$ref": "#/components/schemas/ArticlesFeedResponse"
                 }
               }
             },
-            "description": "Success",
-            "headers": {
-              "Location": {
-                "description": "Относительный URI созданной статьи",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad request"
+            "description": "Success"
           },
           "401": {
             "content": {
@@ -1480,16 +1630,6 @@
               }
             },
             "description": "Missing or invalid token"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request Entity Too Large"
           },
           "422": {
             "content": {
@@ -1507,7 +1647,179 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Опубликовать новую статью",
+        "summary": "Получить «Свою ленту» по подпискам",
+        "tags": [
+          "articles"
+        ]
+      }
+    },
+    "/articles/popular": {
+      "get": {
+        "operationId": "articles_popular_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "upper_rating",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Upper Rating",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lower_rating",
+            "required": false,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "title": "Lower Rating",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "include_tags",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string",
+                "x-no-edge-whitespace": true
+              },
+              "maxItems": 30,
+              "title": "Include Tags",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "exclude_tags",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string",
+                "x-no-edge-whitespace": true
+              },
+              "maxItems": 30,
+              "title": "Exclude Tags",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "include_authors",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "title": "Include Authors",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "exclude_authors",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "title": "Exclude Authors",
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "week",
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year",
+                "all"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticlesFeedResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request parameters"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {}
+        ],
+        "summary": "Получить ленту «Популярная»",
         "tags": [
           "articles"
         ]

@@ -43,9 +43,8 @@ def _feed(
     session: Session,
     *,
     username: str | None = None,
-    include_nonsub: bool = True,
-    sort_column: article_feed.SortColumn = "creation_date",
-    sort_direction: article_feed.SortDirection = "ascending",
+    feed: article_feed.FeedKind = "new",
+    period: article_feed.PopularPeriod = "all",
     include: Mapping[str, Sequence[str]] | None = None,
     exclude: Mapping[str, Sequence[str]] | None = None,
     lower_date: int | None = None,
@@ -58,9 +57,8 @@ def _feed(
     Args:
         session: сессия SQLAlchemy.
         username: имя пользователя для фильтрации по подпискам/ЧС.
-        include_nonsub: включать ли статьи без подписок.
-        sort_column: поле сортировки.
-        sort_direction: направление сортировки.
+        feed: вид ленты ("popular", "new", "personal").
+        period: период для `feed == "popular"`.
         include: включающие фильтры.
         exclude: исключающие фильтры.
         lower_date: нижняя включительная граница даты.
@@ -76,11 +74,10 @@ def _feed(
         username=username,
         limit=20,
         cursor=None,
-        include_nonsub=include_nonsub,
-        sort_column=sort_column,
-        sort_direction=sort_direction,
+        feed=feed,
         include={} if include is None else include,
         exclude={} if exclude is None else exclude,
+        period=period,
         lower_date=lower_date,
         upper_date=upper_date,
         lower_rating=lower_rating,
@@ -243,8 +240,7 @@ def test_feed_sorts_by_date(session: Session, add_user: Callable[[str], str]) ->
     old = _post(session, "author", creation_date=1)
     new = _post(session, "author", creation_date=2)
 
-    assert _feed(session) == [old, new]
-    assert _feed(session, sort_direction="descending") == [new, old]
+    assert _feed(session) == [new, old]
 
 
 def test_feed_sorts_by_rating(session: Session, add_user: Callable[[str], str]) -> None:
@@ -256,7 +252,7 @@ def test_feed_sorts_by_rating(session: Session, add_user: Callable[[str], str]) 
     article.like(session, liked, "reader")
     article.dislike(session, disliked, "reader")
 
-    assert _feed(session, sort_column="rating") == [disliked, neutral, liked]
+    assert _feed(session, feed="popular", period="all") == [liked, neutral, disliked]
 
 
 def test_feed_bounds_are_inclusive(
@@ -265,7 +261,7 @@ def test_feed_bounds_are_inclusive(
     add_user("author")
     articles = [_post(session, "author", creation_date=date) for date in (1, 2, 3, 4)]
 
-    assert _feed(session, lower_date=2, upper_date=3) == [articles[1], articles[2]]
+    assert _feed(session, lower_date=2, upper_date=3) == [articles[2], articles[1]]
 
 
 def test_feed_include_tags_requires_all(
@@ -288,7 +284,7 @@ def test_feed_exclude(session: Session, add_user: Callable[[str], str]) -> None:
     by_other = _post(session, "other")
     article.add_tags(session, ["a"], tagged)
 
-    assert _feed(session, exclude={"tags": ["a"]}) == [by_author, by_other]
+    assert _feed(session, exclude={"tags": ["a"]}) == [by_other, by_author]
     assert _feed(session, exclude={"authors": ["author"]}) == [by_other]
 
 
@@ -351,9 +347,9 @@ def test_feed_subscriptions_only(
     user.sub_user(session, "reader", "followed")
     user.sub_tag(session, "reader", "games")
 
-    assert _feed(session, username="reader", include_nonsub=False) == [
-        by_author,
+    assert _feed(session, username="reader", feed="personal") == [
         by_tag,
+        by_author,
     ]
 
 
@@ -364,17 +360,17 @@ def test_feed_without_subscriptions_is_empty(
     add_user("author")
     _post(session, "author")
 
-    assert _feed(session, username="reader", include_nonsub=False) == []
+    assert _feed(session, username="reader", feed="personal") == []
 
 
-def test_feed_anonymous_include_nonsub_false_raises(
+def test_feed_anonymous_personal_raises(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
     add_user("author")
     _post(session, "author")
 
-    with pytest.raises(ValueError, match="include_nonsub=False"):
-        _feed(session, include_nonsub=False)
+    with pytest.raises(ValueError, match="personal feed requires authenticated"):
+        _feed(session, feed="personal")
 
 
 def test_username_case_insensitive_ownership(
@@ -410,7 +406,7 @@ def test_username_case_insensitive_ownership(
     assert article.is_disliked(session, article_id, "reader")[1] is False
 
     user.sub_user(session, "reader", "FROG")
-    assert _feed(session, username="READER", include_nonsub=False) == [article_id]
+    assert _feed(session, username="READER", feed="personal") == [article_id]
 
     assert not article.delete(session, article_id, "FROG").is_error
 
@@ -441,7 +437,7 @@ def test_feed_author_filters_ignore_deleted_account(
     assert not user.delete(session, "deleted_author").is_error
 
     # Обычная лента без фильтров продолжает показывать статьи удалённого автора.
-    assert _feed(session) == [deleted_article, active_article]
+    assert _feed(session) == [active_article, deleted_article]
 
     assert _feed(session, include={"authors": ["deleted_author"]}) == []
     assert _feed(session, include={"authors": ["DELETED_AUTHOR"]}) == []
@@ -450,12 +446,12 @@ def test_feed_author_filters_ignore_deleted_account(
     ]
 
     assert _feed(session, exclude={"authors": ["deleted_author"]}) == [
-        deleted_article,
         active_article,
+        deleted_article,
     ]
     assert _feed(session, exclude={"authors": ["DELETED_AUTHOR"]}) == [
-        deleted_article,
         active_article,
+        deleted_article,
     ]
     assert _feed(session, exclude={"authors": ["deleted_author", "active_author"]}) == [
         deleted_article

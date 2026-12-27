@@ -151,7 +151,7 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
 ) -> None:
     """AC-02: на штатных данных одиночные чтения (`get_sub_*`, `get_blacklist_*`),
     парные чтения (`get_user_relations`, `get_tag_relations`) и `article.feed_get`
-    (`include_nonsub=True` и `False`) интерпретируют `relation_type` одинаково,
+    (`feed="new"` и `feed="personal"`) интерпретируют `relation_type` одинаково,
     включая переключение подписки и блокировки.
     """
     add_user("reader")
@@ -220,9 +220,7 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
         username="reader",
         limit=20,
         cursor=None,
-        include_nonsub=True,
-        sort_column="creation_date",
-        sort_direction="descending",
+        feed="new",
         include={},
         exclude={},
     )
@@ -231,9 +229,7 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
         username="reader",
         limit=20,
         cursor=None,
-        include_nonsub=False,
-        sort_column="creation_date",
-        sort_direction="descending",
+        feed="personal",
         include={},
         exclude={},
     )
@@ -261,9 +257,7 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
         username="reader",
         limit=20,
         cursor=None,
-        include_nonsub=True,
-        sort_column="creation_date",
-        sort_direction="descending",
+        feed="new",
         include={},
         exclude={},
     )
@@ -272,9 +266,7 @@ def test_canonical_relations_consistent_across_single_pair_and_feed_reads(
         username="reader",
         limit=20,
         cursor=None,
-        include_nonsub=False,
-        sort_column="creation_date",
-        sort_direction="descending",
+        feed="personal",
         include={},
         exclude={},
     )
@@ -290,7 +282,7 @@ def test_legacy_ci_noncanonical_relation_row_consistent_across_readers(
     """AC-02: в изолированной схеме с унаследованным `utf8mb4_0900_ai_ci`
     существующие неканонические записи (`'SUBSCRIPTION'`, `'subscrïption'`,
     `'BLACKLIST'`, `'blácklist'`) одинаково интерпретируются одиночными и
-    парными чтениями связей и `article.feed_get` (`include_nonsub=True` и `False`).
+    парными чтениями связей и `article.feed_get` (`feed="new"` и `feed="personal"`).
     """
     try:
         with db_engine.begin() as conn:
@@ -464,9 +456,7 @@ def test_legacy_ci_noncanonical_relation_row_consistent_across_readers(
                 username="reader",
                 limit=20,
                 cursor=None,
-                include_nonsub=True,
-                sort_column="creation_date",
-                sort_direction="descending",
+                feed="new",
                 include={},
                 exclude={},
             )
@@ -475,9 +465,7 @@ def test_legacy_ci_noncanonical_relation_row_consistent_across_readers(
                 username="reader",
                 limit=20,
                 cursor=None,
-                include_nonsub=False,
-                sort_column="creation_date",
-                sort_direction="descending",
+                feed="personal",
                 include={},
                 exclude={},
             )

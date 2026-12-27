@@ -120,9 +120,9 @@ def test_parse_query_value_handles_int_max_str_digits_limit() -> None:
 def test_parse_query_articles_rejects_non_canonical_int_fields(
     field_name: str, raw_value: str
 ) -> None:
-    """`GET /articles` отклоняет неканонические `int`-параметры с 422 `must be int`."""
+    """Ленты статей отклоняют неканонические `int`-параметры с 422 `must be int`."""
     with shared.app.test_request_context("/", query_string={field_name: raw_value}):
-        parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+        parsed, response = shared.parse_query(schemas.ArticlesNewGetQuery)
 
     assert parsed is None
     assert response is not None
@@ -134,11 +134,11 @@ def test_parse_query_articles_rejects_non_canonical_int_fields(
 
 
 def test_parse_query_articles_accepts_canonical_zero_negative_and_positive() -> None:
-    """Валидные канонические `0`, `-1`, `-5`, `10` принимаются в `ArticlesGetQuery`."""
+    """Валидные канонические `0`, `-1`, `-5`, `10` проходят `ArticlesNewGetQuery`."""
     with shared.app.test_request_context(
         "/?limit=10&lower_date=-1&upper_date=0&lower_rating=-5&upper_rating=0"
     ):
-        parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+        parsed, response = shared.parse_query(schemas.ArticlesNewGetQuery)
 
     assert response is None
     assert parsed is not None

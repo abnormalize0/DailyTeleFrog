@@ -6,6 +6,9 @@
 """
 
 from . import articles
+from . import articles_popular
+from . import articles_new
+from . import articles_personal
 from . import articles_item
 from . import articles_data
 from . import articles_like
@@ -37,6 +40,9 @@ __all__ = [
     "articles_dislike",
     "articles_item",
     "articles_like",
+    "articles_new",
+    "articles_personal",
+    "articles_popular",
     "auth_login",
     "auth_logout",
     "auth_logout_all",

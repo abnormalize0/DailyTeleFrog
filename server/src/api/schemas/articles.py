@@ -1,6 +1,7 @@
 """
-Схемы запросов и ответов для ресурсов статей и комментариев к статьям
-(`/articles`, `/articles/{id}`, `/articles/{id}/data`, `/articles/{id}/comments`).
+Схемы запросов и ответов для ресурсов статей, лент и комментариев к статьям
+(`/articles`, `/articles/popular`, `/articles/new`, `/articles/personal`,
+`/articles/{id}`, `/articles/{id}/data`, `/articles/{id}/comments`).
 """
 
 from __future__ import annotations
@@ -19,7 +20,12 @@ from pydantic import (
 from pydantic_core import InitErrorDetails
 
 from ...db.article import SerializedJson
-from ...db.article_feed import FeedCursor, SortColumn, SortDirection, decode_cursor
+from ...db.article_feed import (
+    POPULAR_DEFAULT_PERIOD,
+    FeedCursor,
+    PopularPeriod,
+    decode_cursor,
+)
 from ...db.scheme.base import INT32_MAX, INT64_MAX, INT64_MIN
 from .base import (
     ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
@@ -63,7 +69,7 @@ ArticleDataField = Literal[
 ARTICLE_DATA_FIELDS: tuple[str, ...] = get_args(ArticleDataField)
 
 # Максимальное число тегов у одной статьи при создании. Согласовано с
-# ARTICLE_FILTER_MAX_ITEMS в GET /articles и ограничивает число вставок
+# ARTICLE_FILTER_MAX_ITEMS в лентах статей и ограничивает число вставок
 # в article_tags за один запрос.
 ARTICLE_TAGS_MAX_ITEMS = 30
 
@@ -218,7 +224,7 @@ class ArticleCreateResponse(ApiResponseModel):
     article_id: int
 
 
-# Ограничение на число элементов в списочных фильтрах ленты GET /articles.
+# Ограничение на число элементов в списочных фильтрах лент статей.
 # В MySQL 8 действует жёсткий лимит в 61 таблицу на join-блок (ER_TOO_MANY_TABLES,
 # код 1116), а каждый уникальный тег в include_tags добавляет отдельный
 # коррелированный EXISTS по article_tags
@@ -228,14 +234,14 @@ class ArticleCreateResponse(ApiResponseModel):
 ARTICLE_FILTER_MAX_ITEMS = 30
 
 
-# Параметры keyset/cursor-пагинации GET /articles (см. decisions/0028).
+# Параметры keyset/cursor-пагинации лент статей (см. decisions/0035).
 ARTICLES_DEFAULT_LIMIT = 20
 ARTICLES_MAX_LIMIT = 50
 ARTICLES_CURSOR_MAX_LENGTH = 256
 
 
-class ArticlesGetQuery(StrictQueryModel):
-    """Query-параметры GET /articles."""
+class _ArticlesFeedBaseQuery(StrictQueryModel):
+    """Общие query-параметры пагинации и фильтрации для всех трёх лент статей."""
 
     limit: int = Field(
         default=ARTICLES_DEFAULT_LIMIT,
@@ -246,11 +252,6 @@ class ArticlesGetQuery(StrictQueryModel):
         default=None,
         max_length=ARTICLES_CURSOR_MAX_LENGTH,
     )
-    include_nonsub: bool = Field(default=True)
-    sort_column: SortColumn = Field(default="creation_date")
-    sort_direction: SortDirection = Field(default="descending")
-    upper_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
-    lower_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     upper_rating: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     lower_rating: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
     include_tags: list[TagFilterItem] = Field(
@@ -272,9 +273,70 @@ class ArticlesGetQuery(StrictQueryModel):
 
     _parsed_cursor: FeedCursor | None = PrivateAttr(default=None)
 
+    def _collect_rating_bounds_errors(self) -> list[InitErrorDetails]:
+        """Проверяет согласованность диапазона рейтинга."""
+        if (
+            self.lower_rating is not None
+            and self.upper_rating is not None
+            and self.lower_rating > self.upper_rating
+        ):
+            return [
+                InitErrorDetails(
+                    type="value_error",
+                    loc=("lower_rating",),
+                    input=self.lower_rating,
+                    ctx={
+                        "error": ValueError(
+                            "must be less than or equal to upper_rating"
+                        )
+                    },
+                )
+            ]
+        return []
+
+    def parsed_cursor(self) -> FeedCursor | None:
+        """Возвращает уже провалидированный `FeedCursor` или `None`."""
+        return self._parsed_cursor
+
+
+class ArticlesPopularGetQuery(_ArticlesFeedBaseQuery):
+    """Query-параметры GET /articles/popular."""
+
+    period: PopularPeriod = Field(default=POPULAR_DEFAULT_PERIOD)
+
     @model_validator(mode="after")
-    def _validate_feed_params(self) -> ArticlesGetQuery:
-        """Проверяет согласованность диапазонов и декодирует keyset-курсор."""
+    def _validate_popular_params(self) -> ArticlesPopularGetQuery:
+        """Проверяет границы рейтинга и декодирует курсор ленты «Популярная»."""
+        line_errors = self._collect_rating_bounds_errors()
+        if self.cursor is not None:
+            try:
+                self._parsed_cursor = decode_cursor(self.cursor, "popular", self.period)
+            except ValueError as exc:
+                line_errors.append(
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("cursor",),
+                        input=self.cursor,
+                        ctx={"error": exc},
+                    )
+                )
+        if line_errors:
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__, line_errors
+            )
+        return self
+
+
+class _ArticlesChronoFeedQuery(_ArticlesFeedBaseQuery):
+    """Общие query-параметры хронологических лент (`GET /articles/new`,
+    `GET /articles/personal`), дополняющие базу диапазоном дат публикации.
+    """
+
+    upper_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
+    lower_date: int | None = Field(default=None, ge=INT64_MIN, le=INT64_MAX)
+
+    def _collect_chrono_bounds_errors(self) -> list[InitErrorDetails]:
+        """Проверяет согласованность диапазонов дат и рейтинга."""
         line_errors: list[InitErrorDetails] = []
         if (
             self.lower_date is not None
@@ -291,28 +353,20 @@ class ArticlesGetQuery(StrictQueryModel):
                     },
                 )
             )
-        if (
-            self.lower_rating is not None
-            and self.upper_rating is not None
-            and self.lower_rating > self.upper_rating
-        ):
-            line_errors.append(
-                InitErrorDetails(
-                    type="value_error",
-                    loc=("lower_rating",),
-                    input=self.lower_rating,
-                    ctx={
-                        "error": ValueError(
-                            "must be less than or equal to upper_rating"
-                        )
-                    },
-                )
-            )
+        line_errors.extend(self._collect_rating_bounds_errors())
+        return line_errors
+
+
+class ArticlesNewGetQuery(_ArticlesChronoFeedQuery):
+    """Query-параметры GET /articles/new."""
+
+    @model_validator(mode="after")
+    def _validate_new_params(self) -> ArticlesNewGetQuery:
+        """Проверяет границы дат/рейтинга и декодирует курсор ленты «Новая»."""
+        line_errors = self._collect_chrono_bounds_errors()
         if self.cursor is not None:
             try:
-                self._parsed_cursor = decode_cursor(
-                    self.cursor, self.sort_column, self.sort_direction
-                )
+                self._parsed_cursor = decode_cursor(self.cursor, "new")
             except ValueError as exc:
                 line_errors.append(
                     InitErrorDetails(
@@ -328,13 +382,35 @@ class ArticlesGetQuery(StrictQueryModel):
             )
         return self
 
-    def parsed_cursor(self) -> FeedCursor | None:
-        """Возвращает уже провалидированный `FeedCursor` или `None`."""
-        return self._parsed_cursor
+
+class ArticlesPersonalGetQuery(_ArticlesChronoFeedQuery):
+    """Query-параметры GET /articles/personal."""
+
+    @model_validator(mode="after")
+    def _validate_personal_params(self) -> ArticlesPersonalGetQuery:
+        """Проверяет границы дат/рейтинга и декодирует курсор «Своей ленты»."""
+        line_errors = self._collect_chrono_bounds_errors()
+        if self.cursor is not None:
+            try:
+                self._parsed_cursor = decode_cursor(self.cursor, "personal")
+            except ValueError as exc:
+                line_errors.append(
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=("cursor",),
+                        input=self.cursor,
+                        ctx={"error": exc},
+                    )
+                )
+        if line_errors:
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__, line_errors
+            )
+        return self
 
 
 class ArticlePreviewResponse(ApiResponseModel):
-    """Элемент ленты статей в GET /articles."""
+    """Элемент ленты статей в /articles/popular, /articles/new, /articles/personal."""
 
     id: int
     title: str
@@ -351,7 +427,7 @@ class ArticlePreviewResponse(ApiResponseModel):
 
 
 class ArticlesFeedResponse(ApiResponseModel):
-    """Ответ 200 GET /articles (см. decisions/0028)."""
+    """Ответ 200 лент статей (см. decisions/0035)."""
 
     articles: list[ArticlePreviewResponse]
     next_cursor: str | None

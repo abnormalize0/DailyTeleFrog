@@ -190,7 +190,8 @@ def validate_raw_json_object_bytes(raw: object, *, field_name: str) -> bytes:
     и возвращает её UTF-8 байты без построения Python-дерева (`json.loads`).
 
     Используется на горячих путях чтения статей (`GET /articles/{id}`,
-    `GET /articles`), чтобы гарантированно не отдавать клиенту синтаксически
+    `GET /articles/popular`, `GET /articles/new`, `GET /articles/personal`),
+    чтобы гарантированно не отдавать клиенту синтаксически
     битый HTTP JSON при повреждении данных в БД, но при этом не тратить CPU и
     память на десериализацию и повторную сериализацию `article_preview`.
 

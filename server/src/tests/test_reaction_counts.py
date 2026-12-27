@@ -291,9 +291,7 @@ def test_get_article_preview_and_pages_get_single_reaction_query(
     assert len(_reaction_count_queries(preview_sql, "article_reactions")) == 1
 
     with _capture_sql(session) as feed_sql:
-        st_f, feed = backend.feed_get(
-            session, "u1", 5, None, True, "creation_date", "descending", {}, {}
-        )
+        st_f, feed = backend.feed_get(session, "u1", 5, None, "new", {}, {})
     assert not st_f.is_error and feed is not None
     articles = feed["articles"]
     assert isinstance(articles, list)

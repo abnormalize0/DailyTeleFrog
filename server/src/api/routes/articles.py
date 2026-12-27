@@ -1,6 +1,7 @@
 """
-Этот файл служит для хранения API-методов пути /articles: публикация статьи
-(POST) и лента статей с превью (GET).
+Этот файл служит для хранения API-метода публикации статьи (`POST /articles`)
+и общих хелперов сборки HTTP-ответа и фильтров для маршрутов лент статей
+(`/articles/popular`, `/articles/new`, `/articles/personal`).
 """
 
 from collections.abc import Mapping
@@ -17,15 +18,13 @@ from ..schemas import (
     ArticleCreateResponse,
     ArticlePreviewPayload,
     ArticlesFeedResponse,
-    ArticlesGetQuery,
     ArticlesPostRequest,
 )
+from ..schemas.articles import _ArticlesFeedBaseQuery
 from ..shared import (
     app,
     get_session,
-    optional_auth,
     parse_body,
-    parse_query,
     problem_response,
     require_auth,
 )
@@ -44,20 +43,6 @@ register_contract(
         success_status=201,
         response_headers=(("Location", "Относительный URI созданной статьи"),),
         error_types=(ErrorType.InvalidParameters,),
-    )
-)
-
-register_contract(
-    RouteContract(
-        path="/articles",
-        method="get",
-        operation_id="articles_get",
-        summary="Получить ленту статей",
-        tag="articles",
-        auth="optional",
-        query_model=ArticlesGetQuery,
-        response_model=ArticlesFeedResponse,
-        success_status=200,
     )
 )
 
@@ -156,7 +141,37 @@ def api_articles_post() -> ResponseReturnValue:
         return response_body, 201, {"Location": f"/articles/{article_id}"}
 
 
-def _build_feed_response(feed: Mapping[str, object]) -> Response:
+def extract_feed_filters(
+    query: _ArticlesFeedBaseQuery,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Собирает словари `include` и `exclude` из провалидированной query-схемы ленты.
+
+    Args:
+        query: провалидированная query-модель одной из трёх лент статей.
+
+    Returns:
+        Пара `(include, exclude)` со списками тегов и авторов.
+    """
+    include = {
+        k: v
+        for k, v in (
+            ("tags", query.include_tags),
+            ("authors", query.include_authors),
+        )
+        if v
+    }
+    exclude = {
+        k: v
+        for k, v in (
+            ("tags", query.exclude_tags),
+            ("authors", query.exclude_authors),
+        )
+        if v
+    }
+    return include, exclude
+
+
+def build_feed_response(feed: Mapping[str, object]) -> Response:
     """Валидирует метаданные ленты через `ArticlesFeedResponse` и собирает JSON
     без повторной десериализации/сериализации `article_preview`.
 
@@ -222,132 +237,3 @@ def _build_feed_response(feed: Mapping[str, object]) -> Response:
     response = Response(chunks, status=200, content_type="application/json")
     response.content_length = sum(len(chunk) for chunk in chunks)
     return response
-
-
-@app.route("/articles", methods=["GET"])
-@log_request
-@log.timer(config.log_server_api)
-@safe_api
-def api_articles_get() -> ResponseReturnValue:
-    """Возвращает порцию ленты статей с превью и keyset/cursor-пагинацией.
-
-    Принимает (query-строка, см. schemas.ArticlesGetQuery и decisions/0028;
-    списочные фильтры передаются повторением параметра: ?include_tags=a&include_tags=b):
-        - limit (int, опционально, по умолчанию 20, от 1 до 50) — максимальное
-          число статей в ответе.
-        - cursor (str, опционально) — opaque курсор из поля `next_cursor`
-          предыдущего ответа; должен соответствовать текущим `sort_column` и
-          `sort_direction`.
-        - include_nonsub (bool: true/false, опционально, по умолчанию true) — если
-          явно передано false, в выборку попадают только статьи от авторов/с тегами,
-          на которые вызывающий подписан; требует валидный access-токен (иначе 401).
-        - sort_column (str, опционально) — "creation_date" или "rating"; по умолчанию
-          "creation_date".
-        - sort_direction (str, опционально) — "descending" или "ascending"; по умолчанию
-          "descending".
-        - upper_date, lower_date (int, опционально) — включительные верхняя/нижняя
-          границы `creation_date` (мс с 1970 года), применяются независимо от
-          `sort_column` (и до вычисления рейтинга при `sort_column == "rating"`).
-        - upper_rating, lower_rating (int, опционально) — включительные верхняя/нижняя
-          границы `rating`, применяются независимо от `sort_column`.
-        - include_tags, include_authors (list, опционально) — ограничивают выборку:
-          include_tags — статья должна содержать ВСЕ перечисленные теги (без
-          ведущих и хвостовых пробельных/невидимых символов);
-          include_authors — автор статьи должен быть одним из перечисленных.
-        - exclude_tags, exclude_authors (list, опционально) — исключают из выборки
-          статьи с любым из перечисленных тегов (без ведущих и хвостовых
-          пробельных/невидимых символов) или любым из перечисленных авторов.
-
-        Заголовок Authorization: Bearer <access_token> (опционально при
-        include_nonsub=true; обязательно при include_nonsub=false) — если передан
-        и валиден, влияет на автоматическое исключение заблокированных тегов/авторов,
-        на фильтр include_nonsub и на поля is_liked/is_disliked; если не передан
-        при include_nonsub=true, лента формируется как для гостя.
-
-    Отдает:
-        200 и JSON:
-        - articles (list) — список превью статей в порядке сортировки. Превью
-          статьи содержит: id, title, creation_date, author_preview (avatar,
-          nickname, description, username, is_deleted; у удалённого аккаунта только
-          is_deleted), article_preview ({"text", "image"}), likes, dislikes,
-          rating, comments_count, tags, is_liked, is_disliked.
-        - next_cursor (str | None) — курсор для следующей порции ленты; `None`,
-          если `has_more` равен `False`.
-        - has_more (bool) — есть ли ещё статьи после текущей порции.
-
-    Ошибки:
-        - 422 /errors/validation — если query-параметры нарушают схему
-          schemas.ArticlesGetQuery (включая `lower_date > upper_date`,
-          `lower_rating > upper_rating`, невалидный `cursor` или несовпадение
-          курсора с `sort_column`/`sort_direction`).
-        - 401 /errors/invalid-token — если заголовок Authorization передан, но
-          токен не найден/истёк, либо передано `include_nonsub=false` без токена.
-
-    Контракт:
-        Для авторизованного вызывающего из выборки всегда убираются статьи от
-        заблокированных им авторов и статьи с заблокированными им тегами (это
-        происходит независимо от exclude_tags/exclude_authors и не отключается).
-        Если include_nonsub == False, дополнительно остаются только статьи, автор
-        которых или хотя бы один тег которых входит в подписки вызывающего; если у
-        него вообще нет подписок, возвращается пустой список `articles` с
-        `has_more=False` и `next_cursor=None`.
-        В фильтрах include_authors и exclude_authors удалённые аккаунты трактуются
-        как несуществующие (не находят и не исключают статьи), тогда как в обычной
-        ленте без этих фильтров их статьи отображаются с обезличенным author_preview.
-    """
-    query, error = parse_query(ArticlesGetQuery)
-    if error is not None:
-        return error
-    if query is None:
-        raise RuntimeError("Unreachable")
-
-    include = {
-        k: v
-        for k, v in (
-            ("tags", query.include_tags),
-            ("authors", query.include_authors),
-        )
-        if v
-    }
-    exclude = {
-        k: v
-        for k, v in (
-            ("tags", query.exclude_tags),
-            ("authors", query.exclude_authors),
-        )
-        if v
-    }
-
-    with get_session() as session:
-        # «Своя лента» (include_nonsub=false) доступна только авторизованным
-        # пользователям (см. decisions/0014 и decisions/0028).
-        if query.include_nonsub is False:
-            username, auth_error = require_auth(session)
-        else:
-            username, auth_error = optional_auth(session)
-        if auth_error:
-            return auth_error
-        status, feed = backend.feed_get(
-            session,
-            username,
-            query.limit,
-            query.parsed_cursor(),
-            query.include_nonsub,
-            query.sort_column,
-            query.sort_direction,
-            include,
-            exclude,
-            lower_date=query.lower_date,
-            upper_date=query.upper_date,
-            lower_rating=query.lower_rating,
-            upper_rating=query.upper_rating,
-            raw_json=True,
-        )
-        if status.is_error:
-            session.rollback()
-            return problem_response(status)
-        if feed is None:
-            raise RuntimeError("Unreachable")
-
-        session.commit()
-        return _build_feed_response(feed)

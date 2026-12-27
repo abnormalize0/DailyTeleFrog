@@ -48,9 +48,9 @@ def test_articles_get_query_rejects_int64_overflow(
     bad_value: int,
     expected_detail: str,
 ) -> None:
-    """Фильтры дат и рейтинга в `GET /articles` отвергают значения вне INT64."""
+    """Фильтры дат и рейтинга в лентах статей отвергают значения вне INT64."""
     parsed, errors = validation.validate_model(
-        schemas.ArticlesGetQuery, {field_name: bad_value}
+        schemas.ArticlesNewGetQuery, {field_name: bad_value}
     )
 
     assert parsed is None
@@ -66,9 +66,9 @@ def test_articles_get_query_accepts_int64_boundaries(
     field_name: str,
     boundary_value: int,
 ) -> None:
-    """Граничные значения INT64 допустимы в фильтрах `GET /articles`."""
+    """Граничные значения INT64 допустимы в фильтрах лент статей."""
     parsed, errors = validation.validate_model(
-        schemas.ArticlesGetQuery, {field_name: boundary_value}
+        schemas.ArticlesNewGetQuery, {field_name: boundary_value}
     )
 
     assert errors == []
@@ -115,25 +115,26 @@ def test_articles_comments_post_accepts_parent_boundaries(valid_parent: int) -> 
 @pytest.mark.parametrize(
     "bad_payload",
     (
-        {"s": "creation_date", "d": "descending", "v": 100, "id": _INT32_MAX + 1},
-        {"s": "creation_date", "d": "descending", "v": 100, "id": 10**310},
-        {"s": "creation_date", "d": "descending", "v": _INT64_MAX + 1, "id": 1},
-        {"s": "creation_date", "d": "descending", "v": _INT64_MIN - 1, "id": 1},
-        {"s": "rating", "d": "descending", "v": 10**310, "id": 1},
-        {"s": "rating", "d": "descending", "v": -(10**310), "id": 1},
+        {"f": "new", "v": 100, "id": _INT32_MAX + 1},
+        {"f": "new", "v": 100, "id": 10**310},
+        {"f": "new", "v": _INT64_MAX + 1, "id": 1},
+        {"f": "new", "v": _INT64_MIN - 1, "id": 1},
+        {"f": "popular", "p": "week", "w": 100, "v": 10**310, "id": 1},
+        {"f": "popular", "p": "week", "w": 100, "v": -(10**310), "id": 1},
+        {"f": "popular", "p": "week", "w": _INT64_MAX + 1, "v": 0, "id": 1},
+        {"f": "popular", "p": "week", "w": _INT64_MIN - 1, "v": 0, "id": 1},
     ),
 )
 def test_decode_cursor_rejects_out_of_bounds_integers(
     bad_payload: dict[str, object],
 ) -> None:
-    """`decode_cursor` отклоняет `id` > INT32_MAX и `v` вне INT64."""
+    """`decode_cursor` отклоняет `id` > INT32_MAX и `v`/`w` вне INT64."""
     raw = _encode_raw_cursor(bad_payload)
-    sort_col: article_feed.SortColumn = (
-        "rating" if bad_payload["s"] == "rating" else "creation_date"
-    )
+    feed: article_feed.FeedKind = "popular" if bad_payload["f"] == "popular" else "new"
+    period: article_feed.PopularPeriod | None = "week" if feed == "popular" else None
 
     with pytest.raises(ValueError, match="invalid cursor"):
-        article_feed.decode_cursor(raw, sort_col, "descending")
+        article_feed.decode_cursor(raw, feed, period)
 
 
 @pytest.mark.parametrize(
@@ -144,16 +145,29 @@ def test_decode_cursor_rejects_out_of_bounds_integers(
     ),
 )
 def test_decode_cursor_accepts_int_boundaries(sort_val: int, article_id: int) -> None:
-    """`decode_cursor` принимает точные границы INT64 (`v`) и INT32 (`id`)."""
-    cursor = article_feed.FeedCursor(
-        sort_column="creation_date",
-        sort_direction="descending",
+    """`decode_cursor` принимает точные границы INT64 (`v`, `w`) и INT32 (`id`)."""
+    new_cursor = article_feed.FeedCursor(
+        feed="new",
         sort_value=sort_val,
         article_id=article_id,
     )
-    encoded = article_feed.encode_cursor(cursor)
+    assert article_feed.decode_cursor(
+        article_feed.encode_cursor(new_cursor), "new"
+    ) == (new_cursor)
 
-    assert article_feed.decode_cursor(encoded, "creation_date", "descending") == cursor
+    pop_cursor = article_feed.FeedCursor(
+        feed="popular",
+        period="week",
+        window_start=sort_val,
+        sort_value=sort_val,
+        article_id=article_id,
+    )
+    assert (
+        article_feed.decode_cursor(
+            article_feed.encode_cursor(pop_cursor), "popular", "week"
+        )
+        == pop_cursor
+    )
 
 
 @pytest.mark.parametrize(
@@ -219,22 +233,30 @@ def test_openapi_exposes_int_bounds() -> None:
 
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    articles_path = paths["/articles"]
-    assert isinstance(articles_path, dict)
-    articles_get = articles_path["get"]
-    assert isinstance(articles_get, dict)
-    articles_params = articles_get["parameters"]
-    assert isinstance(articles_params, list)
-    query_props: dict[str, object] = {}
-    for param in articles_params:
-        assert isinstance(param, dict)
-        if param.get("in") == "query":
-            query_props[str(param["name"])] = param["schema"]
-    for field_name in ("lower_date", "upper_date", "lower_rating", "upper_rating"):
-        field_schema = query_props[field_name]
-        assert isinstance(field_schema, dict)
-        assert field_schema["minimum"] == _INT64_MIN
-        assert field_schema["maximum"] == _INT64_MAX
+    for feed_path, expected_int64_fields in (
+        ("/articles/new", ("lower_date", "upper_date", "lower_rating", "upper_rating")),
+        (
+            "/articles/personal",
+            ("lower_date", "upper_date", "lower_rating", "upper_rating"),
+        ),
+        ("/articles/popular", ("lower_rating", "upper_rating")),
+    ):
+        feed_path_item = paths[feed_path]
+        assert isinstance(feed_path_item, dict)
+        feed_get = feed_path_item["get"]
+        assert isinstance(feed_get, dict)
+        feed_params = feed_get["parameters"]
+        assert isinstance(feed_params, list)
+        query_props: dict[str, object] = {}
+        for param in feed_params:
+            assert isinstance(param, dict)
+            if param.get("in") == "query":
+                query_props[str(param["name"])] = param["schema"]
+        for field_name in expected_int64_fields:
+            field_schema = query_props[field_name]
+            assert isinstance(field_schema, dict)
+            assert field_schema["minimum"] == _INT64_MIN
+            assert field_schema["maximum"] == _INT64_MAX
 
     comment_post = oa_schemas["ArticlesCommentsPostRequest"]
     assert isinstance(comment_post, dict)

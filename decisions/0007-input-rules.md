@@ -7,7 +7,7 @@ scope: [backend, frontend]
 areas: [api, users, articles, comments]
 files: [server/src/api/schemas/base.py, server/src/api/schemas/, server/src/api/text_rules.py, server/src/api/validation.py, server/tests/helpers.py]
 date: 2026-11-01
-updated: 2026-12-26
+updated: 2026-12-27
 superseded_by:
 supersedes:
 ---
@@ -35,7 +35,7 @@ supersedes:
 | `title` статьи | до 512 символов, хотя бы один видимый символ, без управляющих символов |
 | `text` комментария | до 512 символов, хотя бы один видимый символ (многострочный: `\n`, `\r`, `\t` разрешены) |
 | теги в `POST /articles` и `/tags/subscription`, `/tags/blacklist` | до 64 символов, хотя бы один видимый символ, без управляющих символов, без ведущих и хвостовых пробельных/невидимых символов (`TagItem`, `TagScalar`; внутренние пробелы разрешены) |
-| фильтры `include_tags`, `exclude_tags` в `GET /articles` | без ведущих и хвостовых пробельных/невидимых символов (`TagFilterItem`; остальные ограничения тегов к фильтрам не применяются) |
+| фильтры `include_tags`, `exclude_tags` в лентах статей (`GET /articles/popular`, `/articles/new`, `/articles/personal`) | без ведущих и хвостовых пробельных/невидимых символов (`TagFilterItem`; остальные ограничения тегов к фильтрам не применяются) |
 | `body` статьи | не пустой объект (многострочный текст внутри разрешён) |
 
 Видимым не считается всё, что выглядит как пустота: пробелы любой ширины, табы, переносы строк, управляющие и форматирующие символы (например U+200B) и символы-заполнители (например U+3164). Символ определяется по категории Unicode из `unicodedata`, заполнители перечислены в `src/api/text_rules.py` (`_INVISIBLE_CHARS`).
@@ -61,7 +61,7 @@ supersedes:
 - Вход и проверка текущего пароля не проверяют формат и `min_length`: иначе аккаунты, созданные до появления правил, не смогли бы войти, а ответ раскрывал бы политику паролей вместо единой ошибки; переданный при входе `username` приводится к нижнему регистру. При этом единый защитный потолок `AUTH_FIELD_MAX_LENGTH = 1024` (при глобальном `MAX_CONTENT_LENGTH = 2 МиБ`, см. [0032](0032-content-limits-blocks-and-server-preview.md)) отсекает крупные строки с кодом `422` до `hashlib`/PBKDF2 и MySQL, не затрагивая легитимных пользователей и не раскрывая лимиты отдельных полей.
 - Лимиты `avatar` (2048 + `OPTIONAL_URL_PATTERN`), `description` (1024), `title` (256), `Comment.text` (2048), блочный `body` (`1..64 × 2048`), `preview_text`/`preview_image` (`article_preview`) и `MAX_CONTENT_LENGTH = 2 МиБ` обновлены в [0032](0032-content-limits-blocks-and-server-preview.md).
 - Теги с ведущими или хвостовыми пробельными/невидимыми символами (`" RPG"`, `"RPG "`, `"RPG\u200b"` и т.п.) явно отклоняются с `422` (`x-no-edge-whitespace: true` в `openapi.json`) без молчаливого тримминга, чтобы в MySQL (`utf8mb4_0900_ai_ci`, `NO PAD`) не плодились визуальные дубликаты и не обходились подписки/чёрный список; клиент должен сам обрезать крайние пробелы перед отправкой.
-- Фильтры `include_tags` и `exclude_tags` в `GET /articles` также отклоняют крайние пробельные/невидимые символы (`422`), но не проверяют `max_length` и `not_blank`.
+- Фильтры `include_tags` и `exclude_tags` в лентах статей (`GET /articles/popular`, `/articles/new`, `/articles/personal`) также отклоняют крайние пробельные/невидимые символы (`422`), но не проверяют `max_length` и `not_blank`.
 - Символы, которых нет в базе Unicode этой версии Python, считаются видимыми: иначе новые эмодзи отвергались бы как пустота.
 
 ## Условия пересмотра

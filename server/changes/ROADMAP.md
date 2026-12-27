@@ -21,7 +21,6 @@
 
 | ID | Задача | Приоритет | Спека | Старт | Клиент | Зависимости |
 |---|---|---|---|---|---|---|
-| [0173](0173-split-article-feeds/proposal.md) | Разделить получение ленты статей на три отдельных метода для конкретных лент | P1 | `true` | `grill` | `breaking` | — |
 | [0174](0174-comment-rating-sorting/proposal.md) | Добавить сортировку комментариев по рейтингу в `GET /articles/{id}` | P1 | `true` | `grill` | `breaking` | — |
 | [0175](0175-email-verification/proposal.md) | Добавить подтверждение email при регистрации и смене адреса | P1 | `true` | `grill` | `breaking` | — |
 | [0176](0176-account-restoration/proposal.md) | Добавить восстановление мягко удалённого аккаунта | P2 | `true` | `grill` | `new` | — |

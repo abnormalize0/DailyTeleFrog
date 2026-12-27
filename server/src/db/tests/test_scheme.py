@@ -242,9 +242,7 @@ def test_explain_uses_composite_indexes(
             username=None,
             limit=5,
             cursor=None,
-            include_nonsub=True,
-            sort_column="creation_date",
-            sort_direction="descending",
+            feed="new",
             include={},
             exclude={},
         )
@@ -262,18 +260,14 @@ def test_explain_uses_composite_indexes(
     # 2.1. Вторая порция ленты по keyset-курсору использует range-скан по
     # составному индексу (не только префикс `is_deleted`), без `Using filesort`.
     assert next_cursor is not None
-    parsed_cursor = db_article_feed.decode_cursor(
-        next_cursor, "creation_date", "descending"
-    )
+    parsed_cursor = db_article_feed.decode_cursor(next_cursor, "new")
     with _capture_sql(db_engine) as captured:
         db_article.feed_get(
             session,
             username=None,
             limit=5,
             cursor=parsed_cursor,
-            include_nonsub=True,
-            sort_column="creation_date",
-            sort_direction="descending",
+            feed="new",
             include={},
             exclude={},
         )

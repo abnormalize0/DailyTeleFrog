@@ -84,15 +84,16 @@ def test_helpers_extract_no_edge_whitespace_only_where_declared() -> None:
     assert "no_edge_whitespace" not in post_fields["title"]
     assert "item_no_edge_whitespace" not in post_fields["title"]
 
-    # Фильтры ленты: include_tags/exclude_tags — списки с расширением,
+    # Фильтры лент: include_tags/exclude_tags — списки с расширением,
     # include_authors/exclude_authors — списки строк без расширения.
-    get_fields = _extract_fields_from_spec(spec, "/articles", "get")
-    for tag_filter in ("include_tags", "exclude_tags"):
-        assert get_fields[tag_filter].get("item_no_edge_whitespace") is True
-        assert "no_edge_whitespace" not in get_fields[tag_filter]
-    for other_field in ("include_authors", "exclude_authors", "cursor"):
-        assert "no_edge_whitespace" not in get_fields[other_field]
-        assert "item_no_edge_whitespace" not in get_fields[other_field]
+    for feed_path in ("/articles/popular", "/articles/new", "/articles/personal"):
+        get_fields = _extract_fields_from_spec(spec, feed_path, "get")
+        for tag_filter in ("include_tags", "exclude_tags"):
+            assert get_fields[tag_filter].get("item_no_edge_whitespace") is True
+            assert "no_edge_whitespace" not in get_fields[tag_filter]
+        for other_field in ("include_authors", "exclude_authors", "cursor"):
+            assert "no_edge_whitespace" not in get_fields[other_field]
+            assert "item_no_edge_whitespace" not in get_fields[other_field]
 
     # nickname в POST /users объявляет x-no-edge-whitespace (ADR 0034),
     # остальные строковые поля — без этого расширения.
@@ -137,25 +138,29 @@ def test_helpers_build_exact_edge_whitespace_scenarios_from_openapi() -> None:
     )
     assert helpers._edge_whitespace_scenarios(post_fields["title"]) == ([], [])
 
-    get_fields = _extract_fields_from_spec(spec, "/articles", "get")
-    for field_name in ("include_tags", "exclude_tags"):
-        assert helpers._edge_whitespace_scenarios(get_fields[field_name]) == (
-            [
-                (
-                    ["tag", " tag"],
-                    f"/{field_name}/1",
-                    "items must not have leading or trailing whitespace",
-                ),
-                (
-                    ["tag", "tag "],
-                    f"/{field_name}/1",
-                    "items must not have leading or trailing whitespace",
-                ),
-            ],
-            [["tag", "tag name"]],
-        )
-    for other_field in ("include_authors", "exclude_authors", "cursor"):
-        assert helpers._edge_whitespace_scenarios(get_fields[other_field]) == ([], [])
+    for feed_path in ("/articles/popular", "/articles/new", "/articles/personal"):
+        get_fields = _extract_fields_from_spec(spec, feed_path, "get")
+        for field_name in ("include_tags", "exclude_tags"):
+            assert helpers._edge_whitespace_scenarios(get_fields[field_name]) == (
+                [
+                    (
+                        ["tag", " tag"],
+                        f"/{field_name}/1",
+                        "items must not have leading or trailing whitespace",
+                    ),
+                    (
+                        ["tag", "tag "],
+                        f"/{field_name}/1",
+                        "items must not have leading or trailing whitespace",
+                    ),
+                ],
+                [["tag", "tag name"]],
+            )
+        for other_field in ("include_authors", "exclude_authors", "cursor"):
+            assert helpers._edge_whitespace_scenarios(get_fields[other_field]) == (
+                [],
+                [],
+            )
 
     user_fields = _extract_fields_from_spec(spec, "/users", "post")
     assert helpers._edge_whitespace_scenarios(user_fields["nickname"]) == (
@@ -191,18 +196,23 @@ def test_list_item_edge_whitespace_pointer_includes_second_element_index(
         }
     ]
 
-    for field_name in ("include_tags", "exclude_tags"):
-        parsed_get, get_errors = validation.validate_model(
-            schemas.ArticlesGetQuery,
-            {field_name: ["RPG", bad_tag]},
-        )
-        assert parsed_get is None
-        assert get_errors == [
-            {
-                "pointer": f"/{field_name}/1",
-                "detail": "items must not have leading or trailing whitespace",
-            }
-        ]
+    for schema_cls in (
+        schemas.ArticlesPopularGetQuery,
+        schemas.ArticlesNewGetQuery,
+        schemas.ArticlesPersonalGetQuery,
+    ):
+        for field_name in ("include_tags", "exclude_tags"):
+            parsed_get, get_errors = validation.validate_model(
+                schema_cls,
+                {field_name: ["RPG", bad_tag]},
+            )
+            assert parsed_get is None
+            assert get_errors == [
+                {
+                    "pointer": f"/{field_name}/1",
+                    "detail": "items must not have leading or trailing whitespace",
+                }
+            ]
 
 
 def test_inner_space_allowed_and_plain_string_allows_edge_spaces() -> None:

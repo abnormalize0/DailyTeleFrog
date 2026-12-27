@@ -81,7 +81,8 @@ def test_wrong_method_lists_allowed_ones() -> None:
     _assert_flask_problem(
         answer, 405, "The method is not allowed for the requested URL."
     )
-    assert "GET" in answer.headers["Allow"]
+    assert "POST" in answer.headers["Allow"]
+    assert "GET" not in answer.headers["Allow"]
 
 
 def test_malformed_authorization_header(add_user: AddUserFixture) -> None:
@@ -127,7 +128,8 @@ def test_optional_auth_malformed_authorization_header(
     endpoints: list[
         tuple[str, Mapping[str, str | int | Sequence[str | int]] | None]
     ] = [
-        ("/articles", None),
+        ("/articles/popular", None),
+        ("/articles/new", None),
         (f"/articles/{article_id}", None),
         (f"/articles/{article_id}/data", {"requested_data": ["likes"]}),
         (f"/comments/{comment_id}", None),

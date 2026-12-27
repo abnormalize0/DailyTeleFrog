@@ -5,14 +5,17 @@ status: accepted
 implementation: partial
 scope: [backend, frontend]
 areas: [api, db, articles, users, feeds, subscriptions, ui]
-files: [server/src/api/routes/articles.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/user.py]
+files: [server/src/api/routes/articles_popular.py, server/src/api/routes/articles_new.py, server/src/api/routes/articles_personal.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/db/user.py]
 date: 2026-11-30
-updated: 2026-12-08
+updated: 2026-12-27
 superseded_by:
 supersedes:
 ---
 
 # 0014. Контент, ленты, формула рейтинга и глобальный игнор-лист
+
+> [!NOTE]
+> В [0035](0035-split-article-feeds.md) (`#0173`) ленты разделены на три отдельных маршрута (`GET /articles/popular`, `GET /articles/new`, `GET /articles/personal`), период по умолчанию для «Популярной» уточнён на «неделя» (`week`) и добавлен период «за всё время» (`all`).
 
 ## Правило для агента
 Поддерживай ровно три ленты («Популярная» без нижнего порога рейтинга, «Новая», «Своя лента» только для залогиненных). Всегда применяй глобальный игнор-лист во всех трёх лентах с жёстким приоритетом `Платная подписка на автора > Глобальный игнор-лист`. Не путай читательский **игнор-лист** (скрытие контента у читателя) с **баном от автора** (запрет комментировать/оценивать, см. `0016-comments-inline-and-author-bans.md`).
@@ -51,7 +54,8 @@ supersedes:
 
 ## Что осталось сделать
 - [x] [backend] Базовый рейтинг `upvotes - downvotes` и общая карма профиля по постам и комментариям.
-- [ ] [backend] Добавить фильтр периода (`24ч`/`неделя`/`месяц`/`год`) и «Популярная» / «Новая» / «Своя лента» в `GET /articles`, поддержку сообществ и заигноренных сообществ.
+- [x] [backend] Реализовать три отдельных маршрута лент (`GET /articles/popular`, `/articles/new`, `/articles/personal`) и фильтр периода (`day`/`week`/`month`/`year`/`all`, по умолчанию `week`) в [0035](0035-split-article-feeds.md).
+- [ ] [backend] Добавить поддержку сообществ и заигноренных сообществ в лентах.
 - [ ] [backend] Реализовать приоритет `Платная подписка на автора > Глобальный игнор-лист` при появлении платных подписок.
 - [ ] [backend] Добавить закладки (таблица и API) и настройку стартовой ленты пользователя.
 - [ ] [frontend] Реализовать карточки-превью, три ленты, кнопку закладок в профиле и профиль только со статьями.

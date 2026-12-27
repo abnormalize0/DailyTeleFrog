@@ -156,46 +156,44 @@ def test_requested_data_field_tuples_match_literal_args() -> None:
     assert get_args(UserDataField) == USER_DATA_FIELDS
 
 
-def test_sort_literals_share_single_definition_and_contract_order() -> None:
-    """`ArticlesGetQuery` использует `SortColumn` и `SortDirection` из
-    `src.db.article_feed` с сохранением контрактного порядка значений в OpenAPI
-    и сообщениях валидации.
+def test_popular_period_literal_shares_single_definition_and_contract_order() -> None:
+    """`ArticlesPopularGetQuery` использует `PopularPeriod` из `src.db.article_feed`
+    с сохранением контрактного порядка значений в OpenAPI и сообщениях валидации.
     """
-    from src.api.schemas.articles import ArticlesGetQuery
+    from src.api.schemas.articles import ArticlesPopularGetQuery
     from src.db import article_feed
 
-    assert get_args(article_feed.SortColumn) == ("creation_date", "rating")
-    assert get_args(article_feed.SortDirection) == ("descending", "ascending")
+    assert get_args(article_feed.PopularPeriod) == (
+        "day",
+        "week",
+        "month",
+        "year",
+        "all",
+    )
 
-    sort_column_ann: object = ArticlesGetQuery.model_fields["sort_column"].annotation
-    sort_direction_ann: object = ArticlesGetQuery.model_fields[
-        "sort_direction"
-    ].annotation
-    expected_sort_column: object = article_feed.SortColumn
-    expected_sort_direction: object = article_feed.SortDirection
-    assert sort_column_ann == expected_sort_column
-    assert sort_direction_ann == expected_sort_direction
-    assert get_args(sort_column_ann) == get_args(article_feed.SortColumn)
-    assert get_args(sort_direction_ann) == get_args(article_feed.SortDirection)
+    period_ann: object = ArticlesPopularGetQuery.model_fields["period"].annotation
+    expected_period: object = article_feed.PopularPeriod
+    assert period_ann == expected_period
+    assert get_args(period_ann) == get_args(article_feed.PopularPeriod)
+    assert (
+        ArticlesPopularGetQuery.model_fields["period"].default
+        == article_feed.POPULAR_DEFAULT_PERIOD
+    )
 
-    # Негативный сценарий: недопустимые значения возвращают точный порядок enum.
+    # Негативный сценарий: недопустимое значение возвращает точный порядок enum.
     with shared.app.test_request_context(
-        "/articles?sort_column=unknown&sort_direction=sideways",
+        "/articles/popular?period=decade",
         method="GET",
     ):
-        parsed, err = validation.parse_query(ArticlesGetQuery)
+        parsed, err = validation.parse_query(ArticlesPopularGetQuery)
         assert parsed is None
         assert err is not None
         assert err.status_code == 422
         assert err.get_json()["errors"] == [
             {
-                "pointer": "/sort_column",
-                "detail": "must be one of ['creation_date', 'rating']",
-            },
-            {
-                "pointer": "/sort_direction",
-                "detail": "must be one of ['descending', 'ascending']",
-            },
+                "pointer": "/period",
+                "detail": "must be one of ['day', 'week', 'month', 'year', 'all']",
+            }
         ]
 
 

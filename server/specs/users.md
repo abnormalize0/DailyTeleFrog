@@ -143,7 +143,7 @@ HTTP-схемы запросов и ответов находятся в [server
 
 ### REQ-USR-010. Публичная проекция `author_preview`
 
-- **GIVEN** бэкенд формирует `author_preview` для статьи (`GET /articles`, `GET /articles/{id}`) или комментария (`GET /articles/{id}`, `GET /comments/{id}`)
+- **GIVEN** бэкенд формирует `author_preview` для статьи (`GET /articles/popular`, `GET /articles/new`, `GET /articles/personal`, `GET /articles/{id}`) или комментария (`GET /articles/{id}`, `GET /comments/{id}`)
 - **WHEN** аккаунт автора активен (`is_deleted = false`)
 - **THEN** возвращается объект `{"avatar": str | None, "nickname": str, "description": str | None, "username": str (lower), "is_deleted": false}`
 - **WHEN** аккаунт автора мягко удалён (`is_deleted = true`)

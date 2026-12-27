@@ -696,23 +696,55 @@ def remove_dislike(
     return _remove_reaction(session, article_id, username, ReactionType.DISLIKE)
 
 
+def _validate_feed_args(
+    username: str | None,
+    limit: int,
+    cursor: article_feed.FeedCursor | None,
+    feed: article_feed.FeedKind,
+    period: article_feed.PopularPeriod,
+    lower_date: int | None,
+    upper_date: int | None,
+    lower_rating: int | None,
+    upper_rating: int | None,
+) -> None:
+    """Проверяет инварианты аргументов `feed_get` до построения SQL-запроса."""
+    if limit <= 0:
+        raise ValueError(f"limit must be positive, got {limit}")
+    if feed == "personal" and username is None:
+        raise ValueError("personal feed requires authenticated username")
+    if feed == "popular" and (lower_date is not None or upper_date is not None):
+        raise ValueError("popular feed does not accept lower_date/upper_date")
+    if lower_date is not None and upper_date is not None and lower_date > upper_date:
+        raise ValueError("lower_date must be less than or equal to upper_date")
+    if (
+        lower_rating is not None
+        and upper_rating is not None
+        and lower_rating > upper_rating
+    ):
+        raise ValueError("lower_rating must be less than or equal to upper_rating")
+    if cursor is not None and (
+        cursor.feed != feed or (feed == "popular" and cursor.period != period)
+    ):
+        raise ValueError("cursor does not match current feed parameters")
+
+
 def feed_get(
     session: Session,
     username: str | None,
     limit: int,
     cursor: article_feed.FeedCursor | None,
-    include_nonsub: bool,
-    sort_column: article_feed.SortColumn,
-    sort_direction: article_feed.SortDirection,
+    feed: article_feed.FeedKind,
     include: _FilterMap,
     exclude: _FilterMap,
+    *,
+    period: article_feed.PopularPeriod = article_feed.POPULAR_DEFAULT_PERIOD,
     lower_date: int | None = None,
     upper_date: int | None = None,
     lower_rating: int | None = None,
     upper_rating: int | None = None,
 ) -> tuple[list[int], str | None, bool]:
-    """Возвращает порцию id статей ленты с keyset/cursor-пагинацией
-    (см. decisions/0028).
+    """Возвращает порцию id статей для одной из трёх лент с keyset/cursor-пагинацией
+    (см. decisions/0035-split-article-feeds.md).
 
     Читает `limit + 1` строк, чтобы без отдельного `COUNT(*)` определить признак
     `has_more` и закодировать `next_cursor` по последней возвращённой статье.
@@ -722,14 +754,12 @@ def feed_get(
         username: пользователь, для которого формируется лента (`None` для гостя).
         limit: максимальное число статей в ответе (> 0).
         cursor: позиция keyset-пагинации или `None` для начала ленты.
-        include_nonsub: если `False`, оставляет только статьи по подпискам `username`
-            (требует авторизованного `username`).
-        sort_column: "creation_date" или "rating".
-        sort_direction: "ascending" или "descending".
+        feed: вид ленты — `"popular"`, `"new"` или `"personal"`.
         include: словарь с ключами "tags"/"authors" — статья должна им соответствовать.
         exclude: словарь с ключами "tags"/"authors" — статьи с ними исключаются.
-        lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
-        upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
+        period: период окна для `feed == "popular"` (по умолчанию `"week"`).
+        lower_date: нижняя граница `creation_date` (мс) для `"new"`/`"personal"`.
+        upper_date: верхняя граница `creation_date` (мс) для `"new"`/`"personal"`.
         lower_rating: нижняя включительная граница `rating` или `None`.
         upper_rating: верхняя включительная граница `rating` или `None`.
 
@@ -738,21 +768,21 @@ def feed_get(
         `next_cursor` всегда `None`.
 
     Raises:
-        ValueError: если `limit <= 0`, если `include_nonsub=False` при `username=None`,
-            либо если `lower_date > upper_date` или `lower_rating > upper_rating`.
+        ValueError: если `limit <= 0`, если `feed == "personal"` при `username=None`,
+            если для `"popular"` переданы `lower_date`/`upper_date`, если `cursor`
+            не соответствует `feed`/`period`, либо если `lower > upper`.
     """
-    if limit <= 0:
-        raise ValueError(f"limit must be positive, got {limit}")
-    if include_nonsub is False and username is None:
-        raise ValueError("include_nonsub=False requires authenticated username")
-    if lower_date is not None and upper_date is not None and lower_date > upper_date:
-        raise ValueError("lower_date must be less than or equal to upper_date")
-    if (
-        lower_rating is not None
-        and upper_rating is not None
-        and lower_rating > upper_rating
-    ):
-        raise ValueError("lower_rating must be less than or equal to upper_rating")
+    _validate_feed_args(
+        username,
+        limit,
+        cursor,
+        feed,
+        period,
+        lower_date,
+        upper_date,
+        lower_rating,
+        upper_rating,
+    )
 
     # Используем `== false()`, а не `.is_(False)`: в диалекте MySQL 8
     # `.is_(False)` компилируется в `IS false`, из-за чего оптимизатор не может
@@ -766,7 +796,7 @@ def feed_get(
     subscribed_tags: Sequence[str] = ()
     if username is not None:
         username = username.lower()
-        if include_nonsub is False:
+        if feed == "personal":
             # Когда нужны и чёрные списки, и подписки, читаем каждую таблицу
             # связей один раз (единый MVCC-снимок под READ COMMITTED), чтобы
             # при переключении цель не попала одновременно в оба фильтра.
@@ -788,18 +818,33 @@ def feed_get(
         blocked_tags=blocked_tags,
     )
     query = article_feed.apply_include_filters(query, include)
-    if include_nonsub is False and username is not None:
+    if feed == "personal" and username is not None:
         query = article_feed.apply_subscription_filter(
             query,
             subscribed_authors=subscribed_authors,
             subscribed_tags=subscribed_tags,
         )
+
+    effective_lower_date = lower_date
+    effective_upper_date = upper_date
+    sort_by_rating = feed == "popular"
+    if feed == "popular":
+        # При первом запросе фиксируем нижнюю границу скользящего окна и
+        # сохраняем её в next_cursor; на следующих страницах используем границу
+        # из курсора, чтобы посты на краю периода не пропадали при листании.
+        if cursor is not None:
+            effective_lower_date = cursor.window_start
+        else:
+            effective_lower_date = article_feed.compute_popular_window_start(
+                period, round(time.time() * 1000)
+            )
+        effective_upper_date = None
+
     sorted_query = article_feed.apply_sort_and_bounds(
         query,
-        sort_column=sort_column,
-        sort_direction=sort_direction,
-        lower_date=lower_date,
-        upper_date=upper_date,
+        sort_by_rating=sort_by_rating,
+        lower_date=effective_lower_date,
+        upper_date=effective_upper_date,
         lower_rating=lower_rating,
         upper_rating=upper_rating,
         cursor=cursor,
@@ -813,14 +858,24 @@ def feed_get(
     next_cursor: str | None = None
     if has_more and page_rows:
         last_id, last_sort_value = page_rows[-1]
-        next_cursor = article_feed.encode_cursor(
-            article_feed.FeedCursor(
-                sort_column=sort_column,
-                sort_direction=sort_direction,
-                sort_value=int(last_sort_value),
-                article_id=int(last_id),
+        if feed == "popular":
+            next_cursor = article_feed.encode_cursor(
+                article_feed.FeedCursor(
+                    feed="popular",
+                    period=period,
+                    window_start=effective_lower_date,
+                    sort_value=int(last_sort_value),
+                    article_id=int(last_id),
+                )
             )
-        )
+        else:
+            next_cursor = article_feed.encode_cursor(
+                article_feed.FeedCursor(
+                    feed=feed,
+                    sort_value=int(last_sort_value),
+                    article_id=int(last_id),
+                )
+            )
 
     return article_ids, next_cursor, has_more
 

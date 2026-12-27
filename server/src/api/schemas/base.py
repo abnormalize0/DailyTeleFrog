@@ -175,7 +175,8 @@ class _ValidationInfo(Protocol):
 
 # Переиспользуемые типы тега: для элементов списка (`POST /articles`), для
 # скалярного query-параметра (`/tags/subscription`, `/tags/blacklist`) и для
-# фильтров ленты (`GET /articles`: `include_tags`, `exclude_tags`).
+# фильтров лент статей (`/articles/popular`, `/articles/new`, `/articles/personal`:
+# `include_tags`, `exclude_tags`).
 # `Field(...)` стоит перед `BeforeValidator`, чтобы ограничения (`max_length`,
 # `pattern`) применялись непосредственно к `str` и попадали в JSON Schema, при
 # этом `BeforeValidator` выполняется до них, а `AfterValidator` — после них.

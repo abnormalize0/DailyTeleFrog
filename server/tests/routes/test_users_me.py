@@ -313,7 +313,7 @@ def test_users_me_delete(
         f"{LOCALHOST}/articles/{article_id}", timeout=REQUEST_TIMEOUT_S
     ).json()["article"]
     assert article["author_preview"] == {"is_deleted": True}
-    feed = requests.get(LOCALHOST + "/articles", timeout=REQUEST_TIMEOUT_S).json()[
+    feed = requests.get(LOCALHOST + "/articles/new", timeout=REQUEST_TIMEOUT_S).json()[
         "articles"
     ]
     assert feed[0]["author_preview"] == {"is_deleted": True}

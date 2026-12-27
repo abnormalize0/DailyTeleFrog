@@ -103,14 +103,21 @@ def test_openapi_documents_rfc9457_errors() -> None:
         assert "anyOf" not in prop
         assert prop.get("default") is not None or "default" not in prop
 
-    articles_get_params = {
-        param["name"]: param for param in paths["/articles"]["get"]["parameters"]
+    articles_popular_params = {
+        param["name"]: param
+        for param in paths["/articles/popular"]["get"]["parameters"]
     }
-    assert articles_get_params["sort_column"]["schema"]["default"] == "creation_date"
-    assert articles_get_params["sort_column"]["schema"]["enum"] == [
-        "creation_date",
-        "rating",
+    assert articles_popular_params["period"]["schema"]["default"] == "week"
+    assert articles_popular_params["period"]["schema"]["enum"] == [
+        "day",
+        "week",
+        "month",
+        "year",
+        "all",
     ]
+    assert "get" not in paths["/articles"]
+    assert "/articles/new" in paths
+    assert "/articles/personal" in paths
 
 
 def test_response_models_preserve_nullable_fields() -> None:
@@ -208,17 +215,17 @@ def test_strict_json_vs_query_parsing_and_error_mapping() -> None:
         assert details["/nickname"] == "must be str"
 
     with shared.app.test_request_context(
-        "/articles?limit=10&include_nonsub=false&include_nonsub=true",
+        "/articles/popular?limit=10&period=day&period=week",
         method="GET",
     ):
-        query_model, query_err = validation.parse_query(schemas.ArticlesGetQuery)
+        query_model, query_err = validation.parse_query(schemas.ArticlesPopularGetQuery)
         assert query_model is None
         assert query_err is not None
         assert query_err.status_code == 422
         details = {
             item["pointer"]: item["detail"] for item in query_err.get_json()["errors"]
         }
-        assert details["/include_nonsub"] == "must not be repeated"
+        assert details["/period"] == "must not be repeated"
 
 
 def _find_missing_schema_refs(source_text: str) -> list[str]:

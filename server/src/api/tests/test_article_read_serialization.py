@@ -292,7 +292,7 @@ def test_get_articles_feed_avoids_reserialization_and_meets_50_item_budget(
     responses = []
 
     def _run() -> None:
-        responses.append(client.get("/articles?limit=50"))
+        responses.append(client.get("/articles/new?limit=50"))
 
     with isolated_shared_engine(os.environ["MVP_DB_URL_TEST"]):
         counts = _profile_json_calls(
@@ -313,9 +313,7 @@ def test_get_articles_feed_avoids_reserialization_and_meets_50_item_budget(
             None,
             50,
             None,
-            True,
-            "creation_date",
-            "descending",
+            "new",
             {},
             {},
             raw_json=True,
@@ -323,10 +321,10 @@ def test_get_articles_feed_avoids_reserialization_and_meets_50_item_budget(
     assert not st_f.is_error
     assert loaded_feed is not None
 
-    _ = _articles_route._build_feed_response(loaded_feed)
+    _ = _articles_route.build_feed_response(loaded_feed)
     gc.collect()
     t0 = time.perf_counter()
-    built_feed = _articles_route._build_feed_response(loaded_feed)
+    built_feed = _articles_route.build_feed_response(loaded_feed)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert built_feed.status_code == 200
     assert (
@@ -349,7 +347,7 @@ def test_get_articles_empty_feed_returns_valid_json(
     _ = (db_engine, commit_rows)
     client = shared.app.test_client()
     with isolated_shared_engine(os.environ["MVP_DB_URL_TEST"]):
-        response = client.get("/articles?limit=10")
+        response = client.get("/articles/new?limit=10")
 
     assert response.status_code == 200
     assert response.mimetype == "application/json"
@@ -417,7 +415,7 @@ def test_corrupted_json_in_db_returns_500_for_article_and_feed(
 
     with isolated_shared_engine(os.environ["MVP_DB_URL_TEST"]):
         preview_item_resp = client.get(f"/articles/{bad_body_id}")
-        preview_feed_resp = client.get("/articles?limit=10")
+        preview_feed_resp = client.get("/articles/new?limit=10")
 
     for resp in (preview_item_resp, preview_feed_resp):
         assert resp.status_code == 500
@@ -479,9 +477,7 @@ def test_direct_backend_and_db_read_calls_preserve_python_compatibility(
     assert loaded_article["body"] == body_blocks
     assert loaded_article["article_preview"] == preview_dict
 
-    st_f, loaded_feed = backend.feed_get(
-        session, None, 10, None, True, "creation_date", "descending", {}, {}
-    )
+    st_f, loaded_feed = backend.feed_get(session, None, 10, None, "new", {}, {})
     assert not st_f.is_error
     assert loaded_feed is not None
     articles_list = loaded_feed["articles"]
@@ -508,9 +504,7 @@ def test_direct_backend_and_db_read_calls_preserve_python_compatibility(
         None,
         10,
         None,
-        True,
-        "creation_date",
-        "descending",
+        "new",
         {},
         {},
         raw_json=True,
@@ -595,9 +589,7 @@ def test_response_builders_keep_strict_pydantic_metadata_validation(
         None,
         10,
         None,
-        True,
-        "creation_date",
-        "descending",
+        "new",
         {},
         {},
         raw_json=True,
@@ -606,10 +598,10 @@ def test_response_builders_keep_strict_pydantic_metadata_validation(
     raw_articles = raw_feed["articles"]
     assert isinstance(raw_articles, list)
     with pytest.raises(ValidationError):
-        _articles_route._build_feed_response(
+        _articles_route.build_feed_response(
             {**raw_feed, "unexpected_envelope_field": True}
         )
     with pytest.raises(ValidationError):
-        _articles_route._build_feed_response(
+        _articles_route.build_feed_response(
             {**raw_feed, "articles": [{**raw_articles[0], "unexpected_item_field": 1}]}
         )

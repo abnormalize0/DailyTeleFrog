@@ -36,7 +36,7 @@ _FULLWIDTH_DIGITS = str.maketrans("0123456789", "０１２３４５６７８９"
 
 
 def test_articles_get_rejects_non_canonical_int_query_params() -> None:
-    """`GET /articles` отвергает неканонические `int` query и принимает валидные."""
+    """Ленты статей отвергают неканонические `int` query и принимают валидные."""
     for field_name in (
         "limit",
         "lower_date",
@@ -46,7 +46,7 @@ def test_articles_get_rejects_non_canonical_int_query_params() -> None:
     ):
         for encoded_value in _NON_CANONICAL_ENCODED_QUERY_VALUES:
             answer = requests.get(
-                f"{LOCALHOST}/articles?{field_name}={encoded_value}",
+                f"{LOCALHOST}/articles/new?{field_name}={encoded_value}",
                 timeout=REQUEST_TIMEOUT_S,
             )
             assert_error(answer, "validation", "Wrong request parameters structure")
@@ -55,7 +55,7 @@ def test_articles_get_rejects_non_canonical_int_query_params() -> None:
             ]
 
     ok_answer = requests.get(
-        f"{LOCALHOST}/articles?limit=10&lower_rating=-5&upper_rating=0&lower_date=-1&upper_date=0",
+        f"{LOCALHOST}/articles/new?limit=10&lower_rating=-5&upper_rating=0&lower_date=-1&upper_date=0",
         timeout=REQUEST_TIMEOUT_S,
     )
     assert_ok(ok_answer, 200)

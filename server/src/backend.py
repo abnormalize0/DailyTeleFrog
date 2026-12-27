@@ -681,30 +681,29 @@ def feed_get(
     username: str | None,
     limit: int,
     cursor: article_feed.FeedCursor | None,
-    include_nonsub: bool,
-    sort_column: article_feed.SortColumn,
-    sort_direction: article_feed.SortDirection,
+    feed: article_feed.FeedKind,
     include: _FilterMap,
     exclude: _FilterMap,
+    *,
+    period: article_feed.PopularPeriod = article_feed.POPULAR_DEFAULT_PERIOD,
     lower_date: int | None = None,
     upper_date: int | None = None,
     lower_rating: int | None = None,
     upper_rating: int | None = None,
     raw_json: bool = False,
 ) -> _StatusDict:
-    """Собирает порцию ленты статей с keyset/cursor-пагинацией и пакетной загрузкой
-    превью.
+    """Собирает порцию одной из трёх лент статей с keyset/cursor-пагинацией и
+    пакетной загрузкой превью.
 
     Args:
         session: сессия SQLAlchemy.
         username: пользователь, для которого формируется лента (`None` для гостя).
         limit: максимальное число статей в ответе.
         cursor: позиция keyset-пагинации или `None` для начала ленты.
-        include_nonsub: если `False`, оставляет только статьи по подпискам `username`.
-        sort_column: "creation_date" или "rating".
-        sort_direction: "ascending" или "descending".
+        feed: вид ленты — `"popular"`, `"new"` или `"personal"`.
         include: словарь с ключами "tags"/"authors" для включающего фильтра.
         exclude: словарь с ключами "tags"/"authors" для исключающего фильтра.
+        period: период скользящего окна для `feed == "popular"` (по умолчанию `"week"`).
         lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
         upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
         lower_rating: нижняя включительная граница `rating` или `None`.
@@ -721,11 +720,10 @@ def feed_get(
         username,
         limit,
         cursor,
-        include_nonsub,
-        sort_column,
-        sort_direction,
+        feed,
         include,
         exclude,
+        period=period,
         lower_date=lower_date,
         upper_date=upper_date,
         lower_rating=lower_rating,

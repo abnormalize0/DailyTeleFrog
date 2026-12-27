@@ -97,12 +97,12 @@ def test_direct_model_validate_enforces_all_schema_rules() -> None:
         )
 
     with pytest.raises(ValidationError):
-        schemas.ArticlesGetQuery.model_validate(
-            {"limit": 0, "sort_column": "creation_date"}
-        )
+        schemas.ArticlesPopularGetQuery.model_validate({"limit": 0, "period": "week"})
 
     with pytest.raises(ValidationError):
-        schemas.ArticlesGetQuery.model_validate({"limit": 10, "sort_column": "bogus"})
+        schemas.ArticlesPopularGetQuery.model_validate(
+            {"limit": 10, "period": "decade"}
+        )
 
     with pytest.raises(ValidationError):
         schemas.UsersPostRequest.model_validate(

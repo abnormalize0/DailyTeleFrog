@@ -102,7 +102,7 @@ def test_pages_get_uses_constant_query_count_and_no_body(
 
     with _capture_sql(session) as sql_one:
         status_one, feed_one = backend.feed_get(
-            session, "viewer", 5, None, True, "creation_date", "descending", {}, {}
+            session, "viewer", 5, None, "new", {}, {}
         )
     assert not status_one.is_error
     assert feed_one is not None
@@ -125,7 +125,7 @@ def test_pages_get_uses_constant_query_count_and_no_body(
 
     with _capture_sql(session) as sql_five:
         status_five, feed_five = backend.feed_get(
-            session, "viewer", 5, None, True, "creation_date", "descending", {}, {}
+            session, "viewer", 5, None, "new", {}, {}
         )
     assert not status_five.is_error
     assert feed_five is not None
@@ -204,9 +204,7 @@ def test_feed_get_skips_article_soft_deleted_between_id_fetch_and_preview(
                 "viewer",
                 5,
                 None,
-                True,
-                "creation_date",
-                "descending",
+                "new",
                 {},
                 {},
             )

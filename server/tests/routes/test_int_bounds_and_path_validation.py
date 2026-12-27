@@ -64,7 +64,7 @@ def test_int_path_overflow_returns_404_without_500(add_user: AddUserFixture) -> 
 
 
 def test_articles_feed_rejects_int64_overflow_query_and_cursor() -> None:
-    """Проверка, что фильтры и cursor в `GET /articles` отвергают переполнение с 422."""
+    """Проверка, что фильтры и cursor в лентах статей отвергают переполнение с 422."""
     # Проверка, что query-фильтры дат и рейтинга отвергают значения за пределами INT64.
     for field_name in ("lower_date", "upper_date", "lower_rating", "upper_rating"):
         for bad_value, expected_detail in (
@@ -72,7 +72,7 @@ def test_articles_feed_rejects_int64_overflow_query_and_cursor() -> None:
             (-(10**310), f"must be at least {_INT64_MIN}"),
         ):
             answer = requests.get(
-                LOCALHOST + "/articles",
+                LOCALHOST + "/articles/new",
                 params={field_name: str(bad_value)},
                 timeout=REQUEST_TIMEOUT_S,
             )
@@ -81,15 +81,19 @@ def test_articles_feed_rejects_int64_overflow_query_and_cursor() -> None:
                 {"pointer": f"/{field_name}", "detail": expected_detail}
             ]
 
-    # Проверка, что cursor с id > INT32_MAX или v вне INT64 отвергается с 422.
-    for bad_payload in (
-        {"s": "creation_date", "d": "descending", "v": 100, "id": _INT32_MAX + 1},
-        {"s": "creation_date", "d": "descending", "v": 10**60, "id": 1},
-        {"s": "creation_date", "d": "descending", "v": -(10**60), "id": 1},
+    # Проверка, что cursor с id > INT32_MAX или v/w вне INT64 отвергается с 422.
+    for endpoint, bad_payload in (
+        ("/articles/new", {"f": "new", "v": 100, "id": _INT32_MAX + 1}),
+        ("/articles/new", {"f": "new", "v": 10**60, "id": 1}),
+        ("/articles/new", {"f": "new", "v": -(10**60), "id": 1}),
+        (
+            "/articles/popular",
+            {"f": "popular", "p": "week", "w": 10**60, "v": 0, "id": 1},
+        ),
     ):
         raw_cursor = _encode_raw_cursor(bad_payload)
         answer = requests.get(
-            LOCALHOST + "/articles",
+            LOCALHOST + endpoint,
             params={"cursor": raw_cursor},
             timeout=REQUEST_TIMEOUT_S,
         )
@@ -100,7 +104,7 @@ def test_articles_feed_rejects_int64_overflow_query_and_cursor() -> None:
 
     # Проверка, что граничные значения INT64 обрабатываются штатно без ошибок MySQL.
     ok_answer = requests.get(
-        LOCALHOST + "/articles",
+        LOCALHOST + "/articles/new",
         params={"lower_date": "0", "upper_date": str(_INT64_MAX)},
         timeout=REQUEST_TIMEOUT_S,
     )

@@ -1,7 +1,8 @@
 """
-Вспомогательные функции построения SQL-запроса ленты статей для `article.feed_get`:
-фильтрация по чёрным спискам, включениям, подпискам, диапазонам дат и рейтинга,
-сортировка и keyset/cursor-пагинация (см. decisions/0028).
+Вспомогательные функции построения SQL-запроса лент статей для `article.feed_get`:
+фильтрация по чёрным спискам, включениям, подпискам, диапазонам дат/рейтинга и
+периоду популярной ленты, фиксированная сортировка по убыванию и keyset/cursor-
+пагинация (см. decisions/0035-split-article-feeds.md).
 """
 
 import base64
@@ -28,34 +29,94 @@ from sqlalchemy.orm.query import RowReturningQuery
 from . import scheme
 from .scheme.base import INT32_MAX, INT64_MAX, INT64_MIN, ReactionType, RelationType
 
-# Единый источник правды для допустимых значений сортировки ленты статей:
-# переиспользуется в SQL-слое (`article_feed`, `article`, `backend`) и в
-# Pydantic-схеме `ArticlesGetQuery` (OpenAPI 3.1). Порядок литералов ставит
-# значения по умолчанию первыми и закреплён контрактом API (`openapi.json` и
-# сообщения `must be one of [...]`).
-SortColumn = Literal["creation_date", "rating"]
-SortDirection = Literal["descending", "ascending"]
+# Единый источник правды для видов пользовательских лент и допустимых периодов
+# «Популярной»: переиспользуется в SQL-слое (`article_feed`, `article`, `backend`)
+# и в Pydantic-схемах (`src/api/schemas/articles.py`, OpenAPI 3.1). Порядок
+# литералов `PopularPeriod` закреплён контрактом API (`openapi.json` и сообщения
+# `must be one of [...]`).
+FeedKind = Literal["popular", "new", "personal"]
+PopularPeriod = Literal["day", "week", "month", "year", "all"]
+
+POPULAR_DEFAULT_PERIOD: PopularPeriod = "week"
+
+_MS_PER_DAY = 24 * 60 * 60 * 1000
+
+# Длительность скользящих окон для ленты «Популярная» в миллисекундах
+# (`None` для "all" означает отсутствие нижней границы даты публикации).
+POPULAR_PERIOD_DURATION_MS: Mapping[PopularPeriod, int | None] = {
+    "day": _MS_PER_DAY,
+    "week": 7 * _MS_PER_DAY,
+    "month": 30 * _MS_PER_DAY,
+    "year": 365 * _MS_PER_DAY,
+    "all": None,
+}
+
+_FEED_BY_NAME: Mapping[str, FeedKind] = {
+    "popular": "popular",
+    "new": "new",
+    "personal": "personal",
+}
+
+_PERIOD_BY_NAME: Mapping[str, PopularPeriod] = {
+    "day": "day",
+    "week": "week",
+    "month": "month",
+    "year": "year",
+    "all": "all",
+}
+
+
+def compute_popular_window_start(period: PopularPeriod, now_ms: int) -> int | None:
+    """Вычисляет включительную нижнюю границу `creation_date` (мс) для `period`.
+
+    Args:
+        period: выбранный период ленты «Популярная».
+        now_ms: текущее серверное время в миллисекундах с 1970 года.
+
+    Returns:
+        Нижняя граница `creation_date` (мс) или `None` для `period == "all"`.
+    """
+    duration_ms = POPULAR_PERIOD_DURATION_MS[period]
+    if duration_ms is None:
+        return None
+    return now_ms - duration_ms
 
 
 @dataclass(frozen=True)
 class FeedCursor:
-    """Позиция keyset-пагинации ленты статей (см. decisions/0028)."""
+    """Позиция keyset-пагинации ленты статей с привязкой к ленте и периоду."""
 
-    sort_column: SortColumn
-    sort_direction: SortDirection
+    feed: FeedKind
     sort_value: int
     article_id: int
+    period: PopularPeriod | None = None
+    window_start: int | None = None
 
 
 def encode_cursor(cursor: FeedCursor) -> str:
     """Кодирует `FeedCursor` в opaque base64url-строку без `=`."""
-    payload = json.dumps(
-        {
-            "s": cursor.sort_column,
-            "d": cursor.sort_direction,
+    if cursor.feed == "popular":
+        if cursor.period is None:
+            raise ValueError("popular cursor requires period")
+        if (cursor.period == "all") != (cursor.window_start is None):
+            raise ValueError("popular cursor window_start does not match period")
+        payload_dict: dict[str, object] = {
+            "f": cursor.feed,
+            "p": cursor.period,
+            "w": cursor.window_start,
             "v": cursor.sort_value,
             "id": cursor.article_id,
-        },
+        }
+    else:
+        if cursor.period is not None or cursor.window_start is not None:
+            raise ValueError("chronological cursor must not specify period or window")
+        payload_dict = {
+            "f": cursor.feed,
+            "v": cursor.sort_value,
+            "id": cursor.article_id,
+        }
+    payload = json.dumps(
+        payload_dict,
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("ascii")
@@ -64,23 +125,31 @@ def encode_cursor(cursor: FeedCursor) -> str:
 
 def decode_cursor(
     raw: str,
-    sort_column: SortColumn,
-    sort_direction: SortDirection,
+    feed: FeedKind,
+    period: PopularPeriod | None = None,
 ) -> FeedCursor:
-    """Декодирует и проверяет base64url-курсор на соответствие текущей сортировке.
+    """Декодирует и проверяет base64url-курсор на соответствие ленте и периоду.
+
+    Сначала валидируются синтаксис, набор ключей, типы и границы `INT32`/`INT64`
+    (нарушение -> `"invalid cursor"`), и только затем соответствие `feed`/`period`
+    текущему запросу (нарушение -> `"cursor does not match current feed parameters"`).
 
     Args:
         raw: строка курсора из query-параметра `cursor`.
-        sort_column: активное поле сортировки запроса.
-        sort_direction: активное направление сортировки запроса.
+        feed: ожидаемый вид ленты ("popular", "new" или "personal").
+        period: ожидаемый период для `feed == "popular"` (для хронологических
+            лент должен быть `None`).
 
     Returns:
         Валидный `FeedCursor`.
 
     Raises:
-        ValueError: если строка повреждена, имеет неверную структуру или
-            относится к другому `sort_column` / `sort_direction`.
+        ValueError: если строка повреждена, выходит за границы или относится к
+            другой ленте / другому `period`.
     """
+    if (feed == "popular") != (period is not None):
+        raise ValueError("period must be provided if and only if feed is 'popular'")
+
     if not raw or not raw.isascii() or len(raw) % 4 == 1:
         raise ValueError("invalid cursor")
     padded = raw + "=" * (-len(raw) % 4)
@@ -90,16 +159,39 @@ def decode_cursor(
     except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
         raise ValueError("invalid cursor") from exc
 
-    if not isinstance(parsed, dict) or set(parsed.keys()) != {"s", "d", "v", "id"}:
+    if not isinstance(parsed, dict):
         raise ValueError("invalid cursor")
 
-    raw_col = parsed["s"]
-    raw_dir = parsed["d"]
+    raw_feed = parsed.get("f")
+    if not isinstance(raw_feed, str) or raw_feed not in _FEED_BY_NAME:
+        raise ValueError("invalid cursor")
+    parsed_feed = _FEED_BY_NAME[raw_feed]
+
+    parsed_period: PopularPeriod | None = None
+    parsed_window: int | None = None
+    if parsed_feed == "popular":
+        if set(parsed.keys()) != {"f", "p", "w", "v", "id"}:
+            raise ValueError("invalid cursor")
+        raw_period = parsed["p"]
+        if not isinstance(raw_period, str) or raw_period not in _PERIOD_BY_NAME:
+            raise ValueError("invalid cursor")
+        parsed_period = _PERIOD_BY_NAME[raw_period]
+        raw_window = parsed["w"]
+        if parsed_period == "all":
+            if raw_window is not None:
+                raise ValueError("invalid cursor")
+        else:
+            if type(raw_window) is not int or not (
+                INT64_MIN <= raw_window <= INT64_MAX
+            ):
+                raise ValueError("invalid cursor")
+            parsed_window = raw_window
+    else:
+        if set(parsed.keys()) != {"f", "v", "id"}:
+            raise ValueError("invalid cursor")
+
     raw_val = parsed["v"]
     raw_id = parsed["id"]
-
-    if raw_col != sort_column or raw_dir != sort_direction:
-        raise ValueError("cursor does not match current sort parameters")
     # Ограничиваем id диапазоном INT32 (articles.id), а v — INT64 (creation_date
     # и агрегат rating), чтобы сверхбольшие числа не приводились в MySQL к DOUBLE
     # и не вызывали ER_ILLEGAL_VALUE_FOR_TYPE (1367).
@@ -111,11 +203,15 @@ def decode_cursor(
     ):
         raise ValueError("invalid cursor")
 
+    if parsed_feed != feed or (feed == "popular" and parsed_period != period):
+        raise ValueError("cursor does not match current feed parameters")
+
     return FeedCursor(
-        sort_column=sort_column,
-        sort_direction=sort_direction,
+        feed=parsed_feed,
         sort_value=raw_val,
         article_id=raw_id,
+        period=parsed_period,
+        window_start=parsed_window,
     )
 
 
@@ -300,10 +396,9 @@ def apply_subscription_filter(
 def _cursor_condition(
     order_expr: SQLColumnExpression[int],
     id_expr: SQLColumnExpression[int],
-    sort_direction: SortDirection,
     cursor: FeedCursor,
 ) -> ColumnElement[bool]:
-    """Строит keyset-предикат курсора в дизъюнктивной форме.
+    """Строит keyset-предикат курсора по убыванию в дизъюнктивной форме.
 
     В MySQL 8.4 кортежное сравнение `(creation_date, id) < (v, id)` в паре с
     `is_deleted = false` не сворачивается в range-скан по составному индексу
@@ -314,49 +409,43 @@ def _cursor_condition(
     Args:
         order_expr: выражение основного ключа сортировки (`creation_date` или `rating`).
         id_expr: выражение вторичного ключа (`id`).
-        sort_direction: направление сортировки ("ascending" или "descending").
         cursor: позиция keyset-пагинации.
 
     Returns:
-        SQL-условие строгого следования после позиции курсора.
+        SQL-условие строгого следования после позиции курсора по убыванию.
     """
-    if sort_direction == "descending":
-        return or_(
-            order_expr < cursor.sort_value,
-            and_(order_expr == cursor.sort_value, id_expr < cursor.article_id),
-        )
     return or_(
-        order_expr > cursor.sort_value,
-        and_(order_expr == cursor.sort_value, id_expr > cursor.article_id),
+        order_expr < cursor.sort_value,
+        and_(order_expr == cursor.sort_value, id_expr < cursor.article_id),
     )
 
 
 def apply_sort_and_bounds(
     query: RowReturningQuery[int],
-    sort_column: SortColumn,
-    sort_direction: SortDirection,
+    *,
+    sort_by_rating: bool,
     lower_date: int | None = None,
     upper_date: int | None = None,
     lower_rating: int | None = None,
     upper_rating: int | None = None,
     cursor: FeedCursor | None = None,
 ) -> RowReturningQuery[int, int]:
-    """Применяет независимые границы дат/рейтинга, keyset-курсор и сортировку ленты.
+    """Применяет границы дат/рейтинга, keyset-курсор и сортировку ленты по убыванию.
 
     Фильтры `lower_date`/`upper_date` применяются к `articles.creation_date` всегда
-    и до вычисления рейтинга при `sort_column == "rating"`, чтобы сузить выборку по
+    и до вычисления рейтинга при `sort_by_rating=True`, чтобы сузить выборку по
     составному индексу `ix_articles_is_deleted_creation_date_id`.
-    При `sort_column == "creation_date"` позиция курсора и границы рейтинга
-    применяются напрямую в `WHERE` без производной таблицы, поэтому MySQL читает
-    индекс в нужном порядке с диапазона курсора и вычисляет рейтинг только до
-    набора `LIMIT` строк (без материализации и `Using filesort`).
-    В `ORDER BY` всегда добавляется вторичный ключ `Article.id` в том же
-    направлении для стабильной keyset-пагинации (см. decisions/0028).
+    При хронологической сортировке (`sort_by_rating=False`) позиция курсора и
+    границы рейтинга применяются напрямую в `WHERE` без производной таблицы,
+    поэтому MySQL читает индекс в порядке убывания с диапазона курсора и вычисляет
+    рейтинг только до набора `LIMIT` строк (без материализации и `Using filesort`).
+    В `ORDER BY` всегда добавляется вторичный ключ `Article.id DESC` для стабильной
+    keyset-пагинации (см. decisions/0035-split-article-feeds.md).
 
     Args:
         query: базовый запрос выборки id статей.
-        sort_column: "creation_date" или "rating".
-        sort_direction: "ascending" или "descending".
+        sort_by_rating: `True` для сортировки `rating DESC, id DESC` («Популярная»),
+            `False` для `creation_date DESC, id DESC` («Новая» и «Своя лента»).
         lower_date: нижняя включительная граница `creation_date` (мс) или `None`.
         upper_date: верхняя включительная граница `creation_date` (мс) или `None`.
         lower_rating: нижняя включительная граница `rating` или `None`.
@@ -374,10 +463,10 @@ def apply_sort_and_bounds(
     order_expr: SQLColumnExpression[int]
     id_expr: SQLColumnExpression[int]
     result_query: RowReturningQuery[int, int]
-    if sort_column == "rating":
-        # Вычисляем рейтинг один раз на отфильтрованную (в том числе по дате)
-        # строку в подзапросе, чтобы не дублировать коррелированный rating_expression()
-        # в SELECT, WHERE и ORDER BY.
+    if sort_by_rating:
+        # Вычисляем рейтинг один раз на отфильтрованную (в том числе по окну
+        # периода) строку в подзапросе, чтобы не дублировать коррелированный
+        # rating_expression() в SELECT, WHERE и ORDER BY.
         rated = query.add_columns(rating_expression().label("rating")).subquery(
             "rated_articles"
         )
@@ -390,15 +479,13 @@ def apply_sort_and_bounds(
             result_query = result_query.where(rated.c.rating <= upper_rating)
         if cursor is not None:
             result_query = result_query.where(
-                _cursor_condition(order_expr, id_expr, sort_direction, cursor)
+                _cursor_condition(order_expr, id_expr, cursor)
             )
     else:
         order_expr = scheme.Article.creation_date
         id_expr = scheme.Article.id
         if cursor is not None:
-            query = query.where(
-                _cursor_condition(order_expr, id_expr, sort_direction, cursor)
-            )
+            query = query.where(_cursor_condition(order_expr, id_expr, cursor))
         # При сортировке по дате не строим производную таблицу ради фильтра рейтинга:
         # прямое условие в WHERE (BETWEEN при обеих границах сохраняет один подзапрос)
         # позволяет MySQL идти по индексу с позиции курсора без материализации.
@@ -410,6 +497,4 @@ def apply_sort_and_bounds(
             query = query.where(rating_expression() <= upper_rating)
         result_query = query.with_entities(id_expr, order_expr)
 
-    if sort_direction == "descending":
-        return result_query.order_by(order_expr.desc(), id_expr.desc())
-    return result_query.order_by(order_expr.asc(), id_expr.asc())
+    return result_query.order_by(order_expr.desc(), id_expr.desc())

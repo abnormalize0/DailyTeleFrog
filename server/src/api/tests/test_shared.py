@@ -1056,9 +1056,9 @@ def test_unknown_field_with_invalid_unicode_key() -> None:
 
 def test_schema_defaults_return_independent_collections() -> None:
     with shared.app.test_request_context("/"):
-        first, first_err = shared.parse_query(schemas.ArticlesGetQuery)
+        first, first_err = shared.parse_query(schemas.ArticlesNewGetQuery)
     with shared.app.test_request_context("/"):
-        second, second_err = shared.parse_query(schemas.ArticlesGetQuery)
+        second, second_err = shared.parse_query(schemas.ArticlesNewGetQuery)
 
     assert first_err is None and first is not None
     assert second_err is None and second is not None
@@ -1147,7 +1147,7 @@ def test_parse_query_articles_limit_and_cursor_validation() -> None:
         ),
     ):
         with shared.app.test_request_context(query):
-            data, response = shared.parse_query(schemas.ArticlesGetQuery)
+            data, response = shared.parse_query(schemas.ArticlesNewGetQuery)
 
         assert data is None
         assert response is not None
@@ -1169,16 +1169,24 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
     assert problem["detail"] == "Wrong request parameters structure"
     assert problem["errors"] == [{"pointer": "/page", "detail": "must not be repeated"}]
 
-    for query, pointer in (
-        ("/?sort_column=rating&sort_column=creation_date", "/sort_column"),
-        ("/?sort_column=rating&sort_column=a%00b", "/sort_column"),
-        ("/?sort_column=a%00b&sort_column=rating", "/sort_column"),
-        ("/?upper_date=100&upper_date=bogus", "/upper_date"),
-        ("/?upper_date=bogus&upper_date=100", "/upper_date"),
-        ("/?include_nonsub=true&include_nonsub=false", "/include_nonsub"),
+    for query, pointer, schema_cls in (
+        ("/?period=day&period=week", "/period", schemas.ArticlesPopularGetQuery),
+        ("/?period=day&period=a%00b", "/period", schemas.ArticlesPopularGetQuery),
+        ("/?period=a%00b&period=day", "/period", schemas.ArticlesPopularGetQuery),
+        (
+            "/?upper_date=100&upper_date=bogus",
+            "/upper_date",
+            schemas.ArticlesNewGetQuery,
+        ),
+        (
+            "/?upper_date=bogus&upper_date=100",
+            "/upper_date",
+            schemas.ArticlesNewGetQuery,
+        ),
+        ("/?limit=5&limit=10", "/limit", schemas.ArticlesPersonalGetQuery),
     ):
         with shared.app.test_request_context(query):
-            parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
+            parsed_art, response = shared.parse_query(schema_cls)
 
         assert parsed_art is None
         assert response is not None
@@ -1217,17 +1225,15 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
     ]
 
     # Дублирование скаляра вместе с ошибкой значения другого присутствующего поля.
-    with shared.app.test_request_context(
-        "/?sort_column=rating&sort_column=creation_date&upper_date=bogus"
-    ):
-        parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
+    with shared.app.test_request_context("/?period=day&period=week&upper_rating=bogus"):
+        parsed_art, response = shared.parse_query(schemas.ArticlesPopularGetQuery)
 
     assert parsed_art is None
     assert response is not None
     assert response.status_code == 422
     assert response.get_json(force=True)["errors"] == [
-        {"pointer": "/upper_date", "detail": "must be int"},
-        {"pointer": "/sort_column", "detail": "must not be repeated"},
+        {"pointer": "/upper_rating", "detail": "must be int"},
+        {"pointer": "/period", "detail": "must not be repeated"},
     ]
 
     # Ошибки отсутствующего, неизвестного, дублирующегося параметров и лишнего тела
@@ -1249,14 +1255,14 @@ def test_parse_query_rejects_duplicate_scalar_params() -> None:
 
     # Списочные параметры по-прежнему принимают несколько значений.
     with shared.app.test_request_context(
-        "/?include_tags=rpg&include_tags=indie&sort_column=rating"
+        "/?include_tags=rpg&include_tags=indie&period=month"
     ):
-        parsed_art, response = shared.parse_query(schemas.ArticlesGetQuery)
+        parsed_art, response = shared.parse_query(schemas.ArticlesPopularGetQuery)
 
     assert response is None
     assert parsed_art is not None
     assert parsed_art.include_tags == ["rpg", "indie"]
-    assert parsed_art.sort_column == "rating"
+    assert parsed_art.period == "month"
 
 
 def test_parse_query_articles_filter_lists_max_items() -> None:
@@ -1266,15 +1272,20 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
         "include_authors",
         "exclude_authors",
     )
-    props = schemas.ArticlesGetQuery.model_json_schema()["properties"]
-    for field in filter_fields:
-        assert props[field].get("maxItems") == 30
+    for schema_cls in (
+        schemas.ArticlesPopularGetQuery,
+        schemas.ArticlesNewGetQuery,
+        schemas.ArticlesPersonalGetQuery,
+    ):
+        props = schema_cls.model_json_schema()["properties"]
+        for field in filter_fields:
+            assert props[field].get("maxItems") == 30
 
     for field in filter_fields:
         for values in ([f"v{i}" for i in range(31)], ["dup"] * 31):
             query_str = "&".join(f"{field}={v}" for v in values)
             with shared.app.test_request_context(f"/?{query_str}"):
-                parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+                parsed, response = shared.parse_query(schemas.ArticlesNewGetQuery)
             assert parsed is None
             assert response is not None
             assert response.status_code == 422
@@ -1284,7 +1295,7 @@ def test_parse_query_articles_filter_lists_max_items() -> None:
 
         ok_query_str = "&".join(f"{field}=v{i}" for i in range(30))
         with shared.app.test_request_context(f"/?{ok_query_str}"):
-            parsed, response = shared.parse_query(schemas.ArticlesGetQuery)
+            parsed, response = shared.parse_query(schemas.ArticlesNewGetQuery)
         assert response is None
         assert parsed is not None
         assert len(getattr(parsed, field)) == 30

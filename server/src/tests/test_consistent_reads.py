@@ -611,10 +611,10 @@ def test_user_relations_empty_single_list_and_unknown_user(
         event.remove(bind, "before_cursor_execute", _collect)
 
 
-def test_feed_get_reads_relations_once_when_include_nonsub_false(
+def test_feed_get_reads_relations_once_for_personal_feed(
     db_engine: Engine, commit_rows: CommitRows
 ) -> None:
-    """Аналогичный путь: `article.feed_get` при `include_nonsub=False` читает
+    """Аналогичный путь: `article.feed_get` для `feed="personal"` читает
     `user_relations` и `tag_relations` по одному разу (единый MVCC-снимок для
     подписок и чёрного списка).
     """
@@ -665,9 +665,7 @@ def test_feed_get_reads_relations_once_when_include_nonsub_false(
                 username="reader",
                 limit=10,
                 cursor=None,
-                include_nonsub=False,
-                sort_column="creation_date",
-                sort_direction="descending",
+                feed="personal",
                 include={},
                 exclude={},
             )

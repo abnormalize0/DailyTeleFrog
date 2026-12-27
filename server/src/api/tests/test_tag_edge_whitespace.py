@@ -79,18 +79,23 @@ def test_tags_relation_query_rejects_edge_whitespace_tag(bad_tag: str) -> None:
 def test_articles_get_filters_reject_edge_whitespace_tags(
     field_name: str, bad_tag: str
 ) -> None:
-    """GET /articles отклоняет крайние пробельные/невидимые символы в фильтрах тегов."""
-    parsed, errors = validation.validate_model(
-        schemas.ArticlesGetQuery,
-        {field_name: ["RPG", bad_tag]},
-    )
-    assert parsed is None
-    assert errors == [
-        {
-            "pointer": f"/{field_name}/1",
-            "detail": "items must not have leading or trailing whitespace",
-        }
-    ]
+    """Ленты статей отклоняют крайние пробельные/невидимые символы в фильтрах тегов."""
+    for schema_cls in (
+        schemas.ArticlesPopularGetQuery,
+        schemas.ArticlesNewGetQuery,
+        schemas.ArticlesPersonalGetQuery,
+    ):
+        parsed, errors = validation.validate_model(
+            schema_cls,
+            {field_name: ["RPG", bad_tag]},
+        )
+        assert parsed is None
+        assert errors == [
+            {
+                "pointer": f"/{field_name}/1",
+                "detail": "items must not have leading or trailing whitespace",
+            }
+        ]
 
 
 @pytest.mark.parametrize("valid_tag", VALID_TAGS)
@@ -117,14 +122,19 @@ def test_valid_tags_with_inner_spaces_and_symbols_allowed(valid_tag: str) -> Non
     assert rel_parsed is not None
     assert rel_parsed.tag == valid_tag
 
-    get_parsed, get_errors = validation.validate_model(
-        schemas.ArticlesGetQuery,
-        {"include_tags": [valid_tag], "exclude_tags": [valid_tag]},
-    )
-    assert get_errors == []
-    assert get_parsed is not None
-    assert get_parsed.include_tags == [valid_tag]
-    assert get_parsed.exclude_tags == [valid_tag]
+    for schema_cls in (
+        schemas.ArticlesPopularGetQuery,
+        schemas.ArticlesNewGetQuery,
+        schemas.ArticlesPersonalGetQuery,
+    ):
+        get_parsed, get_errors = validation.validate_model(
+            schema_cls,
+            {"include_tags": [valid_tag], "exclude_tags": [valid_tag]},
+        )
+        assert get_errors == []
+        assert get_parsed is not None
+        assert get_parsed.include_tags == [valid_tag]
+        assert get_parsed.exclude_tags == [valid_tag]
 
 
 def test_tag_validation_error_precedence() -> None:
@@ -208,6 +218,11 @@ def test_openapi_marks_tag_fields_with_no_edge_whitespace() -> None:
     assert isinstance(tag_prop, dict)
     assert tag_prop.get("x-no-edge-whitespace") is True
 
-    articles_get = _query_param_schemas(spec, "/articles", "get")
-    assert _prop_items(articles_get, "include_tags").get("x-no-edge-whitespace") is True
-    assert _prop_items(articles_get, "exclude_tags").get("x-no-edge-whitespace") is True
+    for feed_path in ("/articles/popular", "/articles/new", "/articles/personal"):
+        feed_params = _query_param_schemas(spec, feed_path, "get")
+        assert (
+            _prop_items(feed_params, "include_tags").get("x-no-edge-whitespace") is True
+        )
+        assert (
+            _prop_items(feed_params, "exclude_tags").get("x-no-edge-whitespace") is True
+        )

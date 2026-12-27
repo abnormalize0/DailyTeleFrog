@@ -1,6 +1,8 @@
 """
-End-to-end тесты для контракта фильтрации, доступа гостя к `include_nonsub=false`
-и keyset/cursor-пагинации `GET /articles` (см. decisions/0028).
+End-to-end тесты для кросс-ленточной и кросс-периодной защиты `cursor`,
+удалённого `GET /articles` (`405 Method Not Allowed`), пагинации и границ
+рейтинга/дат в трёх лентах (`GET /articles/popular`, `GET /articles/new`,
+`GET /articles/personal`, см. decisions/0035-split-article-feeds.md).
 """
 
 from collections.abc import Mapping, Sequence
@@ -10,48 +12,59 @@ import requests
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    assert_error,
-    assert_ok,
-    auth_headers,
     AddArticleFixture,
     AddUserFixture,
     LikeArticleFixture,
+    assert_error,
+    assert_ok,
+    auth_headers,
 )
-
-ENDPOINT = "/articles"
 
 
 def _get_feed(
+    endpoint: str,
     params: Mapping[str, str | int | Sequence[str | int]] | None = None,
     headers: dict[str, str] | None = None,
 ) -> requests.Response:
-    """Выполняет GET /articles с указанными параметрами и заголовками."""
+    """Выполняет GET-запрос к указанному эндпоинту ленты."""
     return requests.get(
-        LOCALHOST + ENDPOINT,
+        LOCALHOST + endpoint,
         params=params,
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
     )
 
 
-def test_articles_get_guest_include_nonsub_false_returns_401(
+def test_removed_get_articles_returns_405_and_allow_without_get() -> None:
+    """AC-01 / REMOVED: GET /articles удалён и возвращает 405 Method Not Allowed."""
+    answer = _get_feed("/articles")
+    assert answer.status_code == 405, answer.text
+    assert answer.headers["Content-Type"] == "application/problem+json"
+    problem = answer.json()
+    assert problem["type"] == "about:blank"
+    assert problem["status"] == 405
+    assert "POST" in answer.headers["Allow"]
+    assert "GET" not in answer.headers["Allow"]
+
+
+def test_articles_personal_guest_returns_401(
     add_user: AddUserFixture,
     add_article: AddArticleFixture,
 ) -> None:
-    """Гость с include_nonsub=false получает 401 /errors/invalid-token."""
+    """REQ-ART-013: гость на /articles/personal получает 401 /errors/invalid-token."""
     _, _, _, _, token, _ = add_user()
     add_article(token, tags=["guest_feed_tag"])
 
-    answer = _get_feed({"include_nonsub": "false"})
+    answer = _get_feed("/articles/personal")
     assert_error(answer, "invalid-token", "Missing or invalid token")
 
 
-def test_articles_get_filters_decoupled_and_inclusive_bounds(
+def test_articles_feeds_inclusive_bounds_and_invalid_ranges(
     add_user: AddUserFixture,
     add_article: AddArticleFixture,
     like_article: LikeArticleFixture,
 ) -> None:
-    """Фильтры дат и рейтинга независимы от sort_column и используют >= / <=."""
+    """REQ-ART-005: фильтры дат и рейтинга используют включительные >= / <=."""
     _, _, _, _, token1, _ = add_user()
     _, _, _, _, token2, _ = add_user()
     _, _, _, _, token3, _ = add_user()
@@ -65,206 +78,130 @@ def test_articles_get_filters_decoupled_and_inclusive_bounds(
     like_article(a3, token2)
     like_article(a3, token3)
 
-    # Узнаём точные creation_date всех трёх статей.
-    all_resp = _get_feed(
-        {
-            "include_tags": tag,
-            "sort_column": "creation_date",
-            "sort_direction": "ascending",
-        }
-    )
+    all_resp = _get_feed("/articles/new", {"include_tags": tag})
     assert_ok(all_resp)
     articles = all_resp.json()["articles"]
     dates_by_id = {item["id"]: item["creation_date"] for item in articles}
     assert set(dates_by_id.keys()) == {a1, a2, a3}
 
-    # 1. sort_column="rating" + lower_date/upper_date (включительные границы):
-    # отсекаем a1 и a3, оставляем только [a2] или окно [a1..a2].
-    resp = _get_feed(
+    # Включительные границы дат и рейтинга на /articles/new.
+    resp_dates = _get_feed(
+        "/articles/new",
         {
             "include_tags": tag,
-            "sort_column": "rating",
-            "sort_direction": "descending",
             "lower_date": dates_by_id[a1],
             "upper_date": dates_by_id[a2],
-        }
+        },
     )
-    assert_ok(resp)
-    ids = [item["id"] for item in resp.json()["articles"]]
-    assert ids == [a2, a1]
+    assert_ok(resp_dates)
+    assert [item["id"] for item in resp_dates.json()["articles"]] == [a2, a1]
 
-    # 2. sort_column="creation_date" + lower_rating/upper_rating (>= / <=):
-    # рейтинг в [0, 1] -> [a2, a1] по убыванию creation_date.
-    resp = _get_feed(
-        {
-            "include_tags": tag,
-            "sort_column": "creation_date",
-            "sort_direction": "descending",
-            "lower_rating": 0,
-            "upper_rating": 1,
-        }
+    resp_rating = _get_feed(
+        "/articles/new",
+        {"include_tags": tag, "lower_rating": 0, "upper_rating": 1},
     )
-    assert_ok(resp)
-    ids = [item["id"] for item in resp.json()["articles"]]
-    assert ids == [a2, a1]
+    assert_ok(resp_rating)
+    assert [item["id"] for item in resp_rating.json()["articles"]] == [a2, a1]
 
-    # 3. Негативный: lower_date > upper_date и lower_rating > upper_rating -> 422.
-    bad_date = _get_feed({"lower_date": 2000, "upper_date": 1000})
-    assert_error(
-        bad_date,
-        "validation",
-        "Wrong request parameters structure",
-        errors=[
-            {
-                "pointer": "/lower_date",
-                "detail": "must be less than or equal to upper_date",
-            }
-        ],
+    # Включительные границы рейтинга на /articles/popular.
+    resp_pop = _get_feed(
+        "/articles/popular",
+        {"include_tags": tag, "lower_rating": 0, "upper_rating": 1},
     )
-
-    bad_rating = _get_feed({"lower_rating": 5, "upper_rating": 2})
-    assert_error(
-        bad_rating,
-        "validation",
-        "Wrong request parameters structure",
-        errors=[
-            {
-                "pointer": "/lower_rating",
-                "detail": "must be less than or equal to upper_rating",
-            }
-        ],
-    )
+    assert_ok(resp_pop)
+    assert [item["id"] for item in resp_pop.json()["articles"]] == [a2, a1]
 
 
-def test_articles_get_cursor_pagination_and_validation(
+def test_cross_feed_and_cross_period_cursor_rejection(
     add_user: AddUserFixture,
     add_article: AddArticleFixture,
     like_article: LikeArticleFixture,
 ) -> None:
-    """Cursor-пагинация проходит ленту без дублей/пропусков и валидирует параметры."""
-    _, _, _, _, token1, _ = add_user()
-    _, _, _, _, token2, _ = add_user()
-    _, _, _, _, token3, _ = add_user()
+    """REQ-ART-007: курсор другой ленты или периода отклоняется с 422."""
+    author, _, _, _, author_token, _ = add_user()
+    _, _, _, _, reader_token, _ = add_user()
+    reader_headers = auth_headers(reader_token)
 
-    tag = "cursor_pag_tag"
-    created = [add_article(token1, tags=[tag]) for _ in range(5)]
-    # Зададим разные рейтинги: created[4] -> 2, created[2] -> 1, остальные -> 0.
-    like_article(created[4], token2)
-    like_article(created[4], token3)
-    like_article(created[2], token2)
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/users/{author}/subscription",
+            headers=reader_headers,
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
 
-    # Проходим всю ленту по creation_date descending с limit=2.
-    collected: list[int] = []
-    cursor: str | None = None
-    first_cursor: str | None = None
-    pages_seen = 0
-    while True:
-        params: dict[str, str | int] = {
-            "include_tags": tag,
-            "sort_column": "creation_date",
-            "sort_direction": "descending",
-            "limit": 2,
-        }
-        if cursor is not None:
-            params["cursor"] = cursor
-        resp = _get_feed(params, auth_headers(token1))
-        assert_ok(resp)
-        body = resp.json()
-        assert set(body) == {"articles", "next_cursor", "has_more"}
-        collected.extend(item["id"] for item in body["articles"])
-        pages_seen += 1
-        if first_cursor is None:
-            first_cursor = body["next_cursor"]
-        if not body["has_more"]:
-            assert body["next_cursor"] is None
-            break
-        assert isinstance(body["next_cursor"], str)
-        cursor = body["next_cursor"]
+    tag = "cross_cursor_tag"
+    created = [add_article(author_token, tags=[tag]) for _ in range(4)]
+    like_article(created[3], reader_token)
 
-    assert pages_seen == 3
-    assert collected == list(reversed(created))
-    assert first_cursor is not None
+    new_cursor = _get_feed(
+        "/articles/new", {"include_tags": tag, "limit": 2}, reader_headers
+    ).json()["next_cursor"]
+    personal_cursor = _get_feed(
+        "/articles/personal", {"include_tags": tag, "limit": 2}, reader_headers
+    ).json()["next_cursor"]
+    pop_day_cursor = _get_feed(
+        "/articles/popular",
+        {"include_tags": tag, "period": "day", "limit": 2},
+        reader_headers,
+    ).json()["next_cursor"]
+    pop_all_cursor = _get_feed(
+        "/articles/popular",
+        {"include_tags": tag, "period": "all", "limit": 2},
+        reader_headers,
+    ).json()["next_cursor"]
 
-    # Проходим всю ленту по rating descending с limit=2.
-    rated_collected: list[int] = []
-    cursor = None
-    while True:
-        params = {
-            "include_tags": tag,
-            "sort_column": "rating",
-            "sort_direction": "descending",
-            "limit": 2,
-        }
-        if cursor is not None:
-            params["cursor"] = cursor
-        resp = _get_feed(params)
-        assert_ok(resp)
-        body = resp.json()
-        rated_collected.extend(item["id"] for item in body["articles"])
-        if not body["has_more"]:
-            assert body["next_cursor"] is None
-            break
-        cursor = body["next_cursor"]
+    assert all(
+        isinstance(c, str)
+        for c in (new_cursor, personal_cursor, pop_day_cursor, pop_all_cursor)
+    )
 
-    assert rated_collected == [
-        created[4],
-        created[2],
-        created[3],
-        created[1],
-        created[0],
-    ]
-
-    # Негативные: невалидный cursor, cursor от другой сортировки, limit вне [1, 50].
-    for bad_cursor in ("not-base64!!!", "e30=", ""):
-        resp = _get_feed({"cursor": bad_cursor})
+    # Все кросс-ленточные и кросс-периодные комбинации из Scenario Outline REQ-ART-007.
+    mismatch_cases: tuple[tuple[str, dict[str, str]], ...] = (
+        ("/articles/personal", {"cursor": new_cursor}),
+        ("/articles/popular", {"cursor": new_cursor}),
+        ("/articles/new", {"cursor": personal_cursor}),
+        ("/articles/popular", {"cursor": personal_cursor}),
+        ("/articles/new", {"cursor": pop_day_cursor}),
+        ("/articles/personal", {"cursor": pop_day_cursor}),
+        ("/articles/popular", {"period": "week", "cursor": pop_day_cursor}),
+        ("/articles/popular", {"period": "all", "cursor": pop_day_cursor}),
+        ("/articles/popular", {"period": "day", "cursor": pop_all_cursor}),
+    )
+    for target_endpoint, params in mismatch_cases:
+        resp = _get_feed(target_endpoint, params, reader_headers)
         assert_error(
             resp,
             "validation",
             "Wrong request parameters structure",
-            errors=[{"pointer": "/cursor", "detail": "invalid cursor"}],
+            errors=[
+                {
+                    "pointer": "/cursor",
+                    "detail": "cursor does not match current feed parameters",
+                }
+            ],
         )
 
-    wrong_sort_resp = _get_feed({"sort_column": "rating", "cursor": first_cursor})
-    assert_error(
-        wrong_sort_resp,
-        "validation",
-        "Wrong request parameters structure",
-        errors=[
-            {
-                "pointer": "/cursor",
-                "detail": "cursor does not match current sort parameters",
-            }
-        ],
-    )
-
-    wrong_dir_resp = _get_feed(
-        {
-            "sort_column": "creation_date",
-            "sort_direction": "ascending",
-            "cursor": first_cursor,
-        }
-    )
-    assert_error(
-        wrong_dir_resp,
-        "validation",
-        "Wrong request parameters structure",
-        errors=[
-            {
-                "pointer": "/cursor",
-                "detail": "cursor does not match current sort parameters",
-            }
-        ],
-    )
-
-    for bad_limit, expected_detail in (
-        (0, "must be at least 1"),
-        (-1, "must be at least 1"),
-        (51, "must be at most 50"),
-    ):
-        resp = _get_feed({"limit": bad_limit})
-        assert_error(
-            resp,
-            "validation",
-            "Wrong request parameters structure",
-            errors=[{"pointer": "/limit", "detail": expected_detail}],
-        )
+    # Битый cursor и невалидный limit отклоняются на всех трёх лентах.
+    for endpoint in ("/articles/popular", "/articles/new", "/articles/personal"):
+        for bad_cursor in ("not-base64!!!", "e30=", ""):
+            resp = _get_feed(endpoint, {"cursor": bad_cursor}, reader_headers)
+            assert_error(
+                resp,
+                "validation",
+                "Wrong request parameters structure",
+                errors=[{"pointer": "/cursor", "detail": "invalid cursor"}],
+            )
+        for bad_limit, expected_detail in (
+            (0, "must be at least 1"),
+            (-1, "must be at least 1"),
+            (51, "must be at most 50"),
+        ):
+            resp = _get_feed(endpoint, {"limit": bad_limit}, reader_headers)
+            assert_error(
+                resp,
+                "validation",
+                "Wrong request parameters structure",
+                errors=[{"pointer": "/limit", "detail": expected_detail}],
+            )

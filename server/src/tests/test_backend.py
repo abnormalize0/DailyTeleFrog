@@ -286,9 +286,7 @@ def test_feed_get_returns_cursor_and_has_more(
         {"text": "p2", "image": ""},
     )
 
-    status_first, feed_first = backend.feed_get(
-        session, None, 1, None, True, "creation_date", "descending", {}, {}
-    )
+    status_first, feed_first = backend.feed_get(session, None, 1, None, "new", {}, {})
     assert not status_first.is_error
     assert feed_first is not None
     first_articles = feed_first["articles"]
@@ -300,9 +298,9 @@ def test_feed_get_returns_cursor_and_has_more(
 
     from src.db import article_feed
 
-    cursor = article_feed.decode_cursor(next_cursor, "creation_date", "descending")
+    cursor = article_feed.decode_cursor(next_cursor, "new")
     status_second, feed_second = backend.feed_get(
-        session, None, 1, cursor, True, "creation_date", "descending", {}, {}
+        session, None, 1, cursor, "new", {}, {}
     )
     assert not status_second.is_error
     assert feed_second is not None

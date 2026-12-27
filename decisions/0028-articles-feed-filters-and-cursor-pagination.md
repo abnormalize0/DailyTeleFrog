@@ -1,14 +1,14 @@
 ---
 id: 0028
 title: Расцепление фильтров, доступ гостя к include_nonsub и cursor-пагинация GET /articles
-status: accepted
+status: superseded
 implementation: done
 scope: [backend, frontend]
 areas: [api, db, articles, feeds]
 files: [server/src/api/routes/articles.py, server/src/api/schemas/articles.py, server/src/api/validation.py, server/src/backend.py, server/src/db/article.py, server/src/db/article_feed.py, server/src/config.py, server/openapi.json]
 date: 2026-12-09
-updated: 2026-12-21
-superseded_by:
+updated: 2026-12-27
+superseded_by: 0035
 supersedes:
 ---
 

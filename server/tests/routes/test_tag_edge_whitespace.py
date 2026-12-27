@@ -113,10 +113,10 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
     assert_ok(blocked_resp, 201)
     blocked_article_id = blocked_resp.json()["article_id"]
 
-    # Фильтр GET /articles по "Action RPG" находит статью, а заблокированный
+    # Фильтр лент статей по "Action RPG" находит статью, а заблокированный
     # тег "RPG" не просачивается.
     feed_resp = requests.get(
-        LOCALHOST + "/articles",
+        LOCALHOST + "/articles/new",
         params={"include_tags": "Action RPG"},
         headers=headers,
         timeout=REQUEST_TIMEOUT_S,
@@ -126,19 +126,20 @@ def test_tag_edge_whitespace_rejected_and_blacklist_cannot_be_bypassed(
     assert article_id in ids
     assert blocked_article_id not in ids
 
-    # Фильтры include_tags и exclude_tags в GET /articles отклоняют крайние пробелы.
-    for param_name in ("include_tags", "exclude_tags"):
-        for bad_tag in EDGE_WHITESPACE_TAGS:
-            resp = requests.get(
-                LOCALHOST + "/articles",
-                params={param_name: bad_tag},
-                headers=headers,
-                timeout=REQUEST_TIMEOUT_S,
-            )
-            assert_error(resp, "validation", "Wrong request parameters structure")
-            assert resp.json()["errors"] == [
-                {
-                    "pointer": f"/{param_name}/0",
-                    "detail": "items must not have leading or trailing whitespace",
-                }
-            ]
+    # Фильтры include_tags и exclude_tags во всех трёх лентах отклоняют крайние пробелы.
+    for feed_endpoint in ("/articles/popular", "/articles/new", "/articles/personal"):
+        for param_name in ("include_tags", "exclude_tags"):
+            for bad_tag in EDGE_WHITESPACE_TAGS:
+                resp = requests.get(
+                    LOCALHOST + feed_endpoint,
+                    params={param_name: bad_tag},
+                    headers=headers,
+                    timeout=REQUEST_TIMEOUT_S,
+                )
+                assert_error(resp, "validation", "Wrong request parameters structure")
+                assert resp.json()["errors"] == [
+                    {
+                        "pointer": f"/{param_name}/0",
+                        "detail": "items must not have leading or trailing whitespace",
+                    }
+                ]

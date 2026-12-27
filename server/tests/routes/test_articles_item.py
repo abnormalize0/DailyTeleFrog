@@ -239,9 +239,9 @@ def test_articles_item_delete(
     assert_error(answer, "not-found", "Cannot find comment with id: 1")
 
     # Проверка, что статьи нет в ленте, а другая статья автора осталась.
-    articles = requests.get(LOCALHOST + "/articles", timeout=REQUEST_TIMEOUT_S).json()[
-        "articles"
-    ]
+    articles = requests.get(
+        LOCALHOST + "/articles/new", timeout=REQUEST_TIMEOUT_S
+    ).json()["articles"]
     assert [article["id"] for article in articles] == [kept_article_id]
 
     # Проверка, что реакции на удалённую статью не входят в рейтинг автора.

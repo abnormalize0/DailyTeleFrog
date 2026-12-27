@@ -137,7 +137,7 @@ def test_long_query_truncated_and_error_logged(
     long_tag = ("t" * 600) + tail_marker
 
     ok_answer = requests.get(
-        LOCALHOST + "/articles",
+        LOCALHOST + "/articles/new",
         headers=auth_headers(access_token),
         params={"include_tags": long_tag},
         timeout=REQUEST_TIMEOUT_S,
@@ -145,7 +145,7 @@ def test_long_query_truncated_and_error_logged(
     assert_ok(ok_answer, 200)
 
     err_answer = requests.get(
-        LOCALHOST + "/articles",
+        LOCALHOST + "/articles/new",
         headers=auth_headers(access_token),
         params={"limit": "not_an_int"},
         timeout=REQUEST_TIMEOUT_S,
@@ -157,7 +157,7 @@ def test_long_query_truncated_and_error_logged(
 
     log_text = read_server_log()
     request_lines = [
-        line for line in log_text.splitlines() if "Request GET /articles" in line
+        line for line in log_text.splitlines() if "Request GET /articles/new" in line
     ]
     assert request_lines
     assert any("..." in line for line in request_lines)
