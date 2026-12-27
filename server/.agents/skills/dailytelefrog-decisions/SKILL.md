@@ -83,7 +83,7 @@ status: discussing | proposed | accepted | superseded | rejected
 implementation: not-started | partial | done | n/a
 scope: [backend, frontend]
 areas: [api, db]
-files: [server/src/api/shared.py, server/tests/routes/]
+files: [server/src/api/shared.py, server/tests/spec/routes/]
 date: ГГГГ-ММ-ДД          # когда запись создана
 updated: ГГГГ-ММ-ДД       # когда менялись status или implementation
 superseded_by:            # номер нового решения, если status: superseded

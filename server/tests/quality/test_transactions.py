@@ -8,7 +8,7 @@
 import ast
 from pathlib import Path
 
-SRC_DIR = Path(__file__).parents[2]
+SRC_DIR = Path(__file__).resolve().parents[2] / "src"
 ROUTES_DIR = SRC_DIR / "api" / "routes"
 
 

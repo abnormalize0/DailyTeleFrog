@@ -60,7 +60,7 @@ description: "Use to plan a DailyTeleFrog backend task in server/changes/ (slash
 2. Если `spec_required: false` — задача готова к реализации: проверь полноту `proposal.md` (и при необходимости `tasks.md`) и передай задачу в `/run-change` (Human Gate `make approve-spec` не требуется).
 3. Если `spec_required: true` — подготовь в `server/changes/<slug>/`:
    - `spec.md` по шаблону [specs/_templates/spec.md](../../../specs/_templates/spec.md) (`ADDED` / `MODIFIED` / `REMOVED`, стабильные `REQ-ID`, сценарии `GIVEN / WHEN / THEN` и `Scenario Outline`; без имён внутренних Python-функций и SQL-индексов, см. [specs/README.md](../../../specs/README.md));
-   - `design.md` по шаблону [specs/_templates/design.md](../../../specs/_templates/design.md) — при изменениях схемы БД, транзакций/блокировок или нетривиальной логики. **Границы `design.md`:** фиксируй только схему БД/индексы, границы транзакций, порядок блокировок и атомарность, точный список затронутых существующих тестов (`ALLOW_TEST_CHANGES_PATHS`) и `accepted` ADR к синхронизации. **Запрещено** писать в `design.md` микро-детали Python-кода (внутренние типы под `mypy`, регулярки, формулы округления, сигнатуры локальных хелперов);
+   - `design.md` по шаблону [specs/_templates/design.md](../../../specs/_templates/design.md) — при изменениях схемы БД, транзакций/блокировок или нетривиальной логики. **Границы `design.md`:** фиксируй только схему БД/индексы, границы транзакций, порядок блокировок и атомарность, точный список затронутых защищённых тестов групп 1–4 (`approved_tests.json`) и `accepted` ADR к синхронизации. **Запрещено** писать в `design.md` микро-детали Python-кода (внутренние типы под `mypy`, регулярки, формулы округления, сигнатуры локальных хелперов);
    - `tasks.md` по шаблону [specs/_templates/tasks.md](../../../specs/_templates/tasks.md) — рабочий чеклист шагов реализации.
 
 ## Шаг 5. Независимый read-only `Spec Reviewer` и `make check-review` (обязательно при `spec_required: true`)
@@ -107,7 +107,7 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py fingerprint --mode spec_revie
 2. В spec.md нет деталей внутренней реализации (имён Python-функций, модулей, SQL-индексов) и нет открытых противоречий с ARCH_INVARIANTS.md, принятыми ADR (включая 0019) и текущим server/specs/{domain}.md.
 3. Покрыты негативные/граничные сценарии, права доступа, коды ошибок Problem Details и (если применимо) атомарность/конкурентность в design.md.
 4. Не осталось незакрытых продуктовых или контрактных развилок.
-5. Полнота списка затронутых существующих тестов (`ALLOW_TEST_CHANGES_PATHS`) и контрактных таблиц в `accepted` ADR к синхронизации (включая `ADR 0009` на атомарность).
+5. Полнота списка затронутых защищённых тестов групп 1–4 (`approved_tests.json`) и контрактных таблиц в `accepted` ADR к синхронизации (включая `ADR 0009` на атомарность).
 6. Отсутствие тихих фолбэков и веток «про запас».
 7. Отсутствие очевидных пользовательских тупиков на стыке требований (не переоткрывая принятые решения из `grill`).
 

@@ -23,11 +23,18 @@ done
 
 export PYTHONPATH="${SERVER_DIR}"
 
-echo "==> [1/3] Guard: проверка защиты конфигов, правил и существующих тестов"
+echo "==> [1/3] Guard: проверка защиты конфигов, правил и защищённых тестов групп 1–4"
 "${PYTHON_BIN}" quality/guard.py "$@"
 
-echo "==> [2/3] Тесты Quality Gate и синхронности API: quality/tests, test_openapi.py, test_cors.py"
-PYTHONPATH="${SERVER_DIR}:${SERVER_DIR}/quality" "${PYTHON_BIN}" -m pytest quality/tests src/api/tests/test_openapi.py src/api/tests/test_cors.py -q
+echo "==> [2/3] Быстрые тесты Quality Gate, качества и контрактов API"
+PYTHONPATH="${SERVER_DIR}:${SERVER_DIR}/quality" "${PYTHON_BIN}" -m pytest \
+    quality/tests \
+    tests/quality \
+    tests/spec/contracts/test_openapi_contract.py \
+    tests/spec/contracts/test_cors_contract.py \
+    tests/spec/contracts/test_article_feeds_contract.py \
+    tests/infra/ops/test_start.py \
+    -q
 
 echo "==> [3/3] Quality Gate: black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов"
 "${PYTHON_BIN}" quality/quality_gate.py

@@ -1,8 +1,14 @@
 """
-Этот файл служит для хранения fixtures pytest: поднятие настоящего серверного
-процесса поверх чистой тестовой БД перед каждым тестом и фабрики тестовых
-сущностей (пользователь, статья, комментарий, лайк), используемые тестами в
-tests/routes/*.py.
+Этот файл служит для хранения общих fixtures pytest для защищённых категорий в
+`tests/` (`spec`, `security`, `infra`, `quality`): автопроставления маркеров по
+пути файла, доступа к тестовой БД (`db_engine`, `session`, `commit_rows`),
+управления процессом тестового WSGI-сервера Gunicorn (`server`) и фабрик
+тестовых сущностей.
+
+Фикстура `server` здесь НЕ помечена `autouse=True`, чтобы быстрые и DB-only
+категории (`spec/contracts`, `security/db`, `infra/perf`, `infra/ops`, `quality`)
+не перезапускали Gunicorn впустую. Автозапуск сервера включён локально в
+`tests/spec/routes/conftest.py` и `tests/security/e2e/conftest.py`.
 """
 
 import contextlib
@@ -14,16 +20,19 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 import requests
 from sqlalchemy import Engine, text
 from sqlalchemy.engine.row import Row
+from sqlalchemy.orm import Session
 
+from src.conftest import CommitRows
 from src.db import scheme
 from src.tests.db_guard import create_guarded_test_engine, reset_test_schema
+from src.tests.helpers import user_row
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
@@ -41,6 +50,43 @@ from tests.helpers import (
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 SERVER_START_TIMEOUT_S = 30
 SERVER_STOP_TIMEOUT_S = 10
+
+_PATH_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tests/spec/", ("spec",)),
+    ("tests/security/", ("security",)),
+    ("tests/infra/perf/", ("infra", "perf")),
+    ("tests/infra/", ("infra",)),
+    ("tests/quality/", ("quality",)),
+)
+
+_MARKER_DESCRIPTIONS: tuple[str, ...] = (
+    "spec: Группа 1 — требования из server/specs/ и decisions/ (защищена)",
+    "security: Группа 2 — безопасность, атомарность и конкурентность (защищена)",
+    "infra: Группа 3 — инфраструктура, окружение и производительность (защищена)",
+    "perf: Подгруппа 3a — производительность SQL и сериализации (защищена)",
+    "quality: Группа 4 — статические и контрактные проверки качества кода (защищена)",
+    "internal: Группа 5 — внутренние unit-тесты реализации в src/**/tests/",
+)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Регистрирует маркеры категорий (работает и в Docker без pyproject.toml)."""
+    for line in _MARKER_DESCRIPTIONS:
+        config.addinivalue_line("markers", line)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Автоматически проставляет pytest-маркеры категорий по пути файла."""
+    for item in items:
+        try:
+            rel = Path(str(item.path)).resolve().relative_to(SERVER_ROOT).as_posix()
+        except ValueError:
+            continue
+        for prefix, markers in _PATH_MARKERS:
+            if rel.startswith(prefix):
+                for marker_name in markers:
+                    item.add_marker(getattr(pytest.mark, marker_name))
+                break
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -148,7 +194,78 @@ def _save_test_log(nodeid: str) -> None:
     shutil.move(source, os.path.join(per_test_dir, f"{safe_name}_{digest}.log"))
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="session")
+def _schema_ready(db_engine: Engine) -> None:
+    """Гарантирует, что таблицы тестовой БД созданы для DB-only тестов в `tests/`."""
+    reset_test_schema(db_engine)
+
+
+@pytest.fixture
+def session(db_engine: Engine, _schema_ready: None) -> Generator[Session, None, None]:
+    """Даёт сессию с откатом транзакции для DB-тестов (`contracts`, `security/db`,
+    `infra/perf`, `infra/ops`) без запуска Gunicorn.
+
+    Args:
+        db_engine: fixture engine тестовой БД.
+        _schema_ready: гарантирует инициализацию таблиц схемы.
+
+    Yields:
+        sqlalchemy.orm.Session: сессия SQLAlchemy.
+    """
+    del _schema_ready
+    with Session(db_engine) as db_session:
+        yield db_session
+
+
+@pytest.fixture
+def add_user(session: Session) -> Callable[[str], str]:
+    """Создаёт пользователя прямой ORM-вставкой в текущей сессии для DB-тестов.
+
+    В e2e-папках (`tests/spec/routes/`, `tests/security/e2e/`) переопределяется
+    локальным `conftest.py` на HTTP-фикстуру `e2e_add_user`.
+
+    Args:
+        session: fixture сессии.
+
+    Returns:
+        Функция `(username) -> username`.
+    """
+
+    def _add_user(username: str) -> str:
+        session.add(user_row(username))
+        session.flush()
+        return username
+
+    return _add_user
+
+
+@pytest.fixture
+def commit_rows(
+    session: Session, db_engine: Engine
+) -> Generator[CommitRows, None, None]:
+    """Коммитит строки из отдельной транзакции (имитация параллельного запроса)
+    и пересоздаёт тестовую схему после завершения теста.
+
+    Args:
+        session: fixture сессии, её транзакция откатывается до `DROP TABLE`.
+        db_engine: fixture engine тестовой БД.
+
+    Yields:
+        CommitRows: функция `(*rows)`.
+    """
+
+    def _commit_rows(*rows: scheme.Base) -> None:
+        with Session(db_engine) as rival_session:
+            rival_session.add_all(rows)
+            rival_session.commit()
+
+    yield _commit_rows
+
+    session.rollback()
+    reset_test_schema(db_engine)
+
+
+@pytest.fixture
 def server(
     db_engine: Engine, request: pytest.FixtureRequest
 ) -> Generator[subprocess.Popen[bytes], None, None]:
@@ -174,7 +291,8 @@ def server(
     # Сервер пишет логи в StreamHandler (stdout/stderr), поэтому перенаправляем
     # вывод процесса в файл внутри WORKDIR для read_server_log() и test_logs/.
     # 1 воркер с 8 потоками (gthread) быстро стартует и обеспечивает параллельность
-    # для tests/routes/test_concurrency.py (см. decisions/0023-gunicorn-wsgi-server.md).
+    # для tests/security/e2e/test_concurrency.py
+    # (см. decisions/0023-gunicorn-wsgi-server.md).
     # --no-control-socket отключает создание .gunicorn/gunicorn.ctl в рабочей папке.
     server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
     pid_path = os.path.join(WORKDIR, "lastpid.txt")
@@ -228,7 +346,7 @@ def server(
 
 
 @pytest.fixture
-def add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
+def e2e_add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
     """Дает функцию для регистрации нового тестового пользователя через POST
     /users и немедленного входа через POST /auth/login.
 
@@ -240,6 +358,7 @@ def add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
         (username, password, nickname, email, access_token, refresh_token)
         очередного нового пользователя.
     """
+    del server
     user_count = 0
 
     def _add_user() -> tuple[str, str, str, str, str, str]:

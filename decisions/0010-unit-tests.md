@@ -1,14 +1,14 @@
 ---
 id: 0010
 title: Unit-тесты в папках tests рядом с кодом, src/db на настоящей MySQL
-status: accepted
-implementation: done
+status: superseded
+implementation: n/a
 scope: [backend]
 areas: [tests, db]
 files: [server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/tests/helpers.py, server/deployment/code_server.dockerfile, server/Makefile, server/AGENTS.md]
 date: 2026-11-01
-updated: 2026-12-21
-superseded_by:
+updated: 2026-12-27
+superseded_by: 0036
 supersedes: 0006
 ---
 

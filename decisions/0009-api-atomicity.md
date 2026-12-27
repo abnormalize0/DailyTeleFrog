@@ -5,9 +5,9 @@ status: accepted
 implementation: done
 scope: [backend]
 areas: [api, tests]
-files: [server/src/api/routes/, server/src/api/shared.py, server/src/backend.py, server/src/db/, server/src/db/rows.py, server/src/api/tests/test_transactions.py, server/src/conftest.py, server/src/tests/helpers.py, server/tests/routes/test_atomicity.py, server/tests/routes/test_concurrency.py, server/tests/conftest.py, server/Makefile]
+files: [server/src/api/routes/, server/src/api/shared.py, server/src/backend.py, server/src/db/, server/src/db/rows.py, server/tests/quality/test_transactions.py, server/src/conftest.py, server/src/tests/helpers.py, server/tests/security/e2e/test_atomicity.py, server/tests/security/e2e/test_concurrency.py, server/tests/conftest.py, server/Makefile]
 date: 2026-11-01
-updated: 2026-12-26
+updated: 2026-12-27
 superseded_by:
 supersedes:
 ---
@@ -19,7 +19,7 @@ supersedes:
 ## Правило для агента
 - API-метод атомарен: при ответе 2xx применены все его изменения, при любом другом ответе не изменилась ни одна строка ни одной таблицы.
 - Один запрос выполняется в одной сессии с одним `commit`. `commit` и `rollback` вызываются только в `src/api/routes/`. `src/backend.py` и `src/db/` делают только `flush`.
-- Метод с двумя и более записями получает тест в `tests/routes/test_atomicity.py`: сбой последней записи через `fail_write`, сравнение `read_all_rows()` до и после запроса.
+- Метод с двумя и более записями получает тест в `tests/security/e2e/test_atomicity.py`: сбой последней записи через `fail_write`, сравнение `read_all_rows()` до и после запроса.
 - Запись, которая должна пережить ошибочный ответ, противоречит правилу. Такой случай сначала обсуди с пользователем.
 - Проверка перед записью не защищает от параллельного запроса, поэтому конфликт ключа не должен давать 500. Строку-связь добавляй через `rows.add_if_missing`. Если значение обязано быть уникальным, перехватывай `IntegrityError` при `flush` и возвращай `Status` с ошибкой. `rollback` при этом остаётся за методом.
 - Сервер работает на READ COMMITTED (`shared.get_session`). Строгие строковые блокировки (`rows.lock_user`, `lock_user=True`, `FOR UPDATE`/`FOR SHARE`) применяются в контуре Auth и безопасности аккаунта (см. [0019](0019-accepted-risks-and-open-backlog.md), §1.1); блокирующее чтение несуществующей строки не используй. Для взаимоисключающих контентных связей и реакций используй единую таблицу с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` (см. [0021](0021-unified-subscription-blacklist-tables.md) и [0026](0026-unified-reaction-tables.md)).
@@ -43,7 +43,7 @@ supersedes:
 > [!NOTE]
 > **Актуализация после [0019](0019-accepted-risks-and-open-backlog.md) (§1.1), [0026](0026-unified-reaction-tables.md) и [0034](0034-nickname-uniqueness-and-cooldown.md):**
 > - Функция `rows.lock_user_reactions` удалена из `src/db/rows.py` — жёсткие блокировки на таблице `users` оставлены только для контура Auth и безопасности аккаунта (`rows.lock_user`). Реакции перенесены на единые таблицы `article_reactions` и `comment_reactions` с составным PK, `CHECK` и атомарным `INSERT ... ON DUPLICATE KEY UPDATE` ([0026](0026-unified-reaction-tables.md)), что закрывает гонку параллельных `PUT /like` и `PUT /dislike` на уровне схемы БД.
-> - По [0034](0034-nickname-uniqueness-and-cooldown.md) (`#0172`) `user.add_user` и `user.update_nickname` определяют конфликтующее поле при гонке MySQL `1062 ER_DUP_ENTRY` строго по явным именам ограничений (`users.PRIMARY`, `uq_users_email`, `uq_users_nickname`, `user_nicknames.PRIMARY`) и возвращают точное сообщение `User with <field> <value> already exists` без запасного общего текста (нераспознанный ключ пробрасывается как `500`, fail-loud). `POST /users` теперь выполняет 2 записи (`users` → `user_nicknames`), а `PATCH /users/me` при смене на новый ник дополнительно пишет в `user_nicknames`; атомарность обеих операций проверена сбоем `fail_write("INSERT", "user_nicknames")` в `tests/routes/test_nickname_rules.py`.
+> - По [0034](0034-nickname-uniqueness-and-cooldown.md) (`#0172`) `user.add_user` и `user.update_nickname` определяют конфликтующее поле при гонке MySQL `1062 ER_DUP_ENTRY` строго по явным именам ограничений (`users.PRIMARY`, `uq_users_email`, `uq_users_nickname`, `user_nicknames.PRIMARY`) и возвращают точное сообщение `User with <field> <value> already exists` без запасного общего текста (нераспознанный ключ пробрасывается как `500`, fail-loud). `POST /users` теперь выполняет 2 записи (`users` → `user_nicknames`), а `PATCH /users/me` при смене на новый ник дополнительно пишет в `user_nicknames`; атомарность обеих операций проверена сбоем `fail_write("INSERT", "user_nicknames")` в `tests/spec/routes/test_nickname_rules.py`.
 
 ### Результат проверки методов
 Просмотрены все методы в `src/api/routes/`. Каждый работает в одной транзакции, правило соблюдается.
@@ -62,9 +62,9 @@ supersedes:
 | Все `GET` | нет | тест не нужен |
 
 ### Как проверяется
-- `tests/routes/test_atomicity.py`: сервер получает настоящую ошибку MySQL на последней записи, после чего тест сравнивает содержимое всех таблиц со снимком.
-- `tests/routes/test_concurrency.py`: одновременные запросы в контуре Auth и безопасности аккаунта не дают 500 и не нарушают инварианты ([0019](0019-accepted-risks-and-open-backlog.md), §1.1). Unit-тесты воспроизводят гонки детерминированно: `open_snapshot` фиксирует снимок транзакции, а `commit_rows` коммитит строку из другой транзакции. Проверка её не видит, а ключ видит.
-- `src/api/tests/test_transactions.py`: разбор исходников без запуска. `commit` и `rollback` есть только в `routes`, у каждого метода не больше одной сессии и одного `commit`. Эта проверка работает и для новых методов, у которых ещё нет своего теста.
+- `tests/security/e2e/test_atomicity.py`: сервер получает настоящую ошибку MySQL на последней записи, после чего тест сравнивает содержимое всех таблиц со снимком.
+- `tests/security/e2e/test_concurrency.py`: одновременные запросы в контуре Auth и безопасности аккаунта не дают 500 и не нарушают инварианты ([0019](0019-accepted-risks-and-open-backlog.md), §1.1). Unit-тесты воспроизводят гонки детерминированно: `open_snapshot` фиксирует снимок транзакции, а `commit_rows` коммитит строку из другой транзакции. Проверка её не видит, а ключ видит.
+- `tests/quality/test_transactions.py`: разбор исходников без запуска. `commit` и `rollback` есть только в `routes`, у каждого метода не больше одной сессии и одного `commit`. Эта проверка работает и для новых методов, у которых ещё нет своего теста.
 - `make test-env` запускает тестовую MySQL с `--log-bin-trust-function-creators=1`: иначе пользователю без SUPER нельзя создавать триггеры.
 
 ## Почему

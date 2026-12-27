@@ -27,7 +27,7 @@ def _same_target_with_other_credentials(raw_url: str, secret: str) -> str:
 
 
 def test_e2e_fixtures_refuse_when_test_matches_production(
-    add_user: Callable[[], tuple[str, str, str, str, str, str]],
+    e2e_add_user: Callable[[], tuple[str, str, str, str, str, str]],
     db_engine: Engine,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
@@ -37,7 +37,7 @@ def test_e2e_fixtures_refuse_when_test_matches_production(
     (под одинаковыми и разными учётными записями), не выводя пароли и сохраняя
     контрольную строку в БД.
     """
-    sentinel_username, *_ = add_user()
+    sentinel_username, *_ = e2e_add_user()
     test_url = os.environ["MVP_DB_URL_TEST"]
     prod_secret = "super_secret_e2e_prod_password_789"
     other_creds_prod_url = _same_target_with_other_credentials(test_url, prod_secret)

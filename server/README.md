@@ -83,7 +83,7 @@ make setup-dev             # однократно: создать .venv и ус�
 make verify                # запустить полный Quality Gate (guard + все статические проверки)
 ```
 
-При согласованной с пользователем правке защищённых конфигов или старых тестов используются гранулярные белые списки `ALLOW_PROTECTED_PATHS="..." make verify` и `ALLOW_TEST_CHANGES_PATHS="..." make verify`. Все проверки работают в строгом режиме (`zero-tolerance`).
+При согласованной с пользователем правке защищённых конфигов используется `ALLOW_PROTECTED_PATHS="..." make verify`, а для правок защищённых тестов групп 1–4 — Human Gate `make approve-test-change CHANGE=<slug> FILE=<path> REASON="<причина>"` с коммитом `changes/<slug>/approved_tests.json` пользователем ([decisions/0036-test-categories-and-approved-tests.md](decisions/0036-test-categories-and-approved-tests.md)). Все проверки работают в строгом режиме (`zero-tolerance`).
 
 ## Контракт API и OpenAPI
 
@@ -97,4 +97,4 @@ API-методы используют подход Contract-First на базе 
 make openapi
 ```
 
-Актуальность `openapi.json`, детерминированность сериализации и валидность `$ref` проверяются автоматически в `make verify` и `make test-unit` (`src/api/tests/test_openapi.py`).
+Актуальность `openapi.json`, детерминированность сериализации и валидность `$ref` проверяются автоматически в `make verify` и `make test` (`tests/spec/contracts/test_openapi_contract.py`).

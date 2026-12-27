@@ -31,18 +31,23 @@ make setup-dev
 
 Выборочный запуск pytest внутри запущенного контейнера `server-test` (после `make test-env`, `make test-unit` или `make test`):
 ```bash
-docker exec -w /app -t server-test python3 -m pytest src -v                             # все unit-тесты
-docker exec -w /app -t server-test python3 -m pytest tests -v                           # все e2e-тесты
+docker exec -w /app -t server-test python3 -m pytest src -v                             # группа 5: внутренние unit-тесты
+docker exec -w /app -t server-test python3 -m pytest tests -v                           # группы 1–4: spec, security, infra, quality
+make test-category CATEGORY=spec                                                        # одна категория (spec|security|infra|perf|quality|internal)
 docker exec -w /app -t server-test python3 -m pytest tests -v -k test_auth_login_post   # один тест
 docker exec -w /app -t server-test python3 -m pytest tests --collect-only -q            # список тестов
 docker exec -w /app -t server-test python3 -m pytest tests -v -k "not test_users"       # фильтр
 docker cp ./src/. server-test:/app/src/                                                 # обновить код в контейнере
-docker cp ./tests/. server-test:/app/tests/                                             # обновить e2e-тесты в контейнере
+docker cp ./tests/. server-test:/app/tests/                                             # обновить тесты в контейнере
 ```
 
-## Устройство тестовых слоёв
-- **Защита БД (`src/tests/db_guard.py`):** обе фикстуры `db_engine`, а также `commit_rows` (`src/conftest.py`) и `server` (`tests/conftest.py`) до любого `drop_all`/`create_all` проверяют, что `MVP_DB_URL_TEST` и фактическая схема MySQL (`SELECT DATABASE()`) помечены как тестовые (`test`, `*_test`, `test_*`), а при заданной `MVP_DB_URL_PRODUCTION` цель `(сервер, схема)` не совпадает с рабочей независимо от учётных данных и алиасов `localhost`/`127.0.0.1`/`::1` (непарсящаяся `MVP_DB_URL_PRODUCTION` отклоняется fail-closed).
-- **Unit-тесты** (`src/**/tests/`): вызывают функции напрямую без HTTP; тесты с БД используют `session` из `src/conftest.py` с откатом транзакции.
-- **E2E-тесты** (`tests/routes/`): fixture `server` из `tests/conftest.py` пересоздаёт таблицы из `scheme.Base.metadata` через `reset_test_schema`, запускает Gunicorn (`src.api.wsgi:create_app(server_mode='test')`) и общается с ним по HTTP через `requests`.
-- `src` и `tests` запускаются раздельно, чтобы `autouse`-фикстуры `tests/conftest.py` не срабатывали на unit-тестах. Для файлов тестов обязателен префикс `test_` и уникальные имена (в тестовых папках нет `__init__.py`).
+## Устройство тестовых категорий (см. `decisions/0036-test-categories-and-approved-tests.md`)
+- **Защита БД (`src/tests/db_guard.py`):** обе фикстуры `db_engine`, а также `commit_rows` (`src/conftest.py`, `tests/conftest.py`) и `server` (`tests/conftest.py`) до любого `drop_all`/`create_all` проверяют, что `MVP_DB_URL_TEST` и фактическая схема MySQL (`SELECT DATABASE()`) помечены как тестовые (`test`, `*_test`, `test_*`), а при заданной `MVP_DB_URL_PRODUCTION` цель `(сервер, схема)` не совпадает с рабочей независимо от учётных данных и алиасов `localhost`/`127.0.0.1`/`::1` (непарсящаяся `MVP_DB_URL_PRODUCTION` отклоняется fail-closed).
+- **Группа 1 — `spec` (`tests/spec/{routes,contracts}/`, защищена):** e2e-тесты маршрутов API (с `autouse` Gunicorn в `tests/spec/routes/conftest.py`) и контрактные тесты OpenAPI/CORS/схемы БД (без Gunicorn).
+- **Группа 2 — `security` (`tests/security/{e2e,db}/`, защищена):** атомарность и конкурентность (`e2e/` с Gunicorn) и согласованные чтения / гонки реакций (`db/` на прямой MySQL без Gunicorn).
+- **Группа 3 — `infra` (`tests/infra/{perf,ops}/`, защищена):** планы `EXPLAIN`, `O(1)` SQL, сериализация (`perf/`) и окружение (`db_guard`, `wsgi`, `init_db`, `engine_init`, `start` в `ops/`).
+- **Группа 4 — `quality` (`tests/quality/`, `quality/tests/`, защищена):** статическая проверка транзакций, `__all__`-экспорты, контракт `tests/helpers.py`, скрипты `quality/` и `deployment/scoped_env.py`; быстрая часть без БД запускается в `make verify`.
+- **Группа 5 — `internal` (`src/**/tests/`, свободно редактируема):** внутренние unit-тесты реализации рядом с модулями (MySQL через откатываемую `session` из `src/conftest.py`).
+- **Одобрение правок групп 1–4:** только пользователь запускает `make approve-test-change CHANGE=<slug> FILE=<path[,path2]> REASON="<причина>"` и коммитит `changes/<slug>/approved_tests.json`.
+- `src` и `tests` запускаются раздельно. Для файлов тестов обязателен префикс `test_` и уникальные имена внутри `src/` и внутри `tests/` (в тестовых папках нет `__init__.py`).
 - **Логи тестов (`test_logs/`):** `make test` пытается скопировать `${MVP_PATH:-/app}/test_tmp` во временный каталог рядом с `test_logs/` (можно переопределить через `TEST_LOGS_DIR`) и после падения тестов. Предыдущий комплект логов заменяется только после успешного `docker cp`; ошибка копирования сохраняет прежние логи и завершает `make test` с ненулевым кодом.

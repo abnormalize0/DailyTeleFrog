@@ -282,6 +282,36 @@ def _find_external_marker(lines: list[str], lineno: int) -> str | None:
     return None
 
 
+QUALITY_MONKEYPATCH_TARGETS = frozenset(
+    {
+        "audit_prep",
+        "cycle_check",
+        "guard",
+        "guard_checks",
+        "guard_git",
+        "quality_checks",
+        "quality_gate",
+        "review_gate",
+        "scoped_env",
+        "spec_guard",
+        "test_approval",
+    }
+)
+
+
+def _is_monkeypatch_call(func: ast.AST) -> bool:
+    """Возвращает `True`, если вызов является `monkeypatch.setattr/delattr`."""
+    chain = _attr_chain(func)
+    if not chain:
+        return False
+    parts = chain.split(".")
+    return (
+        len(parts) == 2
+        and parts[0] == "monkeypatch"
+        and (parts[1] in MONKEYPATCH_MOCK_ATTRS)
+    )
+
+
 def check_mock_theater(
     repo_root: Path,
     prefix: str,
@@ -289,6 +319,11 @@ def check_mock_theater(
     status: str = "?",
 ) -> tuple[list[str], list[str]]:
     """Проверяет тестовый файл на запрещённые моки внутренних слоёв.
+
+    В `quality/tests/` допускается `monkeypatch.setattr/delattr` только на
+    модули самих скриптов Quality Gate (для изоляции `SERVER_ROOT` на `tmp_path`);
+    моки `src`/`sqlalchemy`/`flask` и немаркированные `patch`/`Mock` запрещены
+    во всех 5 группах тестов.
 
     Args:
         repo_root: корень git-репозитория.
@@ -301,6 +336,7 @@ def check_mock_theater(
     """
     violations: list[str] = []
     markers: list[str] = []
+    is_quality_script_test = rel_path.startswith("quality/tests/")
     for source in read_candidate_sources(repo_root, prefix, rel_path, status):
         try:
             tree = ast.parse(source, filename=rel_path)
@@ -320,6 +356,12 @@ def check_mock_theater(
                     f"Запрещённый мок внутреннего модуля ({target}) в "
                     f"{rel_path}:{node.lineno} (маркер # external-api-mock: не обходит)"
                 )
+                continue
+            if (
+                is_quality_script_test
+                and _is_monkeypatch_call(node.func)
+                and root in QUALITY_MONKEYPATCH_TARGETS
+            ):
                 continue
             marker = _find_external_marker(lines, node.lineno)
             if marker:

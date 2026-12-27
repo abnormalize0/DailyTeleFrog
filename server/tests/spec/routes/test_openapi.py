@@ -10,7 +10,7 @@ from tests.helpers import (
     check_endpoint_structure,
 )
 
-SERVER_ROOT = Path(__file__).resolve().parents[2]
+SERVER_ROOT = Path(__file__).resolve().parents[3]
 OPENAPI_PATH = SERVER_ROOT / "openapi.json"
 
 

@@ -24,8 +24,15 @@ from quality_checks import (
 import quality_gate
 import review_gate
 import spec_guard
+import test_approval
 
-from guard import find_guard_violations, is_existing_test_file, is_protected_file
+from guard import (
+    classify_test_category,
+    find_guard_violations,
+    is_existing_test_file,
+    is_protected_file,
+    is_protected_test_file,
+)
 
 
 def _init_git_repo(root: Path) -> None:
@@ -121,12 +128,12 @@ def test_guard_blocks_protected_config_rename_and_skips(tmp_path: Path) -> None:
     violations = find_guard_violations(tmp_path, "server/", None)
     assert any("skip/xfail" in v for v in violations)
     assert any("test_new_skip.py" in v for v in violations)
-    assert any("изменена или удалена строка старого теста" in v for v in violations)
+    assert any("изменена или удалена строка защищённого теста" in v for v in violations)
 
     # Проверяем удаление/переименование теста и работу при --base HEAD.
     demo.unlink()
     violations_base = find_guard_violations(tmp_path, "server/", "HEAD")
-    assert any("Удалён или переименован" in v for v in violations_base)
+    assert any("Удалён защищённый тест" in v for v in violations_base)
 
 
 def test_guard_cli_override_flags(tmp_path: Path) -> None:
@@ -394,7 +401,7 @@ def test_collect_missing_route_tests_detects_gap(
 ) -> None:
     """Проверяет выявление api_<method>_<type> без парного test_<method>_<type>."""
     routes_dir = tmp_path / "src" / "api" / "routes"
-    e2e_dir = tmp_path / "tests" / "routes"
+    e2e_dir = tmp_path / "tests" / "spec" / "routes"
     routes_dir.mkdir(parents=True)
     e2e_dir.mkdir(parents=True)
     (routes_dir / "demo.py").write_text(
@@ -410,7 +417,7 @@ def test_collect_missing_route_tests_detects_gap(
     missing = quality_checks.collect_missing_route_tests()
     assert missing == [
         "src/api/routes/demo.py: api_demo_post -> "
-        "нет test_demo_post в tests/routes/test_demo.py"
+        "нет test_demo_post в tests/spec/routes/test_demo.py"
     ]
 
 
@@ -554,6 +561,7 @@ def _copy_guard_scripts(tmp_path: Path) -> Path:
         "guard_git.py",
         "quality_checks.py",
         "spec_guard.py",
+        "test_approval.py",
     ):
         src_file = Path(quality_checks.SERVER_ROOT / "quality" / script_name)
         dst = tmp_path / "server" / "quality" / script_name
@@ -563,6 +571,36 @@ def _copy_guard_scripts(tmp_path: Path) -> Path:
         ["git", "commit", "-q", "-m", "add guard scripts"], cwd=tmp_path, check=True
     )
     return tmp_path / "server" / "quality" / "guard.py"
+
+
+def _commit_test_approval(
+    tmp_path: Path,
+    slug: str,
+    rel_paths: list[str],
+    reason: str = "Изменение требований",
+    *,
+    base_ref: str | None = None,
+) -> Path:
+    """Создаёт `changes/<slug>/approved_tests.json` и коммитит от лица пользователя."""
+    change_dir = tmp_path / "server" / "changes" / slug
+    change_dir.mkdir(parents=True, exist_ok=True)
+    proposal = change_dir / "proposal.md"
+    if not proposal.exists():
+        proposal.write_text(f"# {slug}\n", encoding="utf-8")
+    manifest = test_approval.approve_test_changes(
+        tmp_path, "server/", slug, rel_paths, reason, base_ref=base_ref
+    )
+    subprocess.run(
+        ["git", "add", f"server/changes/{slug}"],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-q", "-m", f"approve tests for {slug}"],
+        cwd=tmp_path,
+        check=True,
+    )
+    return manifest
 
 
 def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
@@ -666,9 +704,15 @@ def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
 
 
 def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> None:
-    """ALLOW_TEST_CHANGES_PATHS разрешает правку теста, но блокирует skip и конфиги."""
+    """approved_tests.json разрешает правку теста, но блокирует skip/конфиги;
+    старый env ALLOW_TEST_CHANGES_PATHS отклонён.
+    """
     _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
     guard_copy = _copy_guard_scripts(tmp_path)
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0901-demo"], cwd=tmp_path, check=True
+    )
     clean_env = {
         k: v
         for k, v in os.environ.items()
@@ -679,7 +723,28 @@ def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> No
             "ALLOW_TEST_CHANGES_PATHS",
         )
     }
-    env = dict(clean_env, ALLOW_TEST_CHANGES_PATHS="server/tests/routes/test_demo.py")
+
+    # Старый env-флаг ALLOW_TEST_CHANGES_PATHS больше не работает (fail-closed).
+    legacy_env = dict(
+        clean_env, ALLOW_TEST_CHANGES_PATHS="server/tests/routes/test_demo.py"
+    )
+    legacy_proc = subprocess.run(
+        [sys.executable, str(guard_copy)],
+        capture_output=True,
+        text=True,
+        env=legacy_env,
+        check=False,
+    )
+    assert legacy_proc.returncode == 1
+    assert "approve-test-change" in legacy_proc.stderr
+
+    # Закоммиченное одобрение разрешает правку указанного защищённого теста.
+    _commit_test_approval(
+        tmp_path,
+        "0901-demo",
+        ["tests/routes/test_demo.py"],
+        reason="Обновление контракта",
+    )
 
     demo_test = tmp_path / "server" / "tests" / "routes" / "test_demo.py"
     demo_test.write_text(
@@ -689,10 +754,10 @@ def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> No
         [sys.executable, str(guard_copy)],
         capture_output=True,
         text=True,
-        env=env,
+        env=clean_env,
         check=False,
     )
-    assert ok_proc.returncode == 0
+    assert ok_proc.returncode == 0, ok_proc.stderr
 
     # Добавление skip в том же разрешённом тесте всё равно блокируется.
     demo_test.write_text(
@@ -703,13 +768,13 @@ def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> No
         [sys.executable, str(guard_copy)],
         capture_output=True,
         text=True,
-        env=env,
+        env=clean_env,
         check=False,
     )
     assert skip_proc.returncode == 1
     assert "skip/xfail" in skip_proc.stderr
 
-    # Правка конфига не разрешается через ALLOW_TEST_CHANGES_PATHS.
+    # Правка конфига не разрешается через approved_tests.json.
     demo_test.write_text(
         "def test_ok() -> None:\n    assert 1 == 1\n", encoding="utf-8"
     )
@@ -718,7 +783,7 @@ def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> No
         [sys.executable, str(guard_copy)],
         capture_output=True,
         text=True,
-        env=env,
+        env=clean_env,
         check=False,
     )
     assert cfg_proc.returncode == 1
@@ -818,7 +883,17 @@ def test_guard_dot_paths_and_rename_bypass(
         ["git", "checkout", "--", "server/.gitignore"], cwd=tmp_path, check=True
     )
 
-    # 2. Переименование теста (R) с ALLOW_TEST_CHANGES_PATHS не обходит skip и моки.
+    # 2. Переименование теста (R) с approved_tests.json не обходит skip и моки.
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0902-rename"], cwd=tmp_path, check=True
+    )
+    _commit_test_approval(
+        tmp_path,
+        "0902-rename",
+        ["tests/routes/test_demo.py"],
+        reason="Переименование теста",
+    )
     subprocess.run(
         [
             "git",
@@ -836,17 +911,11 @@ def test_guard_dot_paths_and_rename_bypass(
         "    with patch('src.db.user.get_user'):\n        assert True\n",
         encoding="utf-8",
     )
-    ren_env = dict(
-        clean_env,
-        ALLOW_TEST_CHANGES_PATHS=(
-            "server/tests/routes/test_demo.py,server/tests/routes/test_renamed.py"
-        ),
-    )
     ren_proc = subprocess.run(
         [sys.executable, str(guard_copy)],
         capture_output=True,
         text=True,
-        env=ren_env,
+        env=clean_env,
         check=False,
     )
     assert ren_proc.returncode == 1
@@ -932,23 +1001,25 @@ def test_openapi_spec_is_independent_of_hash_seed() -> None:
 def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
     """Guard проверяет все .py в tests/ и src/**/tests/ на моки, skip и правки."""
     for expected_true in (
-        "tests/routes/utils.py",
-        "tests/routes/sub/helper.py",
+        "tests/spec/routes/utils.py",
+        "tests/spec/routes/sub/helper.py",
         "src/db/tests/helpers.py",
         "src/tests/sub/utils.py",
         "src/conftest.py",
         "src/db/conftest.py",
+        "quality/tests/test_quality_scripts.py",
     ):
         assert is_existing_test_file(expected_true), expected_true
     for expected_false in (
         "src/tests_utils.py",
         "tests_extra/utils.py",
         "tests/README.md",
-        "quality/tests/test_quality_scripts.py",
+        "quality/guard.py",
     ):
         assert not is_existing_test_file(expected_false), expected_false
 
     _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
     srv = tmp_path / "server"
 
     bad_helper = srv / "tests" / "routes" / "utils.py"
@@ -987,25 +1058,26 @@ def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
         check=True,
     )
 
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0903-helper"], cwd=tmp_path, check=True
+    )
     clean_helper.write_text(
         'def make_name() -> str:\n    return "changed"\n', encoding="utf-8"
     )
     violations_edit = find_guard_violations(tmp_path, "server/", None)
     assert any(
-        "изменена или удалена строка старого теста" in v
+        "изменена или удалена строка защищённого теста" in v
         and "tests/routes/clean_utils.py" in v
         for v in violations_edit
     ), violations_edit
 
-    assert (
-        find_guard_violations(
-            tmp_path,
-            "server/",
-            None,
-            allowed_test_changes={"tests/routes/clean_utils.py"},
-        )
-        == []
+    _commit_test_approval(
+        tmp_path,
+        "0903-helper",
+        ["tests/routes/clean_utils.py"],
+        reason="Обновление вспомогательного модуля",
     )
+    assert find_guard_violations(tmp_path, "server/", None) == []
 
 
 def test_src_conftest_excluded_from_prod_checks_and_cycles(
@@ -1260,18 +1332,13 @@ def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
             ["git", "rm", "-qf", f"server/{staged_rel}"], cwd=tmp_path, check=True
         )
 
-        # 3. Добавление модульного маркера в существующий тест при белом списке
-        # (в working tree и в staged-индексе).
+        # 3. Добавление модульного маркера в существующий тест блокируется
+        # в working tree и в staged-индексе.
         existing_file.write_text(
             f"import pytest\n{snippet}def test_ok() -> None:\n    assert True\n",
             encoding="utf-8",
         )
-        v_allowed_wt = find_guard_violations(
-            tmp_path,
-            "server/",
-            None,
-            allowed_test_changes={existing_rel},
-        )
+        v_allowed_wt = find_guard_violations(tmp_path, "server/", None)
         assert any(
             "skip/xfail" in v and existing_rel in v for v in v_allowed_wt
         ), v_allowed_wt
@@ -1284,12 +1351,7 @@ def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
             cwd=tmp_path,
             check=True,
         )
-        v_allowed_staged = find_guard_violations(
-            tmp_path,
-            "server/",
-            None,
-            allowed_test_changes={existing_rel},
-        )
+        v_allowed_staged = find_guard_violations(tmp_path, "server/", None)
         assert any(
             "skip/xfail" in v and existing_rel in v for v in v_allowed_staged
         ), v_allowed_staged
@@ -1303,7 +1365,7 @@ def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
 @pytest.mark.parametrize(
     "rel_dir",
     [
-        "tests/routes",
+        "tests/spec/routes",
         "src/tests",
         "src/db/tests",
     ],
@@ -1314,6 +1376,7 @@ def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
 ) -> None:
     """Обычные маркеры и параметризация проходят, а декораторы/вызовы блокируются."""
     _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
     target_dir = tmp_path / "server" / rel_dir
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1327,6 +1390,16 @@ def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
     subprocess.run(
         ["git", "commit", "-q", "-m", "add clean test"], cwd=tmp_path, check=True
     )
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0904-marks"], cwd=tmp_path, check=True
+    )
+    if is_protected_test_file(existing_rel):
+        _commit_test_approval(
+            tmp_path,
+            "0904-marks",
+            [existing_rel],
+            reason="Проверка обычных маркеров pytest",
+        )
 
     clean_body = (
         "import pytest\n"
@@ -1350,15 +1423,7 @@ def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
     subprocess.run(["git", "add", f"server/{staged_rel}"], cwd=tmp_path, check=True)
 
     existing_file.write_text(clean_body, encoding="utf-8")
-    assert (
-        find_guard_violations(
-            tmp_path,
-            "server/",
-            None,
-            allowed_test_changes={existing_rel},
-        )
-        == []
-    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
 
     # Старые отрицательные примеры (декораторы и прямые вызовы) всё так же блокируются.
     for idx, bad_line in enumerate(
@@ -1379,12 +1444,7 @@ def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
             f"import pytest\n{bad_line}def test_bad() -> None:\n    assert True\n",
             encoding="utf-8",
         )
-        violations = find_guard_violations(
-            tmp_path,
-            "server/",
-            None,
-            allowed_test_changes={existing_rel},
-        )
+        violations = find_guard_violations(tmp_path, "server/", None)
         assert any("skip/xfail" in v and bad_rel in v for v in violations), (
             bad_line,
             violations,
@@ -1890,7 +1950,7 @@ def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
         "skip/xfail" in v and "tests/routes/test_demo.py" in v for v in violations
     ), violations
     assert any(
-        "изменена или удалена строка старого теста" in v
+        "изменена или удалена строка защищённого теста" in v
         and "tests/routes/test_demo.py" in v
         for v in violations
     ), violations
@@ -2853,3 +2913,317 @@ def test_makefile_approve_spec_and_check_review_targets(tmp_path: Path) -> None:
         check=False,
     )
     assert checked.returncode == 0, checked.stderr
+
+
+def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
+    """AC-02: группы 1–4 защищены от правок/удалений/переносов, группа 5 свободна,
+    а skip/моки/подавления блокируются во всех 5 группах.
+    """
+    _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
+    srv = tmp_path / "server"
+
+    category_files = {
+        "spec": "tests/spec/routes/test_a.py",
+        "security": "tests/security/e2e/test_b.py",
+        "infra": "tests/infra/perf/test_c.py",
+        "quality": "tests/quality/test_d.py",
+        "quality_dir": "quality/tests/test_e.py",
+        "internal": "src/db/tests/test_internal.py",
+    }
+    for rel in category_files.values():
+        p = srv / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("def test_one() -> None:\n    assert True\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add 5 categories"], cwd=tmp_path, check=True
+    )
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0910-cats"], cwd=tmp_path, check=True
+    )
+
+    assert classify_test_category("tests/spec/routes/test_a.py") == "spec"
+    assert classify_test_category("tests/security/e2e/test_b.py") == "security"
+    assert classify_test_category("tests/infra/perf/test_c.py") == "infra"
+    assert classify_test_category("tests/quality/test_d.py") == "quality"
+    assert classify_test_category("quality/tests/test_e.py") == "quality"
+    assert classify_test_category("src/db/tests/test_internal.py") == "internal"
+    assert not is_protected_file("quality/tests/test_e.py")
+    assert is_protected_file("quality/guard.py")
+    assert is_protected_file("tests/helpers.py")
+    assert is_protected_file("src/tests/db_guard.py")
+
+    # 1. Группа 5 (internal): правка и удаление разрешены без approved_tests.json.
+    internal_p = srv / category_files["internal"]
+    internal_p.write_text(
+        "def test_one() -> None:\n    assert 2 == 2\n", encoding="utf-8"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    internal_p.unlink()
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Но skip, внутренний мок и директивы подавления в группе 5 по-прежнему блокируются.
+    internal_p.write_text(
+        "import pytest\nfrom unittest.mock import patch\n"
+        "@pytest.mark.skip\ndef test_bad() -> None:  # noqa: F401\n"
+        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        encoding="utf-8",
+    )
+    v_int = find_guard_violations(tmp_path, "server/", None)
+    assert any("skip/xfail" in v for v in v_int), v_int
+    assert any("src.db.user.get_user" in v for v in v_int), v_int
+    assert any("noqa" in v for v in v_int), v_int
+    subprocess.run(
+        ["git", "checkout", "--", f"server/{category_files['internal']}"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 2. Дописывание нового теста (+-строки) в защищённые группы 1–4 разрешено.
+    for key in ("spec", "security", "infra", "quality", "quality_dir"):
+        p = srv / category_files[key]
+        p.write_text(
+            p.read_text(encoding="utf-8") + "\ndef test_two() -> None:\n    assert 1\n",
+            encoding="utf-8",
+        )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    subprocess.run(["git", "checkout", "--", "server/"], cwd=tmp_path, check=True)
+
+    # 3. Правка существующей строки в каждой защищённой группе 1–4 блокируется.
+    for key, expected_tag in (
+        ("spec", "[spec]"),
+        ("security", "[security]"),
+        ("infra", "[infra]"),
+        ("quality", "[quality]"),
+        ("quality_dir", "[quality]"),
+    ):
+        p = srv / category_files[key]
+        p.write_text("def test_one() -> None:\n    assert False\n", encoding="utf-8")
+        v = find_guard_violations(tmp_path, "server/", None)
+        assert any(
+            expected_tag in item and category_files[key] in item for item in v
+        ), (
+            key,
+            v,
+        )
+        subprocess.run(
+            ["git", "checkout", "--", f"server/{category_files[key]}"],
+            cwd=tmp_path,
+            check=True,
+        )
+
+    # 4. В quality/tests/ skip и внутренний мок тоже блокируются, а строковая фикстура
+    # и monkeypatch на модули quality/* (SERVER_ROOT на tmp_path) — разрешены.
+    q_bypass = srv / "quality" / "tests" / "test_bypass.py"
+    q_bypass.write_text(
+        "import pytest\nfrom unittest.mock import patch\n"
+        "@pytest.mark.skip\ndef test_skip() -> None:\n"
+        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        encoding="utf-8",
+    )
+    v_q_bypass = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "skip/xfail" in item and "quality/tests/test_bypass.py" in item
+        for item in v_q_bypass
+    ), v_q_bypass
+    assert any(
+        "src.db.user.get_user" in item and "quality/tests/test_bypass.py" in item
+        for item in v_q_bypass
+    ), v_q_bypass
+
+    q_bypass.write_text(
+        "import quality_checks\n"
+        "def test_legit(monkeypatch, tmp_path) -> None:\n"
+        '    fixture = "@pytest.mark.skip\\n"\n'
+        '    monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)\n'
+        "    assert fixture\n",
+        encoding="utf-8",
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    q_bypass.unlink()
+
+    # 5. Попытка обхода переносом из защищённой группы 1 в группу 5 блокируется.
+    subprocess.run(
+        [
+            "git",
+            "mv",
+            "server/tests/spec/routes/test_a.py",
+            "server/src/db/tests/test_a.py",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    v_move = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "[spec]" in item and "tests/spec/routes/test_a.py" in item for item in v_move
+    ), v_move
+
+
+def test_guard_approved_tests_human_gate_and_head_protection(tmp_path: Path) -> None:
+    """AC-03: approved_tests.json защищён относительно HEAD, fail-closed на пустой
+    причине/неверном base_sha256, разрешает только указанный файл и переживает
+    полное удаление папки changes/<slug>/ при закрытии задачи.
+    """
+    _init_git_repo(tmp_path)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=tmp_path, check=True)
+    srv = tmp_path / "server"
+    spec_a = srv / "tests" / "spec" / "routes" / "test_a.py"
+    spec_b = srv / "tests" / "spec" / "routes" / "test_b.py"
+    spec_a.parent.mkdir(parents=True, exist_ok=True)
+    spec_a.write_text("def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8")
+    spec_b.write_text("def test_b() -> None:\n    assert 2 == 2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add spec tests"], cwd=tmp_path, check=True
+    )
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "change-0911-gate"], cwd=tmp_path, check=True
+    )
+    change_dir = _create_demo_change(tmp_path, "0911-gate", spec_required=False)
+    subprocess.run(["git", "add", "server/changes/0911-gate"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "add proposal"], cwd=tmp_path, check=True
+    )
+
+    # 1. Пустая причина и незащищённый путь отклоняются fail-closed.
+    with pytest.raises(ValueError, match="Причина"):
+        test_approval.approve_test_changes(
+            tmp_path, "server/", "0911-gate", ["tests/spec/routes/test_a.py"], "   "
+        )
+    with pytest.raises(ValueError, match="не относится к защищённым"):
+        test_approval.approve_test_changes(
+            tmp_path, "server/", "0911-gate", ["src/db/tests/test_x.py"], "Причина"
+        )
+
+    # 2. Незакоммиченный approved_tests.json (untracked/staged) блокируется без прав.
+    manifest = test_approval.approve_test_changes(
+        tmp_path,
+        "server/",
+        "0911-gate",
+        ["tests/spec/routes/test_a.py"],
+        "ADR 0035: изменилось правило ответа",
+    )
+    spec_a.write_text("def test_a() -> None:\n    assert 10 == 10\n", encoding="utf-8")
+    v_untracked = find_guard_violations(tmp_path, "server/", None)
+    assert any("approved_tests.json" in v for v in v_untracked), v_untracked
+    assert any("tests/spec/routes/test_a.py" in v for v in v_untracked), v_untracked
+
+    subprocess.run(["git", "add", str(manifest)], cwd=tmp_path, check=True)
+    v_staged = find_guard_violations(tmp_path, "server/", None)
+    assert any("approved_tests.json" in v for v in v_staged), v_staged
+
+    # 3. После коммита правка test_a.py проходит, а test_b.py — блокируется.
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "approve test_a"], cwd=tmp_path, check=True
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    spec_b.write_text("def test_b() -> None:\n    assert 20 == 20\n", encoding="utf-8")
+    v_other = find_guard_violations(tmp_path, "server/", None)
+    assert any("tests/spec/routes/test_b.py" in v for v in v_other), v_other
+    subprocess.run(
+        ["git", "checkout", "--", "server/tests/spec/routes/test_b.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    # 4. Незакоммиченная модификация M (в working tree и staged) блокируется.
+    orig_manifest = manifest.read_text(encoding="utf-8")
+    manifest.write_text(
+        orig_manifest.replace("изменилось правило ответа", "подменено агентом"),
+        encoding="utf-8",
+    )
+    v_mod_wt = find_guard_violations(tmp_path, "server/", None)
+    assert any("approved_tests.json" in v and "(M)" in v for v in v_mod_wt), v_mod_wt
+    subprocess.run(["git", "add", str(manifest)], cwd=tmp_path, check=True)
+    v_mod_staged = find_guard_violations(tmp_path, "server/", None)
+    assert any(
+        "approved_tests.json" in v and "(M)" in v for v in v_mod_staged
+    ), v_mod_staged
+    subprocess.run(
+        ["git", "reset", "-q", "HEAD", "--", str(manifest)], cwd=tmp_path, check=True
+    )
+    subprocess.run(["git", "checkout", "--", str(manifest)], cwd=tmp_path, check=True)
+
+    # 5. Частичное удаление одного approved_tests.json блокируется.
+    manifest.unlink()
+    v_partial = find_guard_violations(tmp_path, "server/", None)
+    assert any("approved_tests.json" in v for v in v_partial), v_partial
+    subprocess.run(["git", "checkout", "--", str(manifest)], cwd=tmp_path, check=True)
+
+    # 5. Полное удаление папки changes/0911-gate/ при закрытии задачи проходит!
+    shutil.rmtree(change_dir)
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 6. Несовпадающий base_sha256 в закоммиченном manifest отклоняется fail-closed.
+    subprocess.run(["git", "checkout", "--", str(change_dir)], cwd=tmp_path, check=True)
+    bad_payload = {
+        "entries": [
+            {
+                "path": "tests/spec/routes/test_a.py",
+                "base_sha256": "0" * 64,
+                "reason": "Устаревший хеш",
+            }
+        ]
+    }
+    manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+    subprocess.run(["git", "add", str(manifest)], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "bad sha"], cwd=tmp_path, check=True)
+    v_bad_sha = find_guard_violations(tmp_path, "server/", None)
+    assert any("base_sha256" in v for v in v_bad_sha), v_bad_sha
+    assert any("tests/spec/routes/test_a.py" in v for v in v_bad_sha), v_bad_sha
+
+
+def test_makefile_approve_test_change_target(tmp_path: Path) -> None:
+    """AC-03/AC-04: `make approve-test-change` проверяет аргументы и пишет JSON."""
+    _init_git_repo(tmp_path)
+    srv = tmp_path / "server"
+    for rel in (
+        "Makefile",
+        "quality/guard_git.py",
+        "quality/spec_guard.py",
+        "quality/test_approval.py",
+    ):
+        src_file = quality_checks.SERVER_ROOT / rel
+        dst = srv / rel
+        dst.write_text(src_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+    change_dir = _create_demo_change(tmp_path, "0912-demo", spec_required=False)
+
+    missing_reason = subprocess.run(
+        [
+            "make",
+            "approve-test-change",
+            "CHANGE=0912-demo",
+            "FILE=tests/routes/test_demo.py",
+        ],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_reason.returncode != 0
+    assert "REASON=" in missing_reason.stderr
+
+    ok = subprocess.run(
+        [
+            "make",
+            "approve-test-change",
+            "CHANGE=0912-demo",
+            "FILE=tests/routes/test_demo.py",
+            "REASON=Изменение контракта API",
+        ],
+        cwd=srv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+    manifest_file = change_dir / "approved_tests.json"
+    assert manifest_file.is_file()
+    parsed = test_approval.parse_approved_tests_manifest(
+        manifest_file.read_text(encoding="utf-8")
+    )
+    assert "tests/routes/test_demo.py" in parsed
+    assert parsed["tests/routes/test_demo.py"][1] == "Изменение контракта API"

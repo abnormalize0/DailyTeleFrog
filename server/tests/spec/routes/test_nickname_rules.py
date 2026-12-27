@@ -27,7 +27,10 @@ from tests.helpers import (
     auth_headers,
     read_field,
 )
-from tests.routes.test_concurrency import _run_ordered_race, _wait_for_processlist
+from tests.security.e2e.test_concurrency import (
+    _run_ordered_race,
+    _wait_for_processlist,
+)
 
 CONCURRENCY_TIMEOUT_S = max(REQUEST_TIMEOUT_S, 30)
 PARALLEL_RACERS = 8

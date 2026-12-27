@@ -17,10 +17,12 @@
 4. **TDD с доказательством Red-фазы (для багов и нетривиальной бизнес-логики):**
    - При исправлении багов и реализации нетривиальной бизнес-логики до изменения кода в `src/` напиши тест, убедись, что он падает на ожидаемом `assert` / статусе ответа (не `SyntaxError`/`ImportError`), сохрани компактную выжимку (имя теста + 3–10 финальных строк падения, без полного трейсбека) и только потом правь `src/`.
    - Для простых CRUD-ручек, конфигов, инфраструктуры и документации достаточно написать/обновить тесты и убедиться, что всё зелёное.
-5. **Запрет на тихую правку старых тестов и конфигов:**
-   - Категорически запрещено изменять/удалять старые тесты, добавлять `skip`/`xfail`, а также править конфиги/правила (`pyproject.toml`, `quality/*`, `Makefile`, `deployment/requirements-dev.txt`, `AGENTS.md`, `ARCH_INVARIANTS.md`, `.agents/**`, `.gitignore`, `**/conftest.py`) без прямого согласования с пользователем (контролируется `quality/guard.py`).
-   - Отдельно `quality/guard.py` защищает `changes/*/approved.sha256` строго относительно `HEAD` (working tree + индекс): любые незакоммиченные изменения (`?`/`A`/`M`/`D`) без `ALLOW_PROTECTED_PATHS` блокируются, кроме полного удаления папки `changes/<slug>/` при закрытии задачи; правка перечисленных в `approved.sha256` файлов (`proposal.md`, `spec.md`, опционально `design.md`) также блокируется. Команду `make approve-spec CHANGE=<slug>` и коммит `approved.sha256` выполняет **только пользователь**.
-   - При согласовании используются только гранулярные белые списки: `ALLOW_PROTECTED_PATHS="..."` (конфиги/правила и `changes/*/approved.sha256`) и `ALLOW_TEST_CHANGES_PATHS="..."` (существующие тесты; никогда не отключает `skip`/`xfail`, моки и подавления).
+5. **Пять категорий тестов и запрет на тихую правку защищённых групп 1–4 и конфигов (см. [decisions/0036](decisions/0036-test-categories-and-approved-tests.md)):**
+   - Тесты разделены на 5 категорий: **1) `spec`** (`tests/spec/{routes,contracts}/`), **2) `security`** (`tests/security/{e2e,db}/`), **3) `infra`** (`tests/infra/{perf,ops}/`), **4) `quality`** (`tests/quality/`, `quality/tests/`) и **5) `internal`** (`src/**/tests/`).
+   - Для **защищённых групп 1–4** разрешено дописывание новых тестов (новый файл или только `+`-строки), но категорически запрещено изменять/удалять существующие строки, удалять, переименовывать или перемещать файлы без закоммиченного пользователем файла одобрения `changes/<slug>/approved_tests.json` (команда `make approve-test-change CHANGE=<slug> FILE=<path> REASON="<причина>"`). Env-флаг `ALLOW_TEST_CHANGES_PATHS` удалён.
+   - Для **группы 5 (`internal`, `src/**/tests/`)** редактирование, рефакторинг и удаление разрешены свободно без одобрения. Запреты на `skip`/`xfail`, моки внутренних слоёв и директивы подавления (`# noqa`, `# type: ignore`) действуют для **всех 5 групп**.
+   - Правка конфигов, правил и тестовых харнессов (`pyproject.toml`, `quality/*.py`, `Makefile`, `deployment/requirements-dev.txt`, `AGENTS.md`, `ARCH_INVARIANTS.md`, `.agents/**`, `.gitignore`, `**/conftest.py`, `tests/helpers.py`, `src/tests/db_guard.py`) запрещена без прямого согласования через `ALLOW_PROTECTED_PATHS="..."`.
+   - `quality/guard.py` защищает `changes/*/approved.sha256` и `changes/*/approved_tests.json` строго относительно `HEAD` (working tree + индекс): любые незакоммиченные изменения (`?`/`A`/`M`/`D`) блокируются, кроме полного удаления папки `changes/<slug>/` при закрытии задачи; правка перечисленных в `approved.sha256` файлов (`proposal.md`, `spec.md`, опционально `design.md`) также блокируется. Команды `make approve-spec`, `make approve-test-change` и их коммиты выполняет **только пользователь**.
 6. **Запрет на «театр моков», мягкие ассерты и обязательные негативные сценарии:**
    - Запрещены моки внутренних модулей (`src/db/`, `src/backend.py`, SQLAlchemy, Flask); моки допустимы только для внешних сторонних API с маркером `# external-api-mock: <причина>`.
    - В каждой кодовой задаче обязателен минимум один негативный/граничный тест.
@@ -82,10 +84,12 @@
 Стек: Flask, SQLAlchemy + MySQL, pytest, `black`, `ruff`, `mypy --strict`, `import-linter`, `vulture`. Подробная шпаргалка по `venv`, `start.py` и Docker — в [docs/dev-commands.md](docs/dev-commands.md).
 
 ```bash
-make verify                           # guard, quality/tests + test_openapi.py + test_cors.py, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
-make test                             # полный прогон unit + e2e в Docker (логи сохраняются в test_logs/)
-make test-unit                        # только unit-тесты в Docker
+make verify                           # guard, быстрые тесты quality/contracts/ops, black, ruff, mypy, import-linter, vulture, циклы и тесты маршрутов
+make test                             # полный прогон всех 5 категорий тестов (src + tests) в Docker (логи сохраняются в test_logs/)
+make test-unit                        # только внутренние тесты группы 5 (src/) в Docker
+make test-category CATEGORY=<name>    # запуск одной категории (spec|security|infra|perf|quality|internal) в запущенном server-test
 make approve-spec CHANGE=<slug>       # фиксация approved.sha256 (только пользователь)
+make approve-test-change CHANGE=<slug> FILE=<path> REASON="..."  # фиксация approved_tests.json для групп 1–4 (только пользователь)
 make check-review FILE=<path>         # fail-closed проверка JSON-вердикта ревьюера (+ CHANGE=<slug>)
 ```
 

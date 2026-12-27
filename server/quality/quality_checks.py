@@ -306,7 +306,7 @@ def collect_missing_route_tests() -> list[str]:
         Список описаний маршрутов без парного e2e-теста.
     """
     routes_dir = SERVER_ROOT / "src" / "api" / "routes"
-    e2e_dir = SERVER_ROOT / "tests" / "routes"
+    e2e_dir = SERVER_ROOT / "tests" / "spec" / "routes"
     if not routes_dir.is_dir():
         return []
 
@@ -324,6 +324,6 @@ def collect_missing_route_tests() -> list[str]:
                 if expected not in test_funcs:
                     missing.append(
                         f"{rel_route}: {node.name} -> нет {expected} "
-                        f"в tests/routes/test_{route_file.name}"
+                        f"в tests/spec/routes/test_{route_file.name}"
                     )
     return missing

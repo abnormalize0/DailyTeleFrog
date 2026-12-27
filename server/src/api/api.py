@@ -8,7 +8,7 @@ API устроено по классическому REST (см. decisions/0004-
 Префикс api_ обязателен. Остальная часть названия метода позволяет избежать
 дублирования названий функций.
 2. Для каждого метода должен присутствовать e2e-тест в файле
-/server/tests/routes/test_%RESOURCE%.py, Pydantic-схемы в /server/src/api/schemas/
+/server/tests/spec/routes/test_%RESOURCE%.py, Pydantic-схемы в /server/src/api/schemas/
 и контракт в /server/src/api/registry.py (после правки — `make openapi`).
 3. Личность вызывающего определяется access token'ом из заголовка
 Authorization: Bearer <token> (см. require_auth/optional_auth), а не полем

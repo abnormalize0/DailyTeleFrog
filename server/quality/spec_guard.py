@@ -392,7 +392,7 @@ def _parse_approved_name_status(output: str, prefix: str) -> list[tuple[str, str
     return entries
 
 
-def _is_full_change_dir_removal(
+def is_full_change_dir_removal(
     repo_root: Path,
     prefix: str,
     slug: str,
@@ -402,8 +402,8 @@ def _is_full_change_dir_removal(
 
     При обычном `rm -rf` working tree не содержит файлов папки; при `git rm -rf`
     файлы отсутствуют и в working tree, и в git-индексе. Одиночное удаление
-    `approved.sha256` или staged-удаление при оставшихся файлах на диске
-    возвращает `False`.
+    `approved.sha256` / `approved_tests.json` или staged-удаление при оставшихся
+    файлах на диске возвращает `False`.
     """
     change_dir = repo_root / f"{prefix}changes/{slug}"
     if change_dir.exists() and any(p.is_file() for p in change_dir.rglob("*")):
@@ -435,6 +435,9 @@ def _is_full_change_dir_removal(
         if staged_changes.stdout.strip():
             return False
     return True
+
+
+_is_full_change_dir_removal = is_full_change_dir_removal
 
 
 def _check_approved_head_protection(

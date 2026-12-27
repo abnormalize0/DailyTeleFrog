@@ -135,11 +135,20 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	exit 1
 
 .PHONY: test-unit
-test-unit: test-env ## Запуск только unit-тестов (без сервера, но с MySQL).
+test-unit: test-env ## Запуск внутренних тестов группы 5 (src/, без сервера, но с MySQL).
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v
 
+.PHONY: test-category
+test-category: ## Запуск тестов одной категории в запущенном server-test (make test-category CATEGORY=spec|security|infra|perf|quality|internal).
+	@if [ -z "$(CATEGORY)" ]; then echo "Error: укажите CATEGORY=spec|security|infra|perf|quality|internal" >&2; exit 1; fi
+	@if [ "$(CATEGORY)" = "internal" ]; then \
+		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -m internal -v; \
+	else \
+		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -m "$(CATEGORY)" -v; \
+	fi
+
 .PHONY: test
-test: test-env ## Запуск unit- и end-to-end тестов.
+test: test-env ## Запуск всех 5 категорий тестов (src + tests) в Docker.
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.
@@ -209,6 +218,11 @@ audit-prep: ## Собрать компактную сводку quality/.cache/a
 approve-spec: ## Зафиксировать approved.sha256 для задачи (только пользователь: make approve-spec CHANGE=<slug>).
 	@if [ -z "$(CHANGE)" ]; then echo "Error: укажите CHANGE=<slug> (например, make approve-spec CHANGE=0172-unique-nickname)" >&2; exit 1; fi
 	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/spec_guard.py approve --change "$(CHANGE)"; else PYTHONPATH=.:quality python3 quality/spec_guard.py approve --change "$(CHANGE)"; fi
+
+.PHONY: approve-test-change
+approve-test-change: ## Одобрить правку защищённых тестов групп 1–4 (только пользователь: make approve-test-change CHANGE=<slug> FILE=<path[,path2]> REASON="...").
+	@if [ -z "$(CHANGE)" ] || [ -z "$(FILE)" ] || [ -z "$(REASON)" ]; then echo "Error: укажите CHANGE=<slug>, FILE=<path[,path2]> и REASON=\"<причина>\"" >&2; exit 1; fi
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/test_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)"; else PYTHONPATH=.:quality python3 quality/test_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)"; fi
 
 .PHONY: check-review
 check-review: ## Проверить JSON-вердикт ревьюера fail-closed (make check-review FILE=<path> [CHANGE=<slug>]).

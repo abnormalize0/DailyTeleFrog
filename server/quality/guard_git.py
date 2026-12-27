@@ -226,3 +226,38 @@ def collect_changed_entries(
             entries.append(("?", rel))
 
     return list(dict.fromkeys(entries))
+
+
+def collect_rename_destinations(
+    repo_root: Path,
+    prefix: str,
+    base_ref: str | None,
+) -> dict[str, str]:
+    """Собирает карту `{new_rel_path: old_rel_path}` для переименований (`R`) в diff.
+
+    Args:
+        repo_root: корень git-репозитория.
+        prefix: префикс `server/` в репозитории.
+        base_ref: базовая ветка/коммит или `None`.
+
+    Returns:
+        Словарь соответствия нового пути исходному пути внутри `server/`.
+    """
+    target_scope = prefix.rstrip("/") or "."
+    ref = resolve_diff_ref(repo_root, base_ref)
+    diff_cmds = collect_diff_cmds(ref, target_scope)
+
+    renames: dict[str, str] = {}
+    for cmd in diff_cmds:
+        proc = run_git(cmd, repo_root)
+        if proc.returncode != 0:
+            raise RuntimeError(f"git diff failed: {proc.stderr.strip()}")
+        for line in proc.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 3 or not parts[0].startswith("R"):
+                continue
+            old_rel = to_server_rel(parts[1], prefix)
+            new_rel = to_server_rel(parts[2], prefix)
+            if old_rel and new_rel:
+                renames[new_rel] = old_rel
+    return renames

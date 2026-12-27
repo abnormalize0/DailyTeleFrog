@@ -230,7 +230,8 @@ def test_health_and_serialization_preserve_shared_engine_in_both_orders(
     глобальный `shared._engine` (ни при исходном `None`, ни при уже
     инициализированном Engine) и проходят в любом порядке запуска.
     """
-    from src.api.tests import test_api_health, test_article_serialization
+    from src.api.tests import test_api_health
+    from tests.infra.perf import test_article_serialization
 
     if not initial_exists:
         # Исходное состояние `None`: обратный порядок

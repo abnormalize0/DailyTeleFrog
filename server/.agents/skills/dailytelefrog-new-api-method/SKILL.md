@@ -22,7 +22,7 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 - метод в `src/api/routes/articles_like.py`: `api_articles_like_put` (префикс `api_` обязателен);
 - `operation_id` в `RouteContract`: `articles_like_put`;
 - схемы запроса/ответа в `src/api/schemas/<ресурс>.py` (если у метода есть параметры или JSON-ответ): `ArticlesLikePutRequest` / `ArticlesLikePutResponse`;
-- тест в `tests/routes/test_articles_like.py`: `test_articles_like_put` (файл теста — с префиксом `test_`, обязательным для обнаружения pytest).
+- тест в `tests/spec/routes/test_articles_like.py`: `test_articles_like_put` (файл теста — с префиксом `test_`, обязательным для обнаружения pytest).
 
 Путь, который заканчивается идентификатором (`/articles/{id}`), получает суффикс `_item`: `articles_item.py`, `api_articles_item_get`. Ресурсы называются во множественном числе.
 
@@ -32,7 +32,7 @@ description: "Use when adding a new API method (endpoint) to the DailyTeleFrog b
 1. `server/src/api/schemas/<ресурс>.py`: Pydantic-схемы запроса и ответа (если у метода есть параметры или JSON-ответ);
 2. `server/src/api/routes/<ресурс>.py`: регистрация `RouteContract` и сам метод (новый файл, если для этого пути его ещё нет);
 3. `server/openapi.json`: обновляется командой `make openapi`;
-4. `server/tests/routes/test_<ресурс>.py`: свой отдельный e2e-тест (тот же `<ресурс>`, что и в п.2, но с обязательным для pytest префиксом `test_` в имени файла);
+4. `server/tests/spec/routes/test_<ресурс>.py`: свой отдельный e2e-тест (тот же `<ресурс>`, что и в п.2, но с обязательным для pytest префиксом `test_` в имени файла);
 5. `server/src/backend.py` и/или `server/src/db/*.py`: при необходимости;
 6. `server/specs/{domain}.md`: обновление канонической поведенческой спецификации домена (`REQ-ID`, сценарии `GIVEN / WHEN / THEN` / `Scenario Outline`, см. `server/specs/README.md`).
 
@@ -79,15 +79,15 @@ def api_articles_like_put(article_id: int):
 
 ## 8. Тест
 
-Отдельный `test_<имя>` в `server/tests/routes/test_<ресурс>.py` по образцу `test_articles_like_put` (в `tests/routes/test_articles_like.py`):
+Отдельный `test_<имя>` в `server/tests/spec/routes/test_<ресурс>.py` по образцу `test_articles_like_put` (в `tests/spec/routes/test_articles_like.py`):
 1. `check_endpoint_structure(endpoint, method)` из `tests/helpers.py`: проверяет, что метод с понятной причиной отклоняет запрос без обязательных полей, с неверными типами, со слишком длинными значениями, с невалидным Unicode и с телом, которое не является JSON-объектом.
 2. Подготовка данных через fixtures из `tests/conftest.py` (`add_user`, `add_article` и т.п., объяви их параметрами тестовой функции).
 3. Успешный сценарий: `assert_ok(answer, <код>)`.
 4. Каждая ошибка из раздела «Ошибки» докстринга: `assert_error(answer, "<вид>", "<текст>")` проверяет код, формат Problem Details и текст `detail` целиком. Клиент показывает этот текст человеку, поэтому он должен объяснять, что пошло не так. Новая логика в `backend` и `db` проверяется и unit-тестом в папке `tests/` рядом с модулем, с успешным и ошибочными сценариями.
 5. Результат проверяется не только ответом, но и состоянием: сделай запрос другим методом (например, `read_field("/articles/1/data", "likes")`) и убедись, что данные действительно изменились. Для PUT и DELETE проверь идемпотентность повторным вызовом.
 6. Для новых PUT, PATCH и DELETE вызови `assert_preflight_allows(endpoint, method)`: браузер не отправит такой запрос без разрешения CORS.
-7. Если метод делает две записи или больше, добавь тест в `tests/routes/test_atomicity.py`: `fail_write` ломает последнюю запись, а `read_all_rows()` до и после запроса показывает, что данные не изменились. Записи внутри одного `flush` упорядочивает SQLAlchemy, поэтому в таком случае проверяй сбой каждой из них.
-8. Для операций контура Auth и безопасности аккаунта (и других операций со строгими блокировками/уникальными ключами из `decisions/0019-accepted-risks-and-open-backlog.md`, §1.1) добавь детерминированный тест в `tests/routes/test_concurrency.py` (для гарантированного пересечения транзакций используй синхронизацию в MySQL через триггеры/блокировки, а не только случайные повторы), а код в `db` проверь unit-тестом на гонку через `open_snapshot` и `commit_rows`.
+7. Если метод делает две записи или больше, добавь тест в `tests/security/e2e/test_atomicity.py`: `fail_write` ломает последнюю запись, а `read_all_rows()` до и после запроса показывает, что данные не изменились. Записи внутри одного `flush` упорядочивает SQLAlchemy, поэтому в таком случае проверяй сбой каждой из них.
+8. Для операций контура Auth и безопасности аккаунта (и других операций со строгими блокировками/уникальными ключами из `decisions/0019-accepted-risks-and-open-backlog.md`, §1.1) добавь детерминированный тест в `tests/security/e2e/test_concurrency.py` (для гарантированного пересечения транзакций используй синхронизацию в MySQL через триггеры/блокировки, а не только случайные повторы), а код в `db` проверь unit-тестом на гонку через `open_snapshot` и `commit_rows`.
 
 Каждый блок проверок начинай с комментария «# Проверка, что …», как в существующих тестах. В докстринге или комментарии теста указывай покрываемые `REQ-ID` из `server/specs/{domain}.md` (например, `REQ-ART-001`), чтобы связать проверку с требованием спецификации.
 

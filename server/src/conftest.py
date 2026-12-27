@@ -22,6 +22,20 @@ from src.tests.helpers import user_row
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Регистрирует маркер `internal` (работает и в Docker без pyproject.toml)."""
+    config.addinivalue_line(
+        "markers",
+        "internal: Группа 5 — внутренние unit-тесты реализации в src/**/tests/",
+    )
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Помечает все внутренние тесты `src/**/tests/` маркером `internal`."""
+    for item in items:
+        item.add_marker(pytest.mark.internal)
+
+
 @pytest.fixture(scope="session")
 def db_engine() -> Generator[Engine, None, None]:
     """Загружает `server/.env` (без перезаписи уже заданных переменных),
@@ -55,7 +69,7 @@ def session(db_engine: Engine) -> Generator[Session, None, None]:
     """
     # Функции src/db только делают flush, а commit остаётся за API-методами, поэтому
     # выход из контекста без commit откатывает всё, что сделал тест. Это намного
-    # быстрее, чем пересоздавать таблицы перед каждым тестом, как в tests/routes.
+    # быстрее, чем пересоздавать таблицы перед каждым тестом, как в tests/spec/routes.
     with Session(db_engine) as session:
         yield session
 
