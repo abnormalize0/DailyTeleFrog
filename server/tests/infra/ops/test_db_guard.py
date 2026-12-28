@@ -1,6 +1,6 @@
 """
 Unit-тесты защиты рабочей БД от разрушительного DDL в тестовых фикстурах
-(`src/conftest.py`, `src/tests/db_guard.py`).
+(`app/conftest.py`, `app/tests/db_guard.py`).
 """
 
 from collections.abc import Generator
@@ -13,17 +13,17 @@ from sqlalchemy import Engine, event, inspect as sa_inspect, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-import src.conftest as src_conftest
+import app.conftest as src_conftest
 import tests.conftest as tests_conftest
-from src.conftest import CommitRows
-from src.db import scheme
-from src.tests.db_guard import (
+from app.conftest import CommitRows
+from app.db import scheme
+from app.tests.db_guard import (
     create_guarded_test_engine,
     is_test_schema_name,
     reset_test_schema,
     validate_test_db_url,
 )
-from src.tests.helpers import user_row
+from app.tests.helpers import user_row
 
 
 def _same_target_with_other_credentials(raw_url: str, secret: str) -> str:
@@ -41,7 +41,7 @@ def test_unit_db_engine_refuses_when_test_matches_production(
     commit_rows: CommitRows,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Фикстура `src/conftest.py::db_engine` обязана отказывать до любого DDL,
+    """Фикстура `app/conftest.py::db_engine` обязана отказывать до любого DDL,
     если тестовый URL указывает на ту же схему и сервер, что и продакшн
     (включая разные учётные записи), не раскрывая пароли и сохраняя строки.
     """
@@ -75,7 +75,7 @@ def test_unit_db_engine_refuses_non_test_schema_without_production_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Даже при пустой `MVP_DB_URL_PRODUCTION` (конфигурация 0143) фикстура
-    `src/conftest.py::db_engine` обязана отклонять схему без тестового маркера
+    `app/conftest.py::db_engine` обязана отклонять схему без тестового маркера
     до попытки DDL и без вывода пароля.
     """
     parsed = make_url(os.environ["MVP_DB_URL_TEST"])
@@ -327,7 +327,7 @@ def test_create_guarded_test_engine_loads_prod_url_from_dotenv(
 
 
 def test_unit_db_engine_fixture_disposes_pool_on_teardown(db_engine: Engine) -> None:
-    """Сессионная фикстура `src/conftest.py::db_engine` должна быть генератором
+    """Сессионная фикстура `app/conftest.py::db_engine` должна быть генератором
     и освобождать пул соединений при завершении сессии pytest.
     """
     del db_engine

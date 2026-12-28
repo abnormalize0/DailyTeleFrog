@@ -15,7 +15,7 @@ from typing import Protocol
 import requests
 from sqlalchemy.engine.row import Row
 
-from src.api.schemas.base import (
+from app.api.schemas.base import (
     OPTIONAL_URL_PATTERN,
     PATTERN_REASONS,
     URL_PATTERN,

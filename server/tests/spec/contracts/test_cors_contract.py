@@ -1,5 +1,5 @@
 """
-Этот файл служит для хранения unit-тестов политики CORS (`src/api/shared.py`):
+Этот файл служит для хранения unit-тестов политики CORS (`app/api/shared.py`):
 fail-closed поведения по умолчанию при незаданной `CORS_ORIGINS` и разбора
 списка разрешённых origin из переменной окружения.
 """
@@ -12,10 +12,10 @@ from flask import Flask
 from flask_cors import CORS
 import pytest
 
-from src.api import shared
+from app.api import shared
 
 # Регистрируем все маршруты API на `shared.app`.
-importlib.import_module("src.api.api")
+importlib.import_module("app.api.api")
 
 
 @pytest.fixture

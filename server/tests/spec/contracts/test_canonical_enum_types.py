@@ -15,10 +15,10 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from src.db import article, comment, user
-from src.db.scheme.base import ReactionType, RelationType
-from src.tests.db_guard import reset_test_schema
-from src.tests.helpers import user_row
+from app.db import article, comment, user
+from app.db.scheme.base import ReactionType, RelationType
+from app.tests.db_guard import reset_test_schema
+from app.tests.helpers import user_row
 
 _BAD_REACTIONS = (
     "LIKE",

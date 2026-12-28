@@ -11,7 +11,7 @@
   (`ops/`) (защищена);
 - `quality` (`tests/quality/**`, `quality/tests/**`) — проверки качества кода
   (защищена);
-- `internal` (`src/**/tests/**`) — внутренние unit-тесты (свободно редактируема).
+- `internal` (`app/**/tests/**`) — внутренние unit-тесты (свободно редактируема).
 
 Одобрение правок защищённых групп 1–4 фиксируется **только пользователем**
 командой `make approve-test-change CHANGE=<slug> FILE=<path> REASON="..."` и
@@ -44,7 +44,7 @@ from spec_guard import (
 APPROVED_TESTS_FILENAME = "approved_tests.json"
 APPROVED_TESTS_REL_PATH_RE = re.compile(r"^changes/([^/]+)/approved_tests\.json$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-INTERNAL_TEST_FILE_RE = re.compile(r"^src/(?:.+/)?tests(?:/[^/]+)+\.py$")
+INTERNAL_TEST_FILE_RE = re.compile(r"^app/(?:.+/)?tests(?:/[^/]+)+\.py$")
 QUALITY_TEST_FILE_RE = re.compile(r"^quality/tests(?:/[^/]+)+\.py$")
 TESTS_FILE_RE = re.compile(r"^tests(?:/[^/]+)+\.py$")
 

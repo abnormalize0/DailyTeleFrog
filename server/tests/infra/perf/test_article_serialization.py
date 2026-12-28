@@ -22,28 +22,28 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from src import backend
-from src.api import shared, validation
-from src.api.routes import (
+from app import backend
+from app.api import shared, validation
+from app.api.routes import (
     articles as _articles_route,
     articles_data as _articles_data_route,
     articles_item as _articles_item_route,
 )
-from src.api.schemas.articles import ARTICLE_DATA_FIELDS, ArticlesPostRequest
-from src.api.schemas.base import (
+from app.api.schemas.articles import ARTICLE_DATA_FIELDS, ArticlesPostRequest
+from app.api.schemas.base import (
     ARTICLE_BLOCK_CONTENT_MAX_LENGTH,
     ARTICLE_BODY_MAX_BLOCKS,
     ARTICLE_PREVIEW_IMAGE_MAX_LENGTH,
     ARTICLE_PREVIEW_TEXT_MAX_LENGTH,
 )
-from src.api.text_rules import (
+from app.api.text_rules import (
     validate_raw_json_array_bytes,
     validate_raw_json_object_bytes,
 )
-from src.api.tests.engine_isolation import isolated_shared_engine
-from src.conftest import CommitRows
-from src.db import article, auth, comment, scheme
-from src.tests.helpers import user_row
+from app.api.tests.engine_isolation import isolated_shared_engine
+from app.conftest import CommitRows
+from app.db import article, auth, comment, scheme
+from app.tests.helpers import user_row
 
 _ = (_articles_route, _articles_item_route, _articles_data_route)
 

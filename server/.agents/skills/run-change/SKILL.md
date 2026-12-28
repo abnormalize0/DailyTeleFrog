@@ -44,8 +44,8 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py verify --change <slug>
 ## Шаг 3. Реализация по TDD и `dailytelefrog-backend`
 
 1. Примени правила [`dailytelefrog-backend`](../dailytelefrog-backend/SKILL.md) и профильных скиллов по области задачи (`dailytelefrog-new-api-method`, `dailytelefrog-db-schema`, `dailytelefrog-decisions`).
-2. Для багов и нетривиальной бизнес-логики выполни Red-фазу TDD до правок в `src/` и сохрани компактную выжимку падения теста (имя теста + 3–10 финальных строк).
-3. Если менялся контракт API — синхронизируй `src/api/schemas/`, `src/api/registry.py` и выполни `make openapi`.
+2. Для багов и нетривиальной бизнес-логики выполни Red-фазу TDD до правок в `app/` и сохрани компактную выжимку падения теста (имя теста + 3–10 финальных строк).
+3. Если менялся контракт API — синхронизируй `app/api/schemas/`, `app/api/registry.py` и выполни `make openapi`.
 4. Сопоставь каждый обязательный `AC-*` (и `REQ-ID`) с конкретным тестом или воспроизводимой проверкой и проверь аналогичные места в границах задачи.
 
 ## Шаг 4. Завершение правок в `server/` и Quality Gate (до `target_fingerprint`)
@@ -54,12 +54,12 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py verify --change <slug>
 2. Прогони форматирование и проверки из `server/`:
 
 ```bash
-python -m black src tests start.py quality deployment/scoped_env.py
+python -m black app tests start.py quality deployment/scoped_env.py
 make verify
 make test
 ```
 
-*(Если правка затрагивает только документацию/скиллы без кода `src/`/`tests/`, достаточно `make verify`. Согласованные защищённые конфиги передаются гранулярно через `ALLOW_PROTECTED_PATHS`, а правки защищённых тестов групп 1–4 — строго через закоммиченный пользователем `approved_tests.json`.)*
+*(Если правка затрагивает только документацию/скиллы без кода `app/`/`tests/`, достаточно `make verify`. Согласованные защищённые конфиги передаются гранулярно через `ALLOW_PROTECTED_PATHS`, а правки защищённых тестов групп 1–4 — строго через закоммиченный пользователем `approved_tests.json`.)*
 
 ## Шаг 5. Независимое ревью и `make check-review`
 
@@ -81,7 +81,7 @@ make check-review FILE=/tmp/diff_review_<slug>.json CHANGE=<slug>
 1. **Журнал замечаний:** если ревьюер указал проблемы в `findings` (любой критичности, на любом прогоне), допиши их в [docs/REJECT_LOG.md](../../../docs/REJECT_LOG.md) по его формату.
 2. **Синк спецификаций и ADR:** перенеси изменения поведения в целевой `server/specs/{domain}.md` (или примени Direct Patch при `spec_required: false`, если затронуто описанное поведение) и при необходимости обнови напрямую затронутые ADR в `decisions/`.
 3. **Удаление папки задачи:** удали `server/changes/<slug>/` в рабочем дереве и убери строку задачи из [changes/ROADMAP.md](../../../changes/ROADMAP.md) (если категория опустела — замени таблицу на `*Открытых задач нет.*`).
-4. **Короткий финальный `make verify`:** после записи в `docs/REJECT_LOG.md`, синка `specs/`/`decisions/` и удаления `changes/<slug>/` выполни финальный `make verify` (с теми же согласованными `ALLOW_*`, если применимо), чтобы подтвердить прохождение `quality/guard.py` (включая корректное полное удаление `approved.sha256`) и статических проверок. Повторный запуск ревьюера и `make test` на этом шаге не требуются, если код `src/`/`tests/` не менялся.
+4. **Короткий финальный `make verify`:** после записи в `docs/REJECT_LOG.md`, синка `specs/`/`decisions/` и удаления `changes/<slug>/` выполни финальный `make verify` (с теми же согласованными `ALLOW_*`, если применимо), чтобы подтвердить прохождение `quality/guard.py` (включая корректное полное удаление `approved.sha256`) и статических проверок. Повторный запуск ревьюера и `make test` на этом шаге не требуются, если код `app/`/`tests/` не менялся.
 
 ## Шаг 7. Финальный отчёт в чате
 

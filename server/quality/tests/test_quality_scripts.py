@@ -73,11 +73,11 @@ def _init_git_repo(root: Path) -> None:
     """Создаёт временный git-репозиторий с базовой структурой `server/`."""
     srv = root / "server"
     (srv / "quality").mkdir(parents=True)
-    (srv / "src").mkdir()
+    (srv / "app").mkdir()
     (srv / "tests" / "routes").mkdir(parents=True)
     (root / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
     (srv / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
-    (srv / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (srv / "app" / "app.py").write_text("x = 1\n", encoding="utf-8")
     (srv / "tests" / "routes" / "test_demo.py").write_text(
         "def test_ok() -> None:\n    assert True\n", encoding="utf-8"
     )
@@ -160,9 +160,9 @@ def _create_demo_change(
 
 
 def test_guard_allows_new_src_appending_and_staged_new_test(tmp_path: Path) -> None:
-    """Guard пропускает новый модуль в src/, дописывание и staged новый тест."""
+    """Guard пропускает новый модуль в app/, дописывание и staged новый тест."""
     _init_git_repo(tmp_path)
-    (tmp_path / "server" / "src" / "new_mod.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "server" / "app" / "new_mod.py").write_text("y = 2\n", encoding="utf-8")
     demo = tmp_path / "server" / "tests" / "routes" / "test_demo.py"
     demo.write_text(
         demo.read_text(encoding="utf-8")
@@ -257,10 +257,10 @@ def test_guard_path_classifiers() -> None:
     """Проверяет классификаторы защищённых путей и тестовых файлов."""
     for p in ("pyproject.toml", "quality/guard.py", "tests/routes/conftest.py"):
         assert is_protected_file(p), p
-    assert not is_protected_file("src/backend.py")
+    assert not is_protected_file("app/backend.py")
     assert is_existing_test_file("tests/routes/test_users.py")
-    assert is_existing_test_file("src/db/tests/test_user.py")
-    assert not is_existing_test_file("src/db/user.py")
+    assert is_existing_test_file("app/db/tests/test_user.py")
+    assert not is_existing_test_file("app/db/user.py")
 
 
 def test_suppression_patterns_and_tokenizer(
@@ -276,7 +276,7 @@ def test_suppression_patterns_and_tokenizer(
     ):
         assert any(pat.search(sample) for _, pat in SUPPRESSION_PATTERNS), sample
 
-    src_dir = tmp_path / "src"
+    src_dir = tmp_path / "app"
     src_dir.mkdir()
     (tmp_path / "start.py").write_text('s = "# noqa"\n', encoding="utf-8")
     (src_dir / "mod.py").write_text(
@@ -285,7 +285,7 @@ def test_suppression_patterns_and_tokenizer(
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
     findings = collect_suppression_findings()
     assert len(findings) == 1
-    assert findings[0].file == "src/mod.py"
+    assert findings[0].file == "app/mod.py"
     assert findings[0].code == "mypy-ignore"
 
 
@@ -294,18 +294,18 @@ def test_cycle_detection_under_tests_parent(
 ) -> None:
     """Проверка циклов работает, даже если путь содержит папку `tests`."""
     repo_root = tmp_path / "tests" / "repo" / "server"
-    src_pkg = repo_root / "src" / "pkg"
+    src_pkg = repo_root / "app" / "pkg"
     src_pkg.mkdir(parents=True)
     (repo_root / "start.py").write_text("x = 1\n", encoding="utf-8")
-    (repo_root / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (repo_root / "app" / "__init__.py").write_text("", encoding="utf-8")
     (src_pkg / "__init__.py").write_text("", encoding="utf-8")
     (src_pkg / "a.py").write_text("from . import b\n", encoding="utf-8")
-    (src_pkg / "b.py").write_text("from src.pkg import a\n", encoding="utf-8")
+    (src_pkg / "b.py").write_text("from app.pkg import a\n", encoding="utf-8")
 
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", repo_root)
     monkeypatch.setattr(cycle_check, "SERVER_ROOT", repo_root)
     cycles = cycle_check.find_import_cycles()
-    assert any("src.pkg.a" in c and "src.pkg.b" in c for c in cycles)
+    assert any("app.pkg.a" in c and "app.pkg.b" in c for c in cycles)
 
 
 def test_quality_gate_zero_tolerance(
@@ -327,12 +327,12 @@ def test_quality_gate_zero_tolerance(
     monkeypatch.setattr(
         quality_gate,
         "collect_ruff_findings",
-        lambda _py: [Finding("src/a.py", "F401", "src/a.py:1 [F401] unused")],
+        lambda _py: [Finding("app/a.py", "F401", "app/a.py:1 [F401] unused")],
     )
     assert quality_gate.main() == 1
     err = capsys.readouterr().err
     assert "QUALITY GATE FAILED" in err
-    assert "[ruff] src/a.py:1 [F401] unused" in err
+    assert "[ruff] app/a.py:1 [F401] unused" in err
 
 
 def test_guard_blocks_diff_suppressions_and_arch_invariants(tmp_path: Path) -> None:
@@ -344,32 +344,32 @@ def test_guard_blocks_diff_suppressions_and_arch_invariants(tmp_path: Path) -> N
     _git(tmp_path, "commit", "-q", "-m", "add arch invariants")
 
     (srv / "ARCH_INVARIANTS.md").write_text("# modified\n", encoding="utf-8")
-    (srv / "src" / "app.py").write_text(
+    (srv / "app" / "app.py").write_text(
         "x = 1  # noqa: F401\ny = 2  # type: ignore[arg-type]\n", encoding="utf-8"
     )
-    (srv / "src" / "new_sup.py").write_text(
+    (srv / "app" / "new_sup.py").write_text(
         "z = 3  # pylint: disable=unused-variable\n", encoding="utf-8"
     )
 
     violations = find_guard_violations(tmp_path, "server/", None)
     assert any("ARCH_INVARIANTS.md" in v for v in violations)
-    assert any("noqa" in v and "src/app.py" in v for v in violations)
-    assert any("type-ignore" in v and "src/app.py" in v for v in violations)
-    assert any("pylint-disable" in v and "src/new_sup.py" in v for v in violations)
+    assert any("noqa" in v and "app/app.py" in v for v in violations)
+    assert any("type-ignore" in v and "app/app.py" in v for v in violations)
+    assert any("pylint-disable" in v and "app/new_sup.py" in v for v in violations)
 
 
 def test_guard_blocks_mock_theater_and_bypass_variants(tmp_path: Path) -> None:
     """Блокируются внутренние моки, обходы patch/relative/staged и внешние моки."""
     _init_git_repo(tmp_path)
     tests_dir = tmp_path / "server" / "tests" / "routes"
-    unit_dir = tmp_path / "server" / "src" / "db" / "tests"
+    unit_dir = tmp_path / "server" / "app" / "db" / "tests"
     unit_dir.mkdir(parents=True)
 
     (tests_dir / "test_internal_mock.py").write_text(
         "from unittest.mock import patch\n"
         "def test_bad() -> None:\n"
         "    # external-api-mock: попытка обойти запрет\n"
-        "    with patch('src.db.user.get_user'):\n"
+        "    with patch('app.db.user.get_user'):\n"
         "        assert True\n",
         encoding="utf-8",
     )
@@ -389,12 +389,12 @@ def test_guard_blocks_mock_theater_and_bypass_variants(tmp_path: Path) -> None:
     )
     (tests_dir / "test_bypass_variants.py").write_text(
         "import unittest.mock\nfrom unittest.mock import patch as p\n"
-        "from src.api import shared\n"
+        "from app.api import shared\n"
         "def test_variants(monkeypatch) -> None:\n"
         "    # external-api-mock: обход 1\n"
         "    with unittest.mock.patch.object(shared, 'x'): pass\n"
         "    # external-api-mock: обход 2\n"
-        "    with p(target='src.backend.fn'): pass\n"
+        "    with p(target='app.backend.fn'): pass\n"
         "    # external-api-mock: обход 3\n"
         "    monkeypatch.setattr(shared.app.config, 'DEBUG', True)\n",
         encoding="utf-8",
@@ -427,9 +427,9 @@ def test_guard_blocks_mock_theater_and_bypass_variants(tmp_path: Path) -> None:
         "from unittest import mock\nfrom unittest import mock as um_alias\n"
         "import mock as m_alias\n"
         "def test_bad(mocker) -> None:\n"
-        "    unittest.mock.patch('src.db.user.get_user')\n"
+        "    unittest.mock.patch('app.db.user.get_user')\n"
         "    um.patch('requests.get')\n"
-        "    u.mock.patch('src.db.user.get_user')\n"
+        "    u.mock.patch('app.db.user.get_user')\n"
         "    mock.patch('requests.post')\n"
         "    um_alias.patch('requests.get')\n"
         "    m_alias.patch('requests.put')\n"
@@ -490,7 +490,7 @@ def test_collect_missing_route_tests_detects_gap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Проверяет выявление api_<method>_<type> без парного test_<method>_<type>."""
-    routes_dir = tmp_path / "src" / "api" / "routes"
+    routes_dir = tmp_path / "app" / "api" / "routes"
     e2e_dir = tmp_path / "tests" / "spec" / "routes"
     routes_dir.mkdir(parents=True)
     e2e_dir.mkdir(parents=True)
@@ -504,7 +504,7 @@ def test_collect_missing_route_tests_detects_gap(
     )
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
     assert quality_checks.collect_missing_route_tests() == [
-        "src/api/routes/demo.py: api_demo_post -> "
+        "app/api/routes/demo.py: api_demo_post -> "
         "нет test_demo_post в tests/spec/routes/test_demo.py"
     ]
 
@@ -513,7 +513,7 @@ def test_audit_prep_snapshot_duplicates_and_ruff_error_handling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Проверяет генерацию audit_snapshot, дубли без докстрингов, ADR и сбой ruff."""
-    for d in ("src", "tests", "quality", "decisions", "deployment"):
+    for d in ("app", "tests", "quality", "decisions", "deployment"):
         (tmp_path / d).mkdir()
     (tmp_path / "quality" / "vulture_whitelist.py").write_text("", encoding="utf-8")
     (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
@@ -523,7 +523,7 @@ def test_audit_prep_snapshot_duplicates_and_ruff_error_handling(
     (tmp_path / "decisions" / "0001-demo.md").write_text(
         "title: Demo\nstatus: accepted\n", encoding="utf-8"
     )
-    (tmp_path / "src" / "dups.py").write_text(
+    (tmp_path / "app" / "dups.py").write_text(
         "import flask\n"
         "def fn_a(x: int) -> int:\n"
         '    """Первый докстринг."""\n'
@@ -574,14 +574,14 @@ def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
     assert proc.returncode == 1 and "test_demo.py" in proc.stderr
 
-    # 2. Директива подавления ruff в src/ -> блок.
+    # 2. Директива подавления ruff в app/ -> блок.
     _git(tmp_path, "checkout", "--", "server/tests/routes/test_demo.py")
-    (srv / "src" / "app.py").write_text("x = 1  # noqa: F401\n", encoding="utf-8")
+    (srv / "app" / "app.py").write_text("x = 1  # noqa: F401\n", encoding="utf-8")
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
     assert proc.returncode == 1 and "noqa" in proc.stderr
 
     # 3. Файл в client/ -> блок.
-    _git(tmp_path, "checkout", "--", "server/src/app.py")
+    _git(tmp_path, "checkout", "--", "server/app/app.py")
     (tmp_path / "client").mkdir()
     (tmp_path / "client" / "x.js").write_text("console.log(1);\n", encoding="utf-8")
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
@@ -592,11 +592,11 @@ def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
     (srv / "tests" / "routes" / "test_mock.py").write_text(
         "from unittest.mock import patch\ndef test_m() -> None:\n"
         "    # external-api-mock: попытка обойти\n"
-        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        "    with patch('app.db.user.get_user'):\n        assert True\n",
         encoding="utf-8",
     )
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
-    assert proc.returncode == 1 and "src.db.user.get_user" in proc.stderr
+    assert proc.returncode == 1 and "app.db.user.get_user" in proc.stderr
 
 
 def test_guard_allow_test_changes_blocks_skips_and_configs(tmp_path: Path) -> None:
@@ -666,14 +666,14 @@ def test_guard_merge_base_and_change_folder_removal(tmp_path: Path) -> None:
     (tmp_path / "server" / "tests" / "routes" / "test_demo.py").write_text(
         "def test_ok() -> None:\n    assert 2 == 2\n", encoding="utf-8"
     )
-    (tmp_path / "server" / "src" / "app.py").write_text(
+    (tmp_path / "server" / "app" / "app.py").write_text(
         "x = 1  # noqa: F401\n", encoding="utf-8"
     )
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-q", "-m", "bad intermediate")
 
-    (tmp_path / "server" / "src" / "clean.py").write_text("y = 1\n", encoding="utf-8")
-    _git(tmp_path, "add", "server/src/clean.py")
+    (tmp_path / "server" / "app" / "clean.py").write_text("y = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "server/app/clean.py")
     _git(tmp_path, "commit", "-q", "-m", "clean second")
 
     violations = find_guard_violations(tmp_path, "server/", None)
@@ -717,27 +717,27 @@ def test_guard_dot_paths_and_rename_bypass(tmp_path: Path) -> None:
     (tmp_path / "server" / "tests" / "routes" / "test_renamed.py").write_text(
         "import pytest\nfrom unittest.mock import patch\n"
         "@pytest.mark.skip\ndef test_ok() -> None:\n"
-        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        "    with patch('app.db.user.get_user'):\n        assert True\n",
         encoding="utf-8",
     )
     ren_proc = _run_cmd([sys.executable, str(guard_copy)], env=clean_env)
     assert ren_proc.returncode == 1
     assert "skip/xfail" in ren_proc.stderr
-    assert "src.db.user.get_user" in ren_proc.stderr
+    assert "app.db.user.get_user" in ren_proc.stderr
 
 
 def test_openapi_spec_is_independent_of_hash_seed() -> None:
     """Проверяет побайтовый детерминизм openapi.json при разных PYTHONHASHSEED."""
-    importlib.import_module("src.api.api")
-    from src.api import openapi
+    importlib.import_module("app.api.api")
+    from app.api import openapi
 
     expected = openapi.render_openapi_json()
     server_root = quality_checks.SERVER_ROOT
     script = (
-        "import importlib; importlib.import_module('src.api.api'); "
-        "from src.api import openapi; "
-        "from src.api.registry import RouteContract; "
-        "from src.request_status import ErrorType; "
+        "import importlib; importlib.import_module('app.api.api'); "
+        "from app.api import openapi; "
+        "from app.api.registry import RouteContract; "
+        "from app.request_status import ErrorType; "
         "c1 = RouteContract(path='/d1', method='POST', operation_id='d1', "
         "summary='D', tag='D', auth='required', "
         "error_types=(ErrorType.InvalidToken, ErrorType.InvalidCredentials)); "
@@ -764,19 +764,19 @@ def test_openapi_spec_is_independent_of_hash_seed() -> None:
 
 
 def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
-    """Guard проверяет все .py в tests/ и src/**/tests/ на моки, skip и правки."""
+    """Guard проверяет все .py в tests/ и app/**/tests/ на моки, skip и правки."""
     for p in (
         "tests/spec/routes/utils.py",
         "tests/spec/routes/sub/helper.py",
-        "src/db/tests/helpers.py",
-        "src/tests/sub/utils.py",
-        "src/conftest.py",
-        "src/db/conftest.py",
+        "app/db/tests/helpers.py",
+        "app/tests/sub/utils.py",
+        "app/conftest.py",
+        "app/db/conftest.py",
         "quality/tests/test_quality_scripts.py",
     ):
         assert is_existing_test_file(p), p
     for p in (
-        "src/tests_utils.py",
+        "app/tests_utils.py",
         "tests_extra/utils.py",
         "tests/README.md",
         "quality/guard.py",
@@ -789,7 +789,7 @@ def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
 
     bad_helper = srv / "tests" / "routes" / "utils.py"
     bad_helper.write_text(
-        'from unittest.mock import patch\npatch("src.db.user.get_user")\n',
+        'from unittest.mock import patch\npatch("app.db.user.get_user")\n',
         encoding="utf-8",
     )
     assert any(
@@ -797,11 +797,11 @@ def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
         for v in find_guard_violations(tmp_path, "server/", None)
     )
 
-    unit_helper = srv / "src" / "db" / "tests" / "helpers.py"
+    unit_helper = srv / "app" / "db" / "tests" / "helpers.py"
     unit_helper.parent.mkdir(parents=True, exist_ok=True)
     unit_helper.write_text('import pytest\npytest.skip("nope")\n', encoding="utf-8")
     v_skip = find_guard_violations(tmp_path, "server/", None)
-    assert any("src/db/tests/helpers.py" in v and "skip/xfail" in v for v in v_skip)
+    assert any("app/db/tests/helpers.py" in v and "skip/xfail" in v for v in v_skip)
 
     bad_helper.unlink()
     unit_helper.unlink()
@@ -834,14 +834,14 @@ def test_guard_checks_all_test_helper_modules(tmp_path: Path) -> None:
 def test_src_conftest_excluded_from_prod_checks_and_cycles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """src/conftest.py исключён из прод-проверок, но не из подавлений."""
-    src_dir = tmp_path / "src"
+    """app/conftest.py исключён из прод-проверок, но не из подавлений."""
+    src_dir = tmp_path / "app"
     src_dir.mkdir(parents=True)
     (tmp_path / "start.py").write_text("x = 1\n", encoding="utf-8")
     (src_dir / "__init__.py").write_text("", encoding="utf-8")
-    (src_dir / "mod.py").write_text("from src import conftest\n", encoding="utf-8")
+    (src_dir / "mod.py").write_text("from app import conftest\n", encoding="utf-8")
     conftest_path = src_dir / "conftest.py"
-    conftest_path.write_text("from src import mod\nx = 1  # noqa\n", encoding="utf-8")
+    conftest_path.write_text("from app import mod\nx = 1  # noqa\n", encoding="utf-8")
 
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", tmp_path)
     monkeypatch.setattr(cycle_check, "SERVER_ROOT", tmp_path)
@@ -849,7 +849,7 @@ def test_src_conftest_excluded_from_prod_checks_and_cycles(
     assert conftest_path not in quality_checks.iter_source_files(include_tests=False)
     assert conftest_path in quality_checks.iter_source_files(include_tests=True)
     assert cycle_check.find_import_cycles() == []
-    assert any(f.file == "src/conftest.py" for f in collect_suppression_findings())
+    assert any(f.file == "app/conftest.py" for f in collect_suppression_findings())
 
 
 def test_collect_mypy_and_vulture_targets_and_e2e_gate(
@@ -879,7 +879,7 @@ def test_collect_mypy_and_vulture_targets_and_e2e_gate(
     monkeypatch.setattr(quality_checks, "run_tool", fake_run_tool)
     findings = quality_checks.collect_mypy_findings(sys.executable)
     assert [call[3:] for call in calls] == [
-        ["src", "start.py", "tests", "deployment/scoped_env.py"],
+        ["app", "start.py", "tests", "deployment/scoped_env.py"],
         ["quality"],
     ]
     assert findings == [
@@ -896,7 +896,7 @@ def test_collect_mypy_and_vulture_targets_and_e2e_gate(
     targets = calls[0][3:]
     assert targets.count("quality/vulture_whitelist.py") == 1
     assert "start.py" in targets and "deployment/scoped_env.py" in targets
-    assert any(p.startswith("src/") for p in targets)
+    assert any(p.startswith("app/") for p in targets)
     assert any(p.startswith("quality/") for p in targets)
     assert all(
         "tests" not in Path(p).parts and Path(p).name != "conftest.py" for p in targets
@@ -911,7 +911,7 @@ def test_collect_mypy_and_vulture_targets_and_e2e_gate(
         encoding="utf-8",
     )
     for rel, body in (
-        ("src/__init__.py", ""),
+        ("app/__init__.py", ""),
         ("start.py", "VALUE: int = 1\n"),
         ("quality/__init__.py", ""),
         (
@@ -966,7 +966,7 @@ def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
 ) -> None:
     """Модульные skip/skipif/xfail блокируются в новом файле, индексе и существующем."""
     _init_git_repo(tmp_path)
-    test_dirs = ("tests/routes", "src/tests", "src/db/tests")
+    test_dirs = ("tests/routes", "app/tests", "app/db/tests")
     existing_rels: list[str] = []
     for rel_dir in test_dirs:
         (tmp_path / "server" / rel_dir).mkdir(parents=True, exist_ok=True)
@@ -1026,7 +1026,7 @@ def test_guard_blocks_module_pytestmark_skips_in_all_test_dirs(
         _git(tmp_path, "reset", "-q", "HEAD", "--", f"server/{existing_rel}")
 
 
-@pytest.mark.parametrize("rel_dir", ["tests/spec/routes", "src/tests", "src/db/tests"])
+@pytest.mark.parametrize("rel_dir", ["tests/spec/routes", "app/tests", "app/db/tests"])
 def test_guard_allows_regular_pytestmark_and_keeps_decorator_checks(
     tmp_path: Path, rel_dir: str
 ) -> None:
@@ -1128,44 +1128,44 @@ def test_audit_prep_requirements_includes_allowlist_and_cycles(
 
 
 def _init_import_linter_project(root: Path) -> None:
-    """Создаёт минимальное дерево `src/` и копирует реальный `pyproject.toml`."""
+    """Создаёт минимальное дерево `app/` и копирует реальный `pyproject.toml`."""
     root.mkdir(parents=True, exist_ok=True)
     (root / "pyproject.toml").write_text(
         (quality_checks.SERVER_ROOT / "pyproject.toml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     files: dict[str, str] = {
-        "src/config.py": "VALUE = 1\n",
-        "src/request_status.py": "OK = 0\n",
-        "src/log.py": "from . import config\n",
-        "src/db/scheme/__init__.py": "from . import base, user\n",
-        "src/db/scheme/base.py": "import sqlalchemy\nINT32_MAX = 2147483647\n",
-        "src/db/scheme/user.py": "from . import base\n",
-        "src/db/article.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/article_feed.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/auth.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/comment.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/health.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/init_db.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/rows.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/db/user.py": "import sqlalchemy\nfrom . import scheme\n",
-        "src/backend.py": "from .db import article, user\n",
-        "src/api/decorators.py": "from .. import config, request_status\n",
-        "src/api/errors.py": "from .. import request_status\n",
-        "src/api/registry.py": "from .. import request_status\n",
-        "src/api/text_rules.py": "MAX_LEN = 64\n",
-        "src/api/shared.py": (
+        "app/config.py": "VALUE = 1\n",
+        "app/request_status.py": "OK = 0\n",
+        "app/log.py": "from . import config\n",
+        "app/db/scheme/__init__.py": "from . import base, user\n",
+        "app/db/scheme/base.py": "import sqlalchemy\nINT32_MAX = 2147483647\n",
+        "app/db/scheme/user.py": "from . import base\n",
+        "app/db/article.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/article_feed.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/auth.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/comment.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/health.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/init_db.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/rows.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/db/user.py": "import sqlalchemy\nfrom . import scheme\n",
+        "app/backend.py": "from .db import article, user\n",
+        "app/api/decorators.py": "from .. import config, request_status\n",
+        "app/api/errors.py": "from .. import request_status\n",
+        "app/api/registry.py": "from .. import request_status\n",
+        "app/api/text_rules.py": "MAX_LEN = 64\n",
+        "app/api/shared.py": (
             "import sqlalchemy\nfrom ..db import auth, rows\n"
             "from ..db.scheme.base import INT32_MAX\n"
         ),
-        "src/api/openapi.py": "from ..db.scheme.base import INT32_MAX\n",
-        "src/api/schemas/__init__.py": "from . import articles, base\n",
-        "src/api/schemas/base.py": "from ...db import scheme\n",
-        "src/api/schemas/articles.py": (
+        "app/api/openapi.py": "from ..db.scheme.base import INT32_MAX\n",
+        "app/api/schemas/__init__.py": "from . import articles, base\n",
+        "app/api/schemas/base.py": "from ...db import scheme\n",
+        "app/api/schemas/articles.py": (
             "from ...db.scheme.base import INT32_MAX\nfrom . import base\n"
         ),
-        "src/api/routes/__init__.py": "from . import articles\n",
-        "src/api/routes/articles.py": (
+        "app/api/routes/__init__.py": "from . import articles\n",
+        "app/api/routes/articles.py": (
             "from ... import backend\nfrom ...db import article\n"
             "from .. import decorators, errors, registry, shared, text_rules\n"
             "from ..schemas import articles as article_schemas\n"
@@ -1194,14 +1194,14 @@ def test_import_linter_contracts_for_routes_helpers_and_scheme(tmp_path: Path) -
     assert clean_proc.returncode == 0, clean_proc.stdout + clean_proc.stderr
 
     route_cases = (
-        ("r_scheme", "src/api/routes/articles.py", "from src.db import scheme\n"),
+        ("r_scheme", "app/api/routes/articles.py", "from app.db import scheme\n"),
         (
             "r_new",
-            "src/api/routes/communities.py",
+            "app/api/routes/communities.py",
             "from ...db.scheme.base import INT32_MAX\n",
         ),
-        ("r_sa", "src/api/routes/articles.py", "import sqlalchemy\n"),
-        ("r_orm", "src/api/routes/articles.py", "from sqlalchemy.orm import Session\n"),
+        ("r_sa", "app/api/routes/articles.py", "import sqlalchemy\n"),
+        ("r_orm", "app/api/routes/articles.py", "from sqlalchemy.orm import Session\n"),
     )
     for name, rel, bad_imp in route_cases:
         root = tmp_path / name
@@ -1218,13 +1218,13 @@ def test_import_linter_contracts_for_routes_helpers_and_scheme(tmp_path: Path) -
 
     for helper in ("decorators", "errors", "registry", "text_rules"):
         for kind, bad_imp in (
-            ("scheme", "from src.db.scheme import base\n"),
+            ("scheme", "from app.db.scheme import base\n"),
             ("sa", "import sqlalchemy\n"),
             ("shared", "from . import shared\n"),
         ):
             root = tmp_path / f"{helper}_{kind}"
             _init_import_linter_project(root)
-            target = root / "src" / "api" / f"{helper}.py"
+            target = root / "app" / "api" / f"{helper}.py"
             target.write_text(
                 target.read_text(encoding="utf-8") + bad_imp, encoding="utf-8"
             )
@@ -1238,24 +1238,24 @@ def test_import_linter_contracts_for_routes_helpers_and_scheme(tmp_path: Path) -
     scheme_cases = (
         (
             "new_mod",
-            {"src/db/community.py": "TABLE = 'communities'\n"},
+            {"app/db/community.py": "TABLE = 'communities'\n"},
             "from .. import community\n",
         ),
         (
             "new_subpkg",
             {
-                "src/db/drafts/__init__.py": "",
-                "src/db/drafts/queries.py": "def get_draft() -> None:\n    pass\n",
+                "app/db/drafts/__init__.py": "",
+                "app/db/drafts/queries.py": "def get_draft() -> None:\n    pass\n",
             },
-            "from src.db.drafts import queries\n",
+            "from app.db.drafts import queries\n",
         ),
         (
             "indirect",
             {
-                "src/db/community.py": "TABLE = 'communities'\n",
-                "src/helper.py": "from .db import community\n",
+                "app/db/community.py": "TABLE = 'communities'\n",
+                "app/helper.py": "from .db import community\n",
             },
-            "from src import helper\n",
+            "from app import helper\n",
         ),
     )
     for name, extra, bad_imp in scheme_cases:
@@ -1265,7 +1265,7 @@ def test_import_linter_contracts_for_routes_helpers_and_scheme(tmp_path: Path) -
             p = root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(body, encoding="utf-8")
-        su = root / "src" / "db" / "scheme" / "user.py"
+        su = root / "app" / "db" / "scheme" / "user.py"
         su.write_text(su.read_text(encoding="utf-8") + bad_imp, encoding="utf-8")
         proc = _run_import_linter(root)
         assert proc.returncode != 0
@@ -1295,19 +1295,19 @@ def test_collect_vulture_orphans_field_validator_and_empty_tree(
         (
             "start.py",
             "from quality.helper import live_quality\n"
-            "from src.mod import live_helper\n"
-            "from src.schema import SampleModel\n"
+            "from app.mod import live_helper\n"
+            "from app.schema import SampleModel\n"
             '_ = (live_helper(), live_quality(), SampleModel(title="ok").title)\n',
         ),
         (
-            "src/mod.py",
+            "app/mod.py",
             "def live_helper() -> int:\n    return 1\n"
             "def orphan_from_unit_test() -> int:\n    return 2\n"
             "def orphan_from_nested_test() -> int:\n    return 3\n"
             "def orphan_from_conftest() -> int:\n    return 4\n",
         ),
         (
-            "src/schema.py",
+            "app/schema.py",
             "from pydantic import BaseModel, field_validator\n"
             "class SampleModel(BaseModel):\n    title: str\n"
             '    @field_validator("title", mode="before")\n    @classmethod\n'
@@ -1315,18 +1315,18 @@ def test_collect_vulture_orphans_field_validator_and_empty_tree(
             "        _ = cls.model_fields\n        return value\n",
         ),
         (
-            "src/tests/test_mod.py",
-            "from src.mod import orphan_from_unit_test\n"
+            "app/tests/test_mod.py",
+            "from app.mod import orphan_from_unit_test\n"
             "def test_it() -> None:\n    assert orphan_from_unit_test() == 2\n",
         ),
         (
-            "src/pkg/tests/test_pkg.py",
-            "from src.mod import orphan_from_nested_test\n"
+            "app/pkg/tests/test_pkg.py",
+            "from app.mod import orphan_from_nested_test\n"
             "def test_nested() -> None:\n    assert orphan_from_nested_test() == 3\n",
         ),
         (
-            "src/conftest.py",
-            "from src.mod import orphan_from_conftest\n_ = orphan_from_conftest()\n",
+            "app/conftest.py",
+            "from app.mod import orphan_from_conftest\n_ = orphan_from_conftest()\n",
         ),
         (
             "quality/helper.py",
@@ -1346,9 +1346,9 @@ def test_collect_vulture_orphans_field_validator_and_empty_tree(
     monkeypatch.setattr(quality_checks, "SERVER_ROOT", repo_root)
     findings = quality_checks.collect_vulture_findings(sys.executable)
     assert {(f.file, f.code) for f in findings} == {
-        ("src/mod.py", "unused function 'orphan_from_unit_test' (60% confidence)"),
-        ("src/mod.py", "unused function 'orphan_from_nested_test' (60% confidence)"),
-        ("src/mod.py", "unused function 'orphan_from_conftest' (60% confidence)"),
+        ("app/mod.py", "unused function 'orphan_from_unit_test' (60% confidence)"),
+        ("app/mod.py", "unused function 'orphan_from_nested_test' (60% confidence)"),
+        ("app/mod.py", "unused function 'orphan_from_conftest' (60% confidence)"),
         (
             "quality/helper.py",
             "unused function 'orphan_from_quality_test' (60% confidence)",
@@ -1373,7 +1373,7 @@ def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
     (srv / "pyproject.toml").write_text(
         "[tool.ruff]\nline-length = 120\n", encoding="utf-8"
     )
-    (srv / "src" / "app.py").write_text(
+    (srv / "app" / "app.py").write_text(
         "x = 1  # noqa: F401\ny: int = 'bad'  # type: ignore[assignment]\n",
         encoding="utf-8",
     )
@@ -1384,7 +1384,7 @@ def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
     staged_mock = srv / "tests" / "routes" / "test_staged_mock.py"
     staged_mock.write_text(
         "from unittest.mock import patch\ndef test_bad() -> None:\n"
-        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        "    with patch('app.db.user.get_user'):\n        assert True\n",
         encoding="utf-8",
     )
     (tmp_path / "client" / "app.ts").write_text(
@@ -1395,7 +1395,7 @@ def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
         tmp_path,
         "add",
         "server/pyproject.toml",
-        "server/src/app.py",
+        "server/app/app.py",
         "server/tests/routes/test_demo.py",
         "server/tests/routes/test_staged_mock.py",
         "client/app.ts",
@@ -1406,7 +1406,7 @@ def test_guard_base_ref_blocks_staged_only_changes_with_clean_worktree(
         "--worktree",
         "--source=HEAD",
         "server/pyproject.toml",
-        "server/src/app.py",
+        "server/app/app.py",
         "server/tests/routes/test_demo.py",
         "client/app.ts",
     )
@@ -1449,7 +1449,7 @@ def test_guard_and_hooks_non_ascii_paths(tmp_path: Path) -> None:
     bad_file.write_text(
         "import pytest\nfrom unittest.mock import patch\n@pytest.mark.skip\n"
         "def test_bad() -> None:\n    x = 1  # noqa: F401\n"
-        "    with patch('src.db.user.get_user'):\n        assert x == 1\n",
+        "    with patch('app.db.user.get_user'):\n        assert x == 1\n",
         encoding="utf-8",
     )
     for base_ref in (None, "HEAD"):
@@ -1492,8 +1492,8 @@ def test_guard_and_hooks_non_ascii_paths(tmp_path: Path) -> None:
     )
     stub_verify.chmod(0o755)
     assert _run_cmd(["bash", str(dst_installer)], cwd=tmp_path).returncode == 0
-    (srv / "src" / "модуль.py").write_text("VALUE = 1\n", encoding="utf-8")
-    _git(tmp_path, "add", "server/src/модуль.py")
+    (srv / "app" / "модуль.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "server/app/модуль.py")
     assert (
         _run_cmd([str(tmp_path / ".git/hooks/pre-commit")], cwd=tmp_path).returncode
         == 0
@@ -1709,8 +1709,8 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
     """`review_gate`: 5 сценариев diff_review, staged/non-ASCII, spec_review и CLI."""
     _init_git_repo(tmp_path)
     _git(tmp_path, "config", "core.quotepath", "true")
-    (tmp_path / "server" / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
-    (tmp_path / "server" / "src" / "новый.py").write_text("y = 1\n", encoding="utf-8")
+    (tmp_path / "server" / "app" / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "server" / "app" / "новый.py").write_text("y = 1\n", encoding="utf-8")
     fp = spec_guard.compute_diff_fingerprint(tmp_path, "server/")
 
     def _payload(
@@ -1736,7 +1736,7 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
 
     ok_a, errs_a = review_gate.evaluate_review_verdict(
         _payload(
-            findings=[{"severity": "MINOR", "location": "src/app.py:1", "summary": "m"}]
+            findings=[{"severity": "MINOR", "location": "app/app.py:1", "summary": "m"}]
         ),
         tmp_path,
         "server/",
@@ -1746,7 +1746,7 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
     for sev in ("MAJOR", "BLOCKER"):
         ok_b, errs_b = review_gate.evaluate_review_verdict(
             _payload(
-                findings=[{"severity": sev, "location": "src/app.py:1", "summary": "b"}]
+                findings=[{"severity": sev, "location": "app/app.py:1", "summary": "b"}]
             ),
             tmp_path,
             "server/",
@@ -1775,7 +1775,7 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
         "target_fingerprint": fp,
         "verdict": "APPROVE",
         "acceptance": [{"id": "AC-01", "status": "PASS", "evidence": "ok"}],
-        "findings": [{"severity": "MINOR", "location": "src/app.py:1", "summary": "n"}],
+        "findings": [{"severity": "MINOR", "location": "app/app.py:1", "summary": "n"}],
     }
     for key in ("mode", "target_fingerprint", "verdict", "acceptance", "findings"):
         ok_m, errs_m = review_gate.evaluate_review_verdict(
@@ -1831,7 +1831,7 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
         _payload(
             verdict="REJECT",
             findings=[
-                {"severity": "MAJOR", "location": "src/app.py:1", "summary": "b"}
+                {"severity": "MAJOR", "location": "app/app.py:1", "summary": "b"}
             ],
         ),
         tmp_path,
@@ -1840,16 +1840,16 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
     assert not ok_rej and any("REJECT" in e for e in errs_rej)
 
     # Старый fingerprint после правки non-ASCII untracked и staged-only -> FAIL.
-    (tmp_path / "server" / "src" / "новый.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "server" / "app" / "новый.py").write_text("y = 2\n", encoding="utf-8")
     ok_d1, errs_d1 = review_gate.evaluate_review_verdict(
         _payload(), tmp_path, "server/"
     )
     assert not ok_d1 and any("target_fingerprint" in e for e in errs_d1)
 
     fp_staged = spec_guard.compute_diff_fingerprint(tmp_path, "server/")
-    (tmp_path / "server" / "src" / "app.py").write_text("x = 99\n", encoding="utf-8")
-    _git(tmp_path, "add", "server/src/app.py")
-    (tmp_path / "server" / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "server" / "app" / "app.py").write_text("x = 99\n", encoding="utf-8")
+    _git(tmp_path, "add", "server/app/app.py")
+    (tmp_path / "server" / "app" / "app.py").write_text("x = 2\n", encoding="utf-8")
     ok_d2, errs_d2 = review_gate.evaluate_review_verdict(
         _payload(target_fp=fp_staged), tmp_path, "server/"
     )
@@ -2037,7 +2037,7 @@ def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
         "infra": "tests/infra/perf/test_c.py",
         "quality": "tests/quality/test_d.py",
         "quality_dir": "quality/tests/test_e.py",
-        "internal": "src/db/tests/test_internal.py",
+        "internal": "app/db/tests/test_internal.py",
     }
     for rel in category_files.values():
         p = srv / rel
@@ -2052,11 +2052,11 @@ def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
     assert classify_test_category("tests/infra/perf/test_c.py") == "infra"
     assert classify_test_category("tests/quality/test_d.py") == "quality"
     assert classify_test_category("quality/tests/test_e.py") == "quality"
-    assert classify_test_category("src/db/tests/test_internal.py") == "internal"
+    assert classify_test_category("app/db/tests/test_internal.py") == "internal"
     assert not is_protected_file("quality/tests/test_e.py")
     assert is_protected_file("quality/guard.py")
     assert is_protected_file("tests/helpers.py")
-    assert is_protected_file("src/tests/db_guard.py")
+    assert is_protected_file("app/tests/db_guard.py")
 
     internal_p = srv / category_files["internal"]
     internal_p.write_text(
@@ -2069,12 +2069,12 @@ def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
     internal_p.write_text(
         "import pytest\nfrom unittest.mock import patch\n"
         "@pytest.mark.skip\ndef test_bad() -> None:  # noqa: F401\n"
-        "    with patch('src.db.user.get_user'):\n        assert True\n",
+        "    with patch('app.db.user.get_user'):\n        assert True\n",
         encoding="utf-8",
     )
     v_int = find_guard_violations(tmp_path, "server/", None)
     assert any("skip/xfail" in v for v in v_int)
-    assert any("src.db.user.get_user" in v for v in v_int)
+    assert any("app.db.user.get_user" in v for v in v_int)
     assert any("noqa" in v for v in v_int)
     _git(tmp_path, "checkout", "--", f"server/{category_files['internal']}")
 
@@ -2107,14 +2107,14 @@ def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
     q_bypass.write_text(
         "import pytest\nfrom unittest.mock import patch\n@pytest.mark.skip\n"
         "def test_skip() -> None:\n"
-        "    with patch('src.db.user.get_user'):\n"
+        "    with patch('app.db.user.get_user'):\n"
         "        assert True\n",
         encoding="utf-8",
     )
     v_q = find_guard_violations(tmp_path, "server/", None)
     assert any("skip/xfail" in item and "test_bypass.py" in item for item in v_q)
     assert any(
-        "src.db.user.get_user" in item and "test_bypass.py" in item for item in v_q
+        "app.db.user.get_user" in item and "test_bypass.py" in item for item in v_q
     )
 
     q_bypass.write_text(
@@ -2131,7 +2131,7 @@ def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
         tmp_path,
         "mv",
         "server/tests/spec/routes/test_a.py",
-        "server/src/db/tests/test_a.py",
+        "server/app/db/tests/test_a.py",
     )
     assert any(
         "[spec]" in item and "tests/spec/routes/test_a.py" in item
@@ -2162,7 +2162,7 @@ def test_guard_approved_tests_human_gate_and_head_protection(tmp_path: Path) -> 
         )
     with pytest.raises(ValueError, match="не относится к защищённым"):
         test_approval.approve_test_changes(
-            tmp_path, "server/", "0911-gate", ["src/db/tests/test_x.py"], "Причина"
+            tmp_path, "server/", "0911-gate", ["app/db/tests/test_x.py"], "Причина"
         )
 
     manifest = test_approval.approve_test_changes(
@@ -2258,13 +2258,13 @@ def test_check_coverage_tiered_thresholds_and_fail_closed(
             }
         }
 
-    # 1. Happy path: все 3 уровня + общий src/ проходят.
+    # 1. Happy path: все 3 уровня + общий app/ проходят.
     ok_payload = {
         "files": {
-            "/app/src/backend.py": _entry(96, 100),
-            "/app/src/db/user.py": _entry(194, 200),
-            "/app/src/api/routes/users.py": _entry(88, 100),
-            "/app/src/config.py": _entry(75, 100),
+            "/app/app/backend.py": _entry(96, 100),
+            "/app/app/db/user.py": _entry(194, 200),
+            "/app/app/api/routes/users.py": _entry(88, 100),
+            "/app/app/config.py": _entry(75, 100),
             "/app/start.py": _entry(70, 100),
         }
     }
@@ -2276,38 +2276,38 @@ def test_check_coverage_tiered_thresholds_and_fail_closed(
     # 2. Tier 1 file floor (< 90%) падает, даже если средняя по группе >= 95%.
     floor_payload = {
         "files": {
-            "src/backend.py": _entry(89, 100),
-            "src/db/user.py": _entry(300, 300),
-            "src/api/routes/users.py": _entry(90, 100),
-            "src/config.py": _entry(80, 100),
+            "app/backend.py": _entry(89, 100),
+            "app/db/user.py": _entry(300, 300),
+            "app/api/routes/users.py": _entry(90, 100),
+            "app/config.py": _entry(80, 100),
         }
     }
     _, floor_errs = check_coverage.evaluate_coverage(floor_payload)
     assert any(
-        "file floor" in e and "src/backend.py" in e for e in floor_errs
+        "file floor" in e and "app/backend.py" in e for e in floor_errs
     ), floor_errs
 
     # 3. Провалы по группе Tier 1 (<95%), Tier 2 (<85%), Tier 3 (<70%) и overall (<90%).
     low_payload = {
         "files": {
-            "src/backend.py": _entry(92, 100),
-            "src/api/routes/users.py": _entry(80, 100),
-            "src/config.py": _entry(60, 100),
+            "app/backend.py": _entry(92, 100),
+            "app/api/routes/users.py": _entry(80, 100),
+            "app/config.py": _entry(60, 100),
         }
     }
     _, low_errs = check_coverage.evaluate_coverage(low_payload)
-    for tag in ("Tier 1", "Tier 2", "Tier 3", "Overall src/"):
+    for tag in ("Tier 1", "Tier 2", "Tier 3", "Overall app/"):
         assert any(tag in e for e in low_errs), (tag, low_errs)
 
     # 4. Неклассифицированный файл, битый JSON, пустые files, нет файла -> fail-closed.
     unclass_payload = {
         "files": {
-            "src/backend.py": _entry(100, 100),
-            "src/mystery_module.py": _entry(100, 100),
+            "app/backend.py": _entry(100, 100),
+            "app/mystery_module.py": _entry(100, 100),
         }
     }
     _, unclass_errs = check_coverage.evaluate_coverage(unclass_payload)
-    assert any("src/mystery_module.py" in e for e in unclass_errs), unclass_errs
+    assert any("app/mystery_module.py" in e for e in unclass_errs), unclass_errs
 
     assert check_coverage.main([str(tmp_path / "missing.json")]) == 1
     cov_file.write_text("{broken", encoding="utf-8")

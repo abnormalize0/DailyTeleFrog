@@ -32,17 +32,17 @@ from sqlalchemy.engine.row import Row
 from sqlalchemy.orm import Session
 from werkzeug.serving import BaseWSGIServer, make_server
 
-from src import config
-from src.api import shared
-from src.api.wsgi import create_app
-from src.conftest import CommitRows
-from src.db import scheme
-from src.tests.db_guard import (
+from app import config
+from app.api import shared
+from app.api.wsgi import create_app
+from app.conftest import CommitRows
+from app.db import scheme
+from app.tests.db_guard import (
     assert_safe_test_engine,
     create_guarded_test_engine,
     reset_test_schema,
 )
-from src.tests.helpers import user_row
+from app.tests.helpers import user_row
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
@@ -80,7 +80,7 @@ _MARKER_DESCRIPTIONS: tuple[str, ...] = (
     "infra: Группа 3 — инфраструктура, окружение и производительность (защищена)",
     "perf: Подгруппа 3a — производительность SQL и сериализации (защищена)",
     "quality: Группа 4 — статические и контрактные проверки качества кода (защищена)",
-    "internal: Группа 5 — внутренние unit-тесты реализации в src/**/tests/",
+    "internal: Группа 5 — внутренние unit-тесты реализации в app/**/tests/",
 )
 
 
@@ -270,7 +270,7 @@ def _ensure_in_process_server() -> None:
 
     Работа в одном процессе с `pytest` убирает перезапуски Gunicorn для каждого
     маршрутного теста и позволяет `coverage.py` и `mutmut` напрямую видеть
-    выполнение кода `src/api/routes/*`.
+    выполнение кода `app/api/routes/*`.
     """
     global _in_process_httpd, _in_process_thread
     global _in_process_log_handler, _in_process_cleanup
@@ -500,7 +500,7 @@ def server(
                 "--timeout",
                 "30",
                 "--no-control-socket",
-                "src.api.wsgi:create_app(server_mode='test')",
+                "app.api.wsgi:create_app(server_mode='test')",
             ],
             cwd=str(SERVER_ROOT),
             stdout=log_file,

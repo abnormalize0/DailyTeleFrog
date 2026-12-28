@@ -45,7 +45,7 @@ PROTECTED_EXACT = {
     ".gitignore",
     "deployment/requirements-dev.txt",
     "tests/helpers.py",
-    "src/tests/db_guard.py",
+    "app/tests/db_guard.py",
 }
 
 PROTECTED_PREFIXES = (
@@ -53,7 +53,7 @@ PROTECTED_PREFIXES = (
     "quality/",
 )
 
-CONFTEST_RE = re.compile(r"^(?:(?:src|tests)(?:/[^/]+)*|)/?conftest\.py$")
+CONFTEST_RE = re.compile(r"^(?:(?:app|tests)(?:/[^/]+)*|)/?conftest\.py$")
 # Ловим маркеры пропуска и на декораторах (@pytest.mark.skip), и на уровне модуля
 # (pytestmark = pytest.mark.skip / [pytest.mark.skipif(...)] / mark.xfail), а также
 # прямые вызовы pytest.skip/xfail/importorskip и их импорты.
@@ -89,7 +89,7 @@ def is_protected_file(rel_path: str) -> bool:
 def is_existing_test_file(rel_path: str) -> bool:
     """Проверяет, является ли файл тестом или тестовой инфраструктурой.
 
-    Покрывает все 5 категорий тестов (`tests/**`, `src/**/tests/**`,
+    Покрывает все 5 категорий тестов (`tests/**`, `app/**/tests/**`,
     `quality/tests/**`), а также `conftest.py` и `tests/helpers.py`.
 
     Args:
@@ -249,9 +249,9 @@ def _check_test_entry(
     - Группы 1–4 (`spec`, `security`, `infra`, `quality`): правка существующих
       строк, удаление и переименование разрешены только при наличии коммита
       `approved_tests.json` (для `R` проверяется исходный путь).
-    - Группа 5 (`internal`, `src/**/tests/`): правки/удаления свободны.
+    - Группа 5 (`internal`, `app/**/tests/`): правки/удаления свободны.
     - Во всех 5 группах (включая `quality/tests/`) действуют безусловные запреты
-      на `skip`/`xfail` и моки внутренних модулей (`src`/`sqlalchemy`/`flask`).
+      на `skip`/`xfail` и моки внутренних модулей (`app`/`sqlalchemy`/`flask`).
     """
     violations: list[str] = []
     markers: list[str] = []

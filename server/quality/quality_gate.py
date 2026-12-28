@@ -39,7 +39,7 @@ def check_strict_tools(python_bin: str) -> list[str]:
             "-m",
             "black",
             "--check",
-            "src",
+            "app",
             "tests",
             "start.py",
             "quality",

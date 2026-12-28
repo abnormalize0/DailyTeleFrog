@@ -14,18 +14,18 @@ from guard import find_guard_violations
 from quality_checks import Finding
 from werkzeug.wrappers import Response as WerkzeugResponse
 
-from src.api.schemas.articles import (
+from app.api.schemas.articles import (
     ArticleDataResponse,
     ArticleFullPayload,
     ArticlePreviewPayload,
     ArticlePreviewResponse,
     CommentTreeNodeResponse,
 )
-from src.api.schemas.comments import (
+from app.api.schemas.comments import (
     CommentDataResponse,
     CommentItemResponse,
 )
-from src.api.shared import cors
+from app.api.shared import cors
 
 
 def _whitelist_runtime_attributes(

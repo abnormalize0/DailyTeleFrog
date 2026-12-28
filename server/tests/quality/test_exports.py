@@ -1,6 +1,6 @@
 """
 Этот файл служит для проверки полноты и корректности явных `__all__`-экспортов
-в пакетах `src.db.scheme` и `src.api.routes`.
+в пакетах `app.db.scheme` и `app.api.routes`.
 """
 
 from pathlib import Path
@@ -8,12 +8,12 @@ from types import ModuleType
 
 import pytest
 
-from src.api import routes
-from src.db import scheme
+from app.api import routes
+from app.db import scheme
 
 
 def test_scheme_all_exports_complete_and_valid() -> None:
-    """Проверяет, что `src.db.scheme.__all__` содержит `Base` и все ORM-модели.
+    """Проверяет, что `app.db.scheme.__all__` содержит `Base` и все ORM-модели.
 
     Args:
         Нет.
@@ -37,7 +37,7 @@ def test_scheme_all_exports_complete_and_valid() -> None:
 
 
 def test_routes_all_exports_complete_and_valid() -> None:
-    """Проверяет, что `src.api.routes.__all__` перечисляет все подмодули маршрутов.
+    """Проверяет, что `app.api.routes.__all__` перечисляет все подмодули маршрутов.
 
     Args:
         Нет.

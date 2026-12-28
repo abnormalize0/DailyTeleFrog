@@ -7,7 +7,7 @@ markers = [
     "infra: Группа 3 — инфраструктура, окружение и производительность (защищена)",
     "perf: Подгруппа 3a — производительность SQL и сериализации (защищена)",
     "quality: Группа 4 — статические и контрактные проверки качества кода (защищена)",
-    "internal: Группа 5 — внутренние unit-тесты реализации в src/**/tests/",
+    "internal: Группа 5 — внутренние unit-тесты реализации в app/**/tests/",
 ]
 
 [tool.black]
@@ -46,15 +46,15 @@ max-complexity = 15
 # В тестах легитимны assert и тестовые пароли.
 "**/tests/*.py" = ["S101", "S105", "S106"]
 "tests/**/*.py" = ["S101", "S105", "S106"]
-"src/conftest.py" = ["S101", "S105", "S106"]
+"app/conftest.py" = ["S101", "S105", "S106"]
 "quality/*.py" = ["S603", "S607"]
 # scoped_env.py запускает docker run по абсолютному пути shutil.which("docker") без shell.
 "deployment/scoped_env.py" = ["S603"]
 # Тесты легитимно запускают дочерние процессы через sys.executable.
-"src/tests/test_request_status.py" = ["S603"]
+"app/tests/test_request_status.py" = ["S603"]
 "tests/conftest.py" = ["S603"]
 # Верхнеуровневая граница `@safe_api` намеренно перехватывает любые необработанные исключения.
-"src/api/decorators.py" = ["BLE001"]
+"app/api/decorators.py" = ["BLE001"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -74,21 +74,21 @@ module = ["flask_cors", "flask_cors.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]
-root_package = "src"
+root_package = "app"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Core config and request_status stay independent"
 type = "forbidden"
 source_modules = [
-    "src.config",
-    "src.request_status",
+    "app.config",
+    "app.request_status",
 ]
 forbidden_modules = [
-    "src.db",
-    "src.backend",
-    "src.api",
-    "src.log",
+    "app.db",
+    "app.backend",
+    "app.api",
+    "app.log",
     "flask",
     "werkzeug",
     "sqlalchemy",
@@ -98,12 +98,12 @@ forbidden_modules = [
 name = "Core log stays independent from db, backend, api, and flask"
 type = "forbidden"
 source_modules = [
-    "src.log",
+    "app.log",
 ]
 forbidden_modules = [
-    "src.db",
-    "src.backend",
-    "src.api",
+    "app.db",
+    "app.backend",
+    "app.api",
     "flask",
     "werkzeug",
     "sqlalchemy",
@@ -112,16 +112,16 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "DB scheme stays isolated from queries and upper layers"
 type = "forbidden"
-# Wildcard "src.db.*" автоматически покрывает все текущие и будущие модули и
-# подпакеты src.db; пересечение с самим src.db.scheme import-linter пропускает.
+# Wildcard "app.db.*" автоматически покрывает все текущие и будущие модули и
+# подпакеты app.db; пересечение с самим app.db.scheme import-linter пропускает.
 source_modules = [
-    "src.db.scheme",
+    "app.db.scheme",
 ]
 forbidden_modules = [
-    "src.db.*",
-    "src.backend",
-    "src.api",
-    "src.log",
+    "app.db.*",
+    "app.backend",
+    "app.api",
+    "app.log",
     "flask",
 ]
 
@@ -129,12 +129,12 @@ forbidden_modules = [
 name = "DB layer does not depend on backend, api, log, or flask"
 type = "forbidden"
 source_modules = [
-    "src.db",
+    "app.db",
 ]
 forbidden_modules = [
-    "src.backend",
-    "src.api",
-    "src.log",
+    "app.backend",
+    "app.api",
+    "app.log",
     "flask",
 ]
 
@@ -142,26 +142,26 @@ forbidden_modules = [
 name = "Backend layer does not depend on api, log, or flask"
 type = "forbidden"
 source_modules = [
-    "src.backend",
+    "app.backend",
 ]
 forbidden_modules = [
-    "src.api",
-    "src.log",
+    "app.api",
+    "app.log",
     "flask",
 ]
 
 [[tool.importlinter.contracts]]
 name = "API routes do not directly import DB scheme or SQLAlchemy"
 type = "forbidden"
-# Ручки легитимно обращаются к БД через src.backend, src.db.*, src.api.shared и
-# src.api.schemas, поэтому транзитивные импорты разрешены, а прямые ссылки на ORM
-# и SQLAlchemy из src.api.routes запрещены (см. ARCH_INVARIANTS.md).
+# Ручки легитимно обращаются к БД через app.backend, app.db.*, app.api.shared и
+# app.api.schemas, поэтому транзитивные импорты разрешены, а прямые ссылки на ORM
+# и SQLAlchemy из app.api.routes запрещены (см. ARCH_INVARIANTS.md).
 allow_indirect_imports = true
 source_modules = [
-    "src.api.routes",
+    "app.api.routes",
 ]
 forbidden_modules = [
-    "src.db.scheme",
+    "app.db.scheme",
     "sqlalchemy",
 ]
 
@@ -170,15 +170,15 @@ name = "API core helpers stay isolated from DB scheme and SQLAlchemy"
 type = "forbidden"
 # Вспомогательные модули HTTP/контрактного слоя не должны зависеть от ORM и
 # SQLAlchemy ни напрямую, ни транзитивно; исключения сохраняются за
-# src.api.shared, src.api.schemas и src.api.openapi.
+# app.api.shared, app.api.schemas и app.api.openapi.
 source_modules = [
-    "src.api.decorators",
-    "src.api.errors",
-    "src.api.registry",
-    "src.api.text_rules",
+    "app.api.decorators",
+    "app.api.errors",
+    "app.api.registry",
+    "app.api.text_rules",
 ]
 forbidden_modules = [
-    "src.db.scheme",
+    "app.db.scheme",
     "sqlalchemy",
 ]
 
@@ -204,9 +204,9 @@ ignore_names = [
 branch = true
 parallel = true
 patch = ["subprocess"]
-source = ["src"]
-include = ["src/*", "start.py"]
-omit = ["*/tests/*", "src/conftest.py"]
+source = ["app"]
+include = ["app/*", "start.py"]
+omit = ["*/tests/*", "app/conftest.py"]
 
 [tool.coverage.report]
 exclude_lines = [
@@ -219,7 +219,18 @@ exclude_lines = [
 ]
 
 [tool.mutmut]
-# mutmut 2.5.1 (v3 несовместим с top-level пакетом `src.*`).
-paths_to_mutate = "src/request_status.py,src/backend.py,src/db/auth.py,src/db/user.py,src/db/article.py,src/db/article_feed.py,src/db/comment.py,src/db/rows.py,src/api/text_rules.py,src/api/validation.py,src/api/schemas/"
-tests_dir = "src/"
-runner = "python3 -m pytest src -x -q"
+source_paths = [
+    "app/request_status.py",
+    "app/backend.py",
+    "app/db/auth.py",
+    "app/db/user.py",
+    "app/db/article.py",
+    "app/db/article_feed.py",
+    "app/db/comment.py",
+    "app/db/rows.py",
+    "app/api/text_rules.py",
+    "app/api/validation.py",
+    "app/api/schemas/",
+]
+pytest_add_cli_args_test_selection = ["app/"]
+also_copy = ["app/", "tests/", "openapi.json", "pyproject.toml"]

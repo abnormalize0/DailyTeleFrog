@@ -19,7 +19,7 @@ from guard_git import (
 )
 from quality_checks import SUPPRESSION_PATTERNS
 
-INTERNAL_PREFIXES = ("src", "sqlalchemy", "flask")
+INTERNAL_PREFIXES = ("app", "sqlalchemy", "flask")
 MOCK_CALL_NAMES = frozenset(
     {"patch", "Mock", "MagicMock", "AsyncMock", "create_autospec"}
 )
@@ -192,7 +192,7 @@ def _handle_import_from(
     mock_modules: set[str],
 ) -> None:
     """Обновляет множества алиасов для одного узла `ImportFrom`."""
-    if (node.level > 0 and rel_path.startswith("src/")) or (
+    if (node.level > 0 and rel_path.startswith("app/")) or (
         node.module and node.module.split(".")[0] in INTERNAL_PREFIXES
     ):
         internal.update(a.asname or a.name for a in node.names)
@@ -322,7 +322,7 @@ def check_mock_theater(
 
     В `quality/tests/` допускается `monkeypatch.setattr/delattr` только на
     модули самих скриптов Quality Gate (для изоляции `SERVER_ROOT` на `tmp_path`);
-    моки `src`/`sqlalchemy`/`flask` и немаркированные `patch`/`Mock` запрещены
+    моки `app`/`sqlalchemy`/`flask` и немаркированные `patch`/`Mock` запрещены
     во всех 5 группах тестов.
 
     Args:

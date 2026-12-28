@@ -14,9 +14,9 @@ from sqlalchemy import Engine, event, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from src.conftest import CommitRows
-from src.db import article, comment
-from src.tests.helpers import user_row
+from app.conftest import CommitRows
+from app.db import article, comment
+from app.tests.helpers import user_row
 
 
 def test_concurrent_article_like_and_dislike_mutually_exclusive(

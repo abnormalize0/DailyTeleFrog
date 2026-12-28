@@ -12,10 +12,10 @@ import json
 import pytest
 import requests
 
-from src.api import openapi
+from app.api import openapi
 from tests import helpers
 
-importlib.import_module("src.api.api")
+importlib.import_module("app.api.api")
 
 
 def _extract_fields(

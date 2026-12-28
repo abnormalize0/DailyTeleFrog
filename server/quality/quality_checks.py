@@ -74,7 +74,7 @@ def run_tool(args: list[str]) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     existing_pp = env.get("PYTHONPATH", "")
     root_str = str(SERVER_ROOT)
-    # Явно добавляем корень server/ в PYTHONPATH, чтобы инструменты находили src.
+    # Явно добавляем корень server/ в PYTHONPATH, чтобы инструменты находили app.
     env["PYTHONPATH"] = f"{root_str}:{existing_pp}" if existing_pp else root_str
     return subprocess.run(
         args,
@@ -110,7 +110,7 @@ def collect_ruff_findings(python_bin: str) -> list[Finding]:
             "ruff",
             "check",
             "--output-format=json",
-            "src",
+            "app",
             "tests",
             "start.py",
             "quality",
@@ -138,10 +138,10 @@ def collect_ruff_findings(python_bin: str) -> list[Finding]:
 
 
 def collect_mypy_findings(python_bin: str) -> list[Finding]:
-    """Запускает mypy в строгом режиме для `src`/`start.py`/`tests` и `quality/`.
+    """Запускает mypy в строгом режиме для `app`/`start.py`/`tests` и `quality/`.
 
     `quality/` проверяется отдельным вызовом, потому что `mypy_path = "quality"` в
-    `pyproject.toml` делает её корнем поиска модулей и совместный прогон с `src/`
+    `pyproject.toml` делает её корнем поиска модулей и совместный прогон с `app/`
     может приводить к конфликтам имён.
 
     Args:
@@ -152,7 +152,7 @@ def collect_mypy_findings(python_bin: str) -> list[Finding]:
     """
     findings: list[Finding] = []
     for targets in (
-        ["src", "start.py", "tests", *_deployment_targets()],
+        ["app", "start.py", "tests", *_deployment_targets()],
         ["quality"],
     ):
         proc = run_tool([python_bin, "-m", "mypy", *targets])
@@ -187,7 +187,7 @@ def collect_vulture_findings(python_bin: str) -> list[Finding]:
     """Запускает vulture для поиска потенциально мёртвого prod-кода.
 
     Передаёт в `vulture` явный список из `iter_source_files(include_tests=False)`,
-    чтобы вызовы из `src/**/tests/`, `quality/tests/` и `conftest.py` не «оживляли»
+    чтобы вызовы из `app/**/tests/`, `quality/tests/` и `conftest.py` не «оживляли»
     неиспользуемые функции. Фильтрация ведётся относительно `SERVER_ROOT`, поэтому
     проверка не зависит от имён родительских каталогов выше корня проекта.
 
@@ -224,7 +224,7 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
     """Возвращает список Python-файлов проекта (без `.venv` и кэшей).
 
     Args:
-        include_tests: включать ли тесты и conftest (`tests/`, `src/**/tests/`,
+        include_tests: включать ли тесты и conftest (`tests/`, `app/**/tests/`,
             `quality/tests/`).
 
     Returns:
@@ -237,7 +237,7 @@ def iter_source_files(include_tests: bool = True) -> list[Path]:
     scoped_env_path = SERVER_ROOT / "deployment" / "scoped_env.py"
     if scoped_env_path.is_file():
         files.append(scoped_env_path)
-    roots = [SERVER_ROOT / "src", SERVER_ROOT / "quality"]
+    roots = [SERVER_ROOT / "app", SERVER_ROOT / "quality"]
     if include_tests:
         roots.append(SERVER_ROOT / "tests")
     for root in roots:
@@ -305,7 +305,7 @@ def collect_missing_route_tests() -> list[str]:
     Returns:
         Список описаний маршрутов без парного e2e-теста.
     """
-    routes_dir = SERVER_ROOT / "src" / "api" / "routes"
+    routes_dir = SERVER_ROOT / "app" / "api" / "routes"
     e2e_dir = SERVER_ROOT / "tests" / "spec" / "routes"
     if not routes_dir.is_dir():
         return []

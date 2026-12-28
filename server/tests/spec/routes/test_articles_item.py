@@ -10,7 +10,7 @@ import requests
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from src.db import scheme
+from app.db import scheme
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,

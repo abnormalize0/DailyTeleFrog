@@ -55,7 +55,7 @@ def _collect_c901_functions(python_bin: str) -> list[str]:
             "--select",
             "C901",
             "--output-format=json",
-            "src",
+            "app",
             "tests",
             "start.py",
             "quality",
@@ -213,11 +213,11 @@ def _normalize_func_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def _collect_duplicate_candidates() -> list[str]:
-    """Ищет функции-дубликаты в `src/` (без тестов, >= 5 операторов в теле)."""
+    """Ищет функции-дубликаты в `app/` (без тестов, >= 5 операторов в теле)."""
     groups: dict[str, list[str]] = defaultdict(list)
     for path in iter_source_files(include_tests=False):
         rel = normalize_path(str(path))
-        if not rel.startswith("src/"):
+        if not rel.startswith("app/"):
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -238,19 +238,19 @@ def _collect_duplicate_candidates() -> list[str]:
 
 
 def _collect_grep_inventory() -> list[str]:
-    """Собирает grep-инвентарь по блокировкам, транзакциям и except в `src/`."""
+    """Собирает grep-инвентарь по блокировкам, транзакциям и except в `app/`."""
     patterns: tuple[tuple[str, re.Pattern[str], str], ...] = (
-        ("FOR UPDATE", re.compile(r"FOR\s+UPDATE|with_for_update\(", re.I), "src/"),
-        ("FOR SHARE", re.compile(r"FOR\s+SHARE|read=True", re.I), "src/"),
-        ("commit(", re.compile(r"\.commit\("), "src/"),
-        ("rollback(", re.compile(r"\.rollback\("), "src/"),
-        ("session в routes", re.compile(r"\bsession\b"), "src/api/routes/"),
-        ("except ", re.compile(r"^\s*except\b"), "src/"),
+        ("FOR UPDATE", re.compile(r"FOR\s+UPDATE|with_for_update\(", re.I), "app/"),
+        ("FOR SHARE", re.compile(r"FOR\s+SHARE|read=True", re.I), "app/"),
+        ("commit(", re.compile(r"\.commit\("), "app/"),
+        ("rollback(", re.compile(r"\.rollback\("), "app/"),
+        ("session в routes", re.compile(r"\bsession\b"), "app/api/routes/"),
+        ("except ", re.compile(r"^\s*except\b"), "app/"),
     )
     hits: dict[str, list[str]] = {label: [] for label, _, _ in patterns}
     for path in iter_source_files(include_tests=False):
         rel = normalize_path(str(path))
-        if not rel.startswith("src/"):
+        if not rel.startswith("app/"):
             continue
         lines = path.read_text(encoding="utf-8").splitlines()
         for label, pat, scope_prefix in patterns:
@@ -305,7 +305,7 @@ def build_audit_snapshot(python_bin: str) -> str:
             + _collect_import_linter_lines(python_bin),
         ),
         ("3. Лишние/неиспользуемые пакеты", _collect_unused_requirements()),
-        ("4. Кандидаты на дублирование AST в src/", _collect_duplicate_candidates()),
+        ("4. Кандидаты на дублирование AST в app/", _collect_duplicate_candidates()),
         (
             "5. Grep-инвентарь (блокировки, транзакции, except)",
             _collect_grep_inventory(),

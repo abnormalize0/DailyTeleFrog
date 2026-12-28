@@ -14,7 +14,7 @@ import json
 
 import requests
 
-from src.api.schemas.base import AUTH_FIELD_MAX_LENGTH
+from app.api.schemas.base import AUTH_FIELD_MAX_LENGTH
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,

@@ -1,5 +1,5 @@
 """
-Unit-тесты идемпотентной инициализации схемы БД (`src/db/init_db.py`).
+Unit-тесты идемпотентной инициализации схемы БД (`app/db/init_db.py`).
 """
 
 import os
@@ -8,10 +8,10 @@ import pytest
 from sqlalchemy import Engine, event, inspect, select
 from sqlalchemy.orm import Session
 
-from src.conftest import CommitRows
-from src.db import init_db, scheme
-from src.tests.db_guard import assert_safe_test_engine, reset_test_schema
-from src.tests.helpers import user_row
+from app.conftest import CommitRows
+from app.db import init_db, scheme
+from app.tests.db_guard import assert_safe_test_engine, reset_test_schema
+from app.tests.helpers import user_row
 
 
 def test_resolve_db_url_rejects_unknown_mode() -> None:

@@ -32,7 +32,7 @@ pip install -r deployment/requirements.txt
 - `CORS_ORIGINS` — список разрешённых origin для CORS через запятую (например, `http://localhost:5173`). Если переменная не задана или пуста, CORS закрыт для всех внешних origin (fail-closed); при локальной разработке и деплое нужно явно прописать origin фронтенда в `.env`.
 - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_TEST_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` — параметры MySQL для Docker-контейнеров `mysql:1.0` (`db` использует `MYSQL_DATABASE` и `MYSQL_ROOT_PASSWORD`; `db-test` использует `MYSQL_TEST_DATABASE` и случайный root-пароль).
 
-При локальном запуске вне Docker на `127.0.0.1` держите рабочую и тестовую схемы раздельными (`dailytelefrog` и `dailytelefrog_test`, предварительно создав обе схемы в локальном MySQL и выдав пользователю права на тестовую схему). Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте рабочие таблицы идемпотентной командой `python3 -m src.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы только в проверенной тестовой схеме).
+При локальном запуске вне Docker на `127.0.0.1` держите рабочую и тестовую схемы раздельными (`dailytelefrog` и `dailytelefrog_test`, предварительно создав обе схемы в локальном MySQL и выдав пользователю права на тестовую схему). Схема базы данных не создаётся через `start.py` — перед первым запуском инициализируйте рабочие таблицы идемпотентной командой `python3 -m app.db.init_db` (или `make init-db` / `make run` в Docker; тестовый набор пересоздаёт таблицы только в проверенной тестовой схеме).
 
 ## Запуск сервера
 
@@ -40,7 +40,7 @@ pip install -r deployment/requirements.txt
 
 ```bash
 # Продакшн-запуск через WSGI-сервер Gunicorn (без --preload)
-gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "src.api.wsgi:create_app()"
+gunicorn --workers 4 --bind 0.0.0.0:5000 --access-logfile - --error-logfile - --timeout 30 "app.api.wsgi:create_app()"
 
 # Локальная отладка через dev-сервер Flask (слушает 127.0.0.1:5000)
 python3 start.py                               # продакшн-режим (MVP_DB_URL_PRODUCTION)
@@ -66,7 +66,7 @@ make restart-server # пересобрать prod-образ и перезапу
 
 ## Тестирование
 
-Запуск обоих слоёв тестов (unit-тесты `src/` и e2e-тесты `tests/`) в Docker. Перед первым запуском должен быть собран базовый образ `make build-os`:
+Запуск обоих слоёв тестов (unit-тесты `app/` и e2e-тесты `tests/`) в Docker. Перед первым запуском должен быть собран базовый образ `make build-os`:
 
 ```bash
 make test       # unit- и e2e-тесты; логи сервера копируются в test_logs/ даже при падении (при сбое копирования прежние логи сохраняются, а команда завершается с ошибкой)
@@ -89,7 +89,7 @@ make verify                # запустить полный Quality Gate (guard
 
 API-методы используют подход Contract-First на базе Pydantic v2 ([decisions/0025-native-pydantic-and-drop-options-schema.md](decisions/0025-native-pydantic-and-drop-options-schema.md)):
 
-- Типизированные схемы запросов и ответов описаны в `src/api/schemas/`, контракты маршрутов — в `src/api/registry.py`.
+- Типизированные схемы запросов и ответов описаны в `app/api/schemas/`, контракты маршрутов — в `app/api/registry.py`.
 - Машиночитаемая спецификация OpenAPI 3.1.0 хранится в `openapi.json` и отдаётся по `GET /openapi.json`.
 - После изменения контрактов входов, выходов или маршрутов спецификацию нужно перегенерировать:
 

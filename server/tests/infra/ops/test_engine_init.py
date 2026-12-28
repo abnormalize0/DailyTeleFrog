@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import Engine, event, text
 from sqlalchemy.exc import ArgumentError
 
-from src.api import shared
-from src.api.tests.engine_isolation import isolated_shared_engine
-from src.conftest import CommitRows
+from app.api import shared
+from app.api.tests.engine_isolation import isolated_shared_engine
+from app.conftest import CommitRows
 
 
 @pytest.fixture
@@ -230,7 +230,7 @@ def test_health_and_serialization_preserve_shared_engine_in_both_orders(
     глобальный `shared._engine` (ни при исходном `None`, ни при уже
     инициализированном Engine) и проходят в любом порядке запуска.
     """
-    from src.api.tests import test_api_health
+    from app.api.tests import test_api_health
     from tests.infra.perf import test_article_serialization
 
     if not initial_exists:

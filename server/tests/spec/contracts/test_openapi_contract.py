@@ -2,9 +2,9 @@ import importlib
 import json
 from pathlib import Path
 
-from src.api import shared
+from app.api import shared
 
-importlib.import_module("src.api.api")
+importlib.import_module("app.api.api")
 
 SERVER_ROOT = Path(__file__).resolve().parents[3]
 OPENAPI_PATH = SERVER_ROOT / "openapi.json"
@@ -36,7 +36,7 @@ def _resolve_json_pointer(doc: dict[str, object], pointer: str) -> object:
 
 
 def test_openapi_spec_matches_committed_file() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     assert OPENAPI_PATH.is_file(), f"Не найден файл спецификации: {OPENAPI_PATH}"
     expected = openapi.render_openapi_json()
@@ -45,7 +45,7 @@ def test_openapi_spec_matches_committed_file() -> None:
 
 
 def test_openapi_serialization_is_deterministic() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     first = openapi.render_openapi_json()
     second = openapi.render_openapi_json()
@@ -59,7 +59,7 @@ def test_openapi_serialization_is_deterministic() -> None:
 
 
 def test_openapi_all_refs_are_valid() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     spec = openapi.build_openapi_spec()
     refs = _collect_refs(spec)
@@ -69,7 +69,7 @@ def test_openapi_all_refs_are_valid() -> None:
 
 
 def test_openapi_documents_rfc9457_errors() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     spec = openapi.build_openapi_spec()
     components = spec["components"]
@@ -121,7 +121,7 @@ def test_openapi_documents_rfc9457_errors() -> None:
 
 
 def test_response_models_preserve_nullable_fields() -> None:
-    from src.api import schemas
+    from app.api import schemas
 
     author_data = {
         "avatar": None,
@@ -144,7 +144,7 @@ def test_response_models_preserve_nullable_fields() -> None:
 
 
 def test_strict_json_vs_query_parsing_and_error_mapping() -> None:
-    from src.api import schemas, validation
+    from app.api import schemas, validation
 
     with shared.app.test_request_context(
         "/articles",
@@ -232,7 +232,7 @@ def _find_missing_schema_refs(source_text: str) -> list[str]:
     import ast
     import re
 
-    from src.api import schemas
+    from app.api import schemas
 
     public_exports = set(schemas.__all__)
     tree = ast.parse(source_text)
@@ -256,11 +256,11 @@ def test_route_docstring_schema_refs_exist() -> None:
     import ast
     import re
 
-    routes_dir = SERVER_ROOT / "src" / "api" / "routes"
+    routes_dir = SERVER_ROOT / "app" / "api" / "routes"
     route_files = sorted(
         path for path in routes_dir.glob("*.py") if path.name != "__init__.py"
     )
-    assert route_files, "Не найдены файлы роутов в src/api/routes/"
+    assert route_files, "Не найдены файлы роутов в app/api/routes/"
 
     schema_ref_re = re.compile(r"\bschemas\.([A-Za-z_][A-Za-z0-9_]*)\b")
     total_refs = 0
@@ -304,8 +304,8 @@ def _is_annotation_nullable(annotation: object) -> bool:
 
 
 def test_user_response_schemas_match_db_nullable() -> None:
-    from src.api import openapi, schemas
-    from src.db import scheme
+    from app.api import openapi, schemas
+    from app.db import scheme
 
     spec = openapi.build_openapi_spec()
     components = spec["components"]
@@ -431,7 +431,7 @@ def _find_exclude_none_calls(source_text: str) -> list[int]:
 
 
 def test_routes_do_not_use_exclude_none() -> None:
-    api_dir = SERVER_ROOT / "src" / "api"
+    api_dir = SERVER_ROOT / "app" / "api"
     for py_path in sorted(api_dir.rglob("*.py")):
         if "tests" in py_path.parts:
             continue
@@ -448,9 +448,9 @@ def test_routes_do_not_use_exclude_none() -> None:
 
 
 def test_openapi_error_titles_are_sorted_deterministically() -> None:
-    from src.api import openapi
-    from src.api.registry import RouteContract
-    from src.request_status import ErrorType
+    from app.api import openapi
+    from app.api.registry import RouteContract
+    from app.request_status import ErrorType
 
     expected_title = "Invalid credentials, Missing or invalid token"
     assert (
@@ -492,7 +492,7 @@ def test_openapi_error_titles_are_sorted_deterministically() -> None:
 
 
 def test_rewrite_defs_refs_normalizes_nested_defs() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     raw_response_schema: dict[str, object] = {
         "type": "object",
@@ -579,7 +579,7 @@ def test_rewrite_defs_refs_normalizes_nested_defs() -> None:
 
 
 def test_all_api_response_models_are_exported_and_normalized() -> None:
-    from src.api import openapi, schemas
+    from app.api import openapi, schemas
 
     spec = openapi.build_openapi_spec()
     components = spec["components"]
@@ -614,7 +614,7 @@ def test_all_api_response_models_are_exported_and_normalized() -> None:
 
 
 def test_openapi_url_map_matches_registry() -> None:
-    from src.api import registry
+    from app.api import registry
 
     contracts = registry.get_contracts()
     registry_keys = {(contract.path, contract.method.lower()) for contract in contracts}
@@ -642,7 +642,7 @@ def test_openapi_url_map_matches_registry() -> None:
 def test_register_contract_rejects_duplicate_operation_id() -> None:
     import pytest
 
-    from src.api import registry
+    from app.api import registry
 
     contracts = registry.get_contracts()
     operation_ids = [contract.operation_id for contract in contracts]
@@ -675,7 +675,7 @@ def test_register_contract_rejects_duplicate_operation_id() -> None:
 
 
 def test_openapi_has_no_unused_component_schemas() -> None:
-    from src.api import openapi
+    from app.api import openapi
 
     spec = openapi.build_openapi_spec()
     components = spec["components"]
@@ -708,8 +708,8 @@ def test_openapi_has_no_unused_component_schemas() -> None:
 
 
 def test_all_response_schemas_match_db_nullable() -> None:
-    from src.api import openapi
-    from src.db import scheme
+    from app.api import openapi
+    from app.db import scheme
 
     spec = openapi.build_openapi_spec()
     components = spec["components"]
@@ -937,8 +937,8 @@ def _matches_json_schema(
 
 def test_auth_login_openapi_schema_matches_validator() -> None:
     """Схема `POST /auth/login` в OpenAPI совпадает с `AuthLoginPostRequest`."""
-    from src.api import openapi, schemas, validation
-    from src.api.schemas.base import AUTH_FIELD_MAX_LENGTH
+    from app.api import openapi, schemas, validation
+    from app.api.schemas.base import AUTH_FIELD_MAX_LENGTH
 
     spec = openapi.build_openapi_spec()
     client = shared.app.test_client()
@@ -1019,7 +1019,7 @@ def test_auth_login_openapi_schema_matches_validator() -> None:
 
 def test_openapi_documents_413_for_operations_with_request_body() -> None:
     """Проверяет, что каждая операция с requestBody документирует 413 ProblemDetails."""
-    from src.api import openapi
+    from app.api import openapi
 
     spec = openapi.build_openapi_spec()
     paths = spec["paths"]

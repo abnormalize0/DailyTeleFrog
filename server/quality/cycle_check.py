@@ -1,5 +1,5 @@
 """
-Статический поиск циклических импортов между модулями внутри `src/` (без тестов).
+Статический поиск циклических импортов между модулями внутри `app/` (без тестов).
 """
 
 from __future__ import annotations
@@ -10,14 +10,14 @@ from pathlib import Path
 from quality_checks import SERVER_ROOT
 
 
-def _resolve_src_module(path: Path) -> str:
+def _resolve_app_module(path: Path) -> str:
     """Преобразует путь файла внутри `SERVER_ROOT` в пунктирное имя модуля.
 
     Args:
-        path: путь к `.py` файлу внутри `src/`.
+        path: путь к `.py` файлу внутри `app/`.
 
     Returns:
-        Имя модуля, например `src.api.shared`.
+        Имя модуля, например `app.api.shared`.
     """
     rel = path.relative_to(SERVER_ROOT).with_suffix("")
     parts = list(rel.parts)
@@ -53,17 +53,17 @@ def _resolve_relative_import(
 
 
 def _extract_module_imports(path: Path, known_modules: set[str]) -> set[str]:
-    """Извлекает внутренние зависимости `src.*` из AST одного файла.
+    """Извлекает внутренние зависимости `app.*` из AST одного файла.
 
     Args:
         path: путь к `.py` файлу.
-        known_modules: множество всех известных модулей `src.*`.
+        known_modules: множество всех известных модулей `app.*`.
 
     Returns:
         Множество импортируемых внутренних модулей.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    current_mod = _resolve_src_module(path)
+    current_mod = _resolve_app_module(path)
     is_pkg = path.name == "__init__.py"
     deps: set[str] = set()
     for node in ast.walk(tree):
@@ -118,7 +118,7 @@ def _dfs_cycles(
 
 
 def find_import_cycles() -> list[list[str]]:
-    """Ищет циклические импорты между модулями внутри `src/` (без тестов).
+    """Ищет циклические импорты между модулями внутри `app/` (без тестов).
 
     Args:
         Нет.
@@ -126,14 +126,14 @@ def find_import_cycles() -> list[list[str]]:
     Returns:
         Список найденных циклов (каждый цикл — список имён модулей).
     """
-    src_files = [
+    app_files = [
         p
-        for p in (SERVER_ROOT / "src").rglob("*.py")
+        for p in (SERVER_ROOT / "app").rglob("*.py")
         if "__pycache__" not in p.relative_to(SERVER_ROOT).parts
         and "tests" not in p.relative_to(SERVER_ROOT).parts
         and p.name != "conftest.py"
     ]
-    mod_to_path = {_resolve_src_module(p): p for p in src_files}
+    mod_to_path = {_resolve_app_module(p): p for p in app_files}
     known = set(mod_to_path)
     graph = {
         mod: sorted(_extract_module_imports(p, known)) for mod, p in mod_to_path.items()

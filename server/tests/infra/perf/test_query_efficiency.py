@@ -13,11 +13,11 @@ from contextlib import contextmanager
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
 
-from src import backend
-from src.conftest import CommitRows
-from src.db import article, comment, user
-from src.request_status import ErrorType
-from src.tests.helpers import assert_error_status, user_row
+from app import backend
+from app.conftest import CommitRows
+from app.db import article, comment, user
+from app.request_status import ErrorType
+from app.tests.helpers import assert_error_status, user_row
 
 
 @contextmanager

@@ -1,5 +1,5 @@
 """
-Этот файл служит для хранения unit-тестов WSGI-точки входа (`src/api/wsgi.py`):
+Этот файл служит для хранения unit-тестов WSGI-точки входа (`app/api/wsgi.py`):
 настройки `db_url`, CORS, потокового логгера, регистрации маршрутов и обработки
 ошибок конфигурации (см. decisions/0023-gunicorn-wsgi-server.md).
 """
@@ -13,9 +13,9 @@ from types import ModuleType
 import pytest
 from sqlalchemy import Engine, text
 
-from src import config
-from src.api import shared, wsgi
-from src.api.tests.engine_isolation import isolated_shared_engine
+from app import config
+from app.api import shared, wsgi
+from app.api.tests.engine_isolation import isolated_shared_engine
 
 
 def _current_engine() -> Engine | None:

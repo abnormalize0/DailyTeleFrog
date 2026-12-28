@@ -58,7 +58,7 @@ endef
 
 .PHONY: init-db
 init-db: ## Идемпотентно создать таблицы БД с нуля (без pytest).
-	$(SCOPED_DOCKER_RUN) --role init-db -- --rm --network=$(RUN_NETWORK) $(SERVER_IMAGE) python3 -m src.db.init_db
+	$(SCOPED_DOCKER_RUN) --role init-db -- --rm --network=$(RUN_NETWORK) $(SERVER_IMAGE) python3 -m app.db.init_db
 
 .PHONY: run
 run: ## Поднять с нуля (или перезапустить) БД с volume, проинициализировать схему и запустить сервер.
@@ -135,14 +135,14 @@ test-env: ## Поднять чистые контейнеры с MySQL и код
 	exit 1
 
 .PHONY: test-unit
-test-unit: test-env ## Запуск внутренних тестов группы 5 (src/, без сервера, но с MySQL).
-	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v
+test-unit: test-env ## Запуск внутренних тестов группы 5 (app/, без сервера, но с MySQL).
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest app -v
 
 .PHONY: test-category
 test-category: ## Запуск тестов одной категории в запущенном server-test (make test-category CATEGORY=spec|security|infra|perf|quality|internal).
 	@if [ -z "$(CATEGORY)" ]; then echo "Error: укажите CATEGORY=spec|security|infra|perf|quality|internal" >&2; exit 1; fi
 	@if [ "$(CATEGORY)" = "internal" ]; then \
-		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -m internal -v; \
+		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest app -m internal -v; \
 	else \
 		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -m "$(CATEGORY)" -v; \
 	fi
@@ -152,7 +152,7 @@ test-cov: test-env ## Запуск всех тестов в Docker с замер
 	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
 	docker cp ./quality $(TEST_SERVER_CONTAINER):/app/quality
 	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'rm -f /app/.coverage /app/.coverage.* /app/coverage.json'
-	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage run -m pytest src -v; unit_code=$$?; \
+	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage run -m pytest app -v; unit_code=$$?; \
 	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage run -m pytest tests -v; e2e_code=$$?; \
 	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage combine; combine_code=$$?; \
 	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage json -o /app/coverage.json; json_code=$$?; \
@@ -160,24 +160,24 @@ test-cov: test-env ## Запуск всех тестов в Docker с замер
 	exit $$(( unit_code || e2e_code || combine_code || json_code || cov_code ))
 
 .PHONY: mutate
-mutate: ## Мутационное тестирование в запущенном server-test (make mutate [TARGET=src/request_status.py] [RUNNER="python3 -m pytest src/tests/test_request_status.py -x -q"]).
+mutate: ## Мутационное тестирование (mutmut 3.10) в запущенном server-test (make mutate [TARGET="app.request_status.*"]).
 	@if [ "$$(docker inspect -f '{{.State.Running}}' $(TEST_SERVER_CONTAINER) 2>/dev/null)" != "true" ]; then \
 		echo "Error: контейнер $(TEST_SERVER_CONTAINER) не запущен — выполните сначала make test-env" >&2; \
 		exit 1; \
 	fi
 	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
-	docker exec -w /app $(TEST_SERVER_CONTAINER) mutmut run --simple-output $(if $(TARGET),--paths-to-mutate="$(TARGET)",) $(if $(RUNNER),--runner="$(RUNNER)",) || true
-	docker exec -w /app $(TEST_SERVER_CONTAINER) mutmut results
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m mutmut run $(if $(TARGET),"$(TARGET)",)
+	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'python3 -m mutmut results | grep -v ": not checked" || true'
 
 .PHONY: test
-test: test-env ## Запуск всех 5 категорий тестов (src + tests) в Docker.
+test: test-env ## Запуск всех 5 категорий тестов (app + tests) в Docker.
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная
 	# команда в рецепте остановила бы make на первой ошибке, поэтому коды
 	# завершения запоминаются и возвращаются последним шагом.
 	# Копирование идёт через временный staging-каталог рядом с $(TEST_LOGS_DIR),
 	# чтобы при сбое docker exec/cp предыдущий комплект логов оставался целым,
 	# а сам сбой отражался в итоговом коде завершения.
-	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest src -v; unit_code=$$?; \
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest app -v; unit_code=$$?; \
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -v; e2e_code=$$?; \
 	copy_code=0; \
 	logs_dir="$$(printf %s "$(TEST_LOGS_DIR)" | sed 's:/*$$::')"; \
@@ -230,7 +230,7 @@ verify: ## Запустить детерминированный Quality Gate (g
 
 .PHONY: openapi
 openapi: ## Сгенерировать server/openapi.json из актуальных Pydantic-схем и реестра контрактов.
-	@if [ -x .venv/bin/python ]; then PYTHONPATH=. .venv/bin/python -m src.api.openapi --write openapi.json; else PYTHONPATH=. python3 -m src.api.openapi --write openapi.json; fi
+	@if [ -x .venv/bin/python ]; then PYTHONPATH=. .venv/bin/python -m app.api.openapi --write openapi.json; else PYTHONPATH=. python3 -m app.api.openapi --write openapi.json; fi
 
 .PHONY: audit-prep
 audit-prep: ## Собрать компактную сводку quality/.cache/audit_snapshot.md для архитектурного аудита.

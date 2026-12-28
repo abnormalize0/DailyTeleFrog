@@ -56,7 +56,7 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py fingerprint --mode diff_revie
 - `Model: "pro"`;
 - `Role: "Pragmatic Diff Reviewer"`.
 
-**Изоляция входа:** передавай **только** (а) исходную постановку задачи (`proposal.md`, утверждённые `spec.md`/`design.md` при наличии, инварианты, AC/`REQ-ID`, проверочные сценарии и согласованные уточнения пользователя), (б) `target_fingerprint`, полный `git status --short`, сырой diff с исключениями и список новых неотслеживаемых файлов (из `git ls-files --full-name --others`), (в) пути к `server/ARCH_INVARIANTS.md`, `server/decisions/0019-accepted-risks-and-open-backlog.md` и `server/src/db/scheme/base.py`. Запрещено передавать рассуждения/саммари исполнителя или подсказки по ADR.
+**Изоляция входа:** передавай **только** (а) исходную постановку задачи (`proposal.md`, утверждённые `spec.md`/`design.md` при наличии, инварианты, AC/`REQ-ID`, проверочные сценарии и согласованные уточнения пользователя), (б) `target_fingerprint`, полный `git status --short`, сырой diff с исключениями и список новых неотслеживаемых файлов (из `git ls-files --full-name --others`), (в) пути к `server/ARCH_INVARIANTS.md`, `server/decisions/0019-accepted-risks-and-open-backlog.md` и `server/app/db/scheme/base.py`. Запрещено передавать рассуждения/саммари исполнителя или подсказки по ADR.
 
 ### Шаблон промпта для субагента-ревьюера
 
@@ -82,7 +82,7 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py fingerprint --mode diff_revie
 Базовые правила (прочитай перед вердиктом):
 - server/ARCH_INVARIANTS.md
 - server/decisions/0019-accepted-risks-and-open-backlog.md
-- server/src/db/scheme/base.py
+- server/app/db/scheme/base.py
 
 Проверка полноты постановки:
 - Независимо сопоставь каждый обязательный AC / REQ-ID с реализацией и доказательством (тестом, командой, проверяемым фактом). Не считай общий прогон доказательством всех AC.
@@ -119,7 +119,7 @@ PYTHONPATH=.:quality python3 quality/spec_guard.py fingerprint --mode diff_revie
   "findings": [
     {
       "severity": "MINOR",
-      "location": "src/example.py:42",
+      "location": "app/example.py:42",
       "summary": "Короткая суть проблемы в одном предложении"
     }
   ]
@@ -147,7 +147,7 @@ make check-review FILE=/tmp/diff_review_<slug>.json CHANGE=<slug>
 2. **Лимит прогонов ревьюера:**
    - **При `APPROVE` (и `exit 0` у `make check-review`):** **строго 1 прогон** — повторный запуск субагента-ревьюера запрещён. Мелкие `MINOR` в уже затронутых файлах исправь при желании (затем перепрогони `black`, `make verify`, `make test`; повторный запуск ревьюера и отдельный Red-цикл TDD не нужны). Не создавай автоматически папки в `changes/` и не правь `changes/ROADMAP.md` на `MINOR`.
    - **При `REJECT` (`BLOCKER`/`MAJOR` либо `FAIL`/`INSUFFICIENT_EVIDENCE` в `acceptance`):**
-     - исправь подтверждённые проблемы (для дефектов бизнес-логики — через тест Red-фазы TDD, затем правка `src/`), заверши все правки в `server/` (включая `tasks.md`), заново прогони `black`, `make verify` и полный `make test`;
+     - исправь подтверждённые проблемы (для дефектов бизнес-логики — через тест Red-фазы TDD, затем правка `app/`), заверши все правки в `server/` (включая `tasks.md`), заново прогони `black`, `make verify` и полный `make test`;
      - сними новый `target_fingerprint` и выполни **максимум 1 перепроверку исправлений** новым read-only `Pragmatic Diff Reviewer` + `make check-review` (итого **≤ 2 прогона** за задачу);
      - если на 2-м прогоне снова получен `REJECT` (или отказ `make check-review`), либо какой-то `BLOCKER` требует решения пользователя / пересмотра утверждённой спеки — **остановись и эскалируй пользователю**.
 

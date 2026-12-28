@@ -1,5 +1,5 @@
 """
-Unit-тесты схемы БД (`src/db/scheme/`): наличие составных индексов в MySQL,
+Unit-тесты схемы БД (`app/db/scheme/`): наличие составных индексов в MySQL,
 их использование в планах ключевых запросов (`EXPLAIN`) и поведение
 `server_default=false()` / `NOT NULL` на колонках `is_deleted`.
 """
@@ -14,12 +14,12 @@ from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from src.db import article as db_article
-from src.db import article_feed as db_article_feed
-from src.db import comment as db_comment
-from src.db import scheme
-from src.db import user as db_user
-from src.db.scheme.base import ReactionType
+from app.db import article as db_article
+from app.db import article_feed as db_article_feed
+from app.db import comment as db_comment
+from app.db import scheme
+from app.db import user as db_user
+from app.db.scheme.base import ReactionType
 
 _SqlParams = Sequence[object] | Mapping[str, object] | None
 
@@ -537,7 +537,7 @@ def test_paired_string_column_lengths_match_shared_constants(
     from sqlalchemy import String
     from sqlalchemy.exc import DataError
 
-    from src.db.scheme.base import (
+    from app.db.scheme.base import (
         NICKNAME_MAX_LENGTH,
         TAG_NAME_MAX_LENGTH,
         RelationType,

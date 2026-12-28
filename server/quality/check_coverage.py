@@ -5,7 +5,7 @@
 - Tier 1 (критическое ядро): >= 95.0% по группе и >= 90.0% на каждый файл.
 - Tier 2 (HTTP-граница и валидация): >= 85.0% по группе.
 - Tier 3 (инфраструктура и точки входа): >= 70.0% по группе.
-- Общий порог по `src/` (без тестов): >= 90.0%.
+- Общий порог по `app/` (без тестов): >= 90.0%.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ class TierSpec:
     patterns: tuple[str, ...]
 
 
-OVERALL_SRC_MIN_PCT = 90.0
+OVERALL_APP_MIN_PCT = 90.0
 
 TIERS: tuple[TierSpec, ...] = (
     TierSpec(
@@ -35,16 +35,16 @@ TIERS: tuple[TierSpec, ...] = (
         min_group_pct=95.0,
         min_file_pct=90.0,
         patterns=(
-            "src/backend.py",
-            "src/request_status.py",
-            "src/db/auth.py",
-            "src/db/user.py",
-            "src/db/article.py",
-            "src/db/article_feed.py",
-            "src/db/comment.py",
-            "src/db/rows.py",
-            "src/db/scheme/*.py",
-            "src/api/schemas/*.py",
+            "app/backend.py",
+            "app/request_status.py",
+            "app/db/auth.py",
+            "app/db/user.py",
+            "app/db/article.py",
+            "app/db/article_feed.py",
+            "app/db/comment.py",
+            "app/db/rows.py",
+            "app/db/scheme/*.py",
+            "app/api/schemas/*.py",
         ),
     ),
     TierSpec(
@@ -52,14 +52,14 @@ TIERS: tuple[TierSpec, ...] = (
         min_group_pct=85.0,
         min_file_pct=None,
         patterns=(
-            "src/api/api.py",
-            "src/api/decorators.py",
-            "src/api/errors.py",
-            "src/api/registry.py",
-            "src/api/shared.py",
-            "src/api/text_rules.py",
-            "src/api/validation.py",
-            "src/api/routes/*.py",
+            "app/api/api.py",
+            "app/api/decorators.py",
+            "app/api/errors.py",
+            "app/api/registry.py",
+            "app/api/shared.py",
+            "app/api/text_rules.py",
+            "app/api/validation.py",
+            "app/api/routes/*.py",
         ),
     ),
     TierSpec(
@@ -67,12 +67,12 @@ TIERS: tuple[TierSpec, ...] = (
         min_group_pct=70.0,
         min_file_pct=None,
         patterns=(
-            "src/api/openapi.py",
-            "src/api/wsgi.py",
-            "src/db/health.py",
-            "src/db/init_db.py",
-            "src/config.py",
-            "src/log.py",
+            "app/api/openapi.py",
+            "app/api/wsgi.py",
+            "app/db/health.py",
+            "app/db/init_db.py",
+            "app/config.py",
+            "app/log.py",
             "start.py",
         ),
     ),
@@ -96,12 +96,12 @@ class FileCoverage:
 
 
 def _normalize_cov_path(raw_path: str) -> str:
-    """Нормализует путь файла из `coverage.json` к виду `src/...` или `start.py`."""
+    """Нормализует путь файла из `coverage.json` к виду `app/...` или `start.py`."""
     posix = raw_path.replace("\\", "/")
-    if "/src/" in posix:
-        return "src/" + posix.split("/src/", 1)[1]
-    if posix.endswith("/start.py"):
+    if posix.endswith("/start.py") or posix == "start.py":
         return "start.py"
+    if "/app/" in posix:
+        return "app/" + posix.rsplit("/app/", 1)[1]
     return posix.removeprefix("./")
 
 
@@ -187,19 +187,19 @@ def evaluate_coverage(raw_json: object) -> tuple[list[str], list[str]]:
                         f"({item.covered}/{item.total})"
                     )
 
-    src_items = [i for i in files if i.path.startswith("src/")]
-    src_cov = sum(i.covered for i in src_items)
-    src_tot = sum(i.total for i in src_items)
-    src_pct = 100.0 if src_tot == 0 else (src_cov / src_tot) * 100.0
-    overall_status = "OK" if src_pct >= OVERALL_SRC_MIN_PCT else "FAIL"
+    app_items = [i for i in files if i.path.startswith("app/")]
+    app_cov = sum(i.covered for i in app_items)
+    app_tot = sum(i.total for i in app_items)
+    app_pct = 100.0 if app_tot == 0 else (app_cov / app_tot) * 100.0
+    overall_status = "OK" if app_pct >= OVERALL_APP_MIN_PCT else "FAIL"
     report.append(
-        f"[{overall_status}] Overall src/: {src_pct:.2f}% "
-        f"(min {OVERALL_SRC_MIN_PCT:.0f}%, {src_cov}/{src_tot}, files={len(src_items)})"
+        f"[{overall_status}] Overall app/: {app_pct:.2f}% "
+        f"(min {OVERALL_APP_MIN_PCT:.0f}%, {app_cov}/{app_tot}, files={len(app_items)})"
     )
-    if src_pct < OVERALL_SRC_MIN_PCT:
+    if app_pct < OVERALL_APP_MIN_PCT:
         failures.append(
-            f"Overall src/: {src_pct:.2f}% < {OVERALL_SRC_MIN_PCT:.0f}% "
-            f"({src_cov}/{src_tot})"
+            f"Overall app/: {app_pct:.2f}% < {OVERALL_APP_MIN_PCT:.0f}% "
+            f"({app_cov}/{app_tot})"
         )
 
     return report, failures

@@ -1,6 +1,6 @@
 """
 Этот файл служит для локального запуска dev-сервера Flask (`127.0.0.1:5000`)
-через общую WSGI-фабрику `src.api.wsgi.create_app`. В продакшне и e2e-тестах
+через общую WSGI-фабрику `app.api.wsgi.create_app`. В продакшне и e2e-тестах
 сервер запускается через Gunicorn (см. decisions/0023-gunicorn-wsgi-server.md).
 """
 
@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from src.api import wsgi
+from app.api import wsgi
 
 
 def main(argv: list[str] | None = None) -> None:

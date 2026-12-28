@@ -6,8 +6,8 @@ E2e-тесты маршрута `GET /health`: 200 OK при рабочей БД
 
 import requests
 
-from src.api import api, shared
-from src.api.tests.engine_isolation import isolated_shared_engine
+from app.api import api, shared
+from app.api.tests.engine_isolation import isolated_shared_engine
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,

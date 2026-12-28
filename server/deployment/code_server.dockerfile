@@ -2,14 +2,14 @@
 # переопределяться через --build-arg OS_IMAGE=<custom> для изолированных сборок.
 ARG OS_IMAGE=os_server:1.0
 
-# Промежуточный слой: очищает src/ от unit-тестов и conftest.py до копирования
+# Промежуточный слой: очищает app/ от unit-тестов и conftest.py до копирования
 # в prod-образ, чтобы тестовые файлы не попадали даже в промежуточные слои prod
 # (см. decisions/0010-unit-tests.md).
 FROM ${OS_IMAGE} AS prod-src
 
-COPY src /app/src
-RUN find /app/src -type d -name tests -prune -exec rm -rf {} + \
-    && rm -f /app/src/conftest.py
+COPY app /app/app
+RUN find /app/app -type d -name tests -prune -exec rm -rf {} + \
+    && rm -f /app/app/conftest.py
 
 # Продакшн-образ: только код сервера поверх базового ${OS_IMAGE}
 # (по умолчанию os_server:1.0) без тестовых зависимостей, unit-тестов,
@@ -24,7 +24,7 @@ RUN groupadd --system appuser && useradd --system --gid appuser --home-dir /app 
 
 WORKDIR /app
 # Код принадлежит root:root и остаётся read-only для непривилегированного appuser.
-COPY --from=prod-src /app/src /app/src
+COPY --from=prod-src /app/app /app/app
 COPY openapi.json /app/openapi.json
 
 ENV PYTHONPATH=/app
@@ -39,17 +39,17 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # /app/.gunicorn/gunicorn.ctl, что падает с PermissionError при read-only /app.
 # --worker-tmp-dir /dev/shm: heartbeat-файлы воркеров пишутся в RAM, а не на
 # overlayfs диска контейнера (избегает ложных таймаутов под I/O-нагрузкой).
-CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "src.api.wsgi:create_app()"]
+CMD ["gunicorn", "--workers", "4", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "--error-logfile", "-", "--timeout", "30", "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "app.api.wsgi:create_app()"]
 
-# Тестовый образ: доустанавливает pytest/requests/python-dotenv до копирования
-# кода, чтобы кэш pip не сбрасывался при правках в src/.
+# Тестовый образ: доустанавливает зависимости тестирования до копирования
+# кода, чтобы кэш pip не сбрасывался при правках в app/.
 FROM ${OS_IMAGE} AS test
 
 WORKDIR /app
 COPY deployment/requirements-test.txt /app/requirements-test.txt
 RUN ["pip", "install", "--no-cache-dir", "-r", "/app/requirements-test.txt"]
 
-COPY src /app/src
+COPY app /app/app
 COPY openapi.json /app/openapi.json
 COPY start.py /app/start.py
 
