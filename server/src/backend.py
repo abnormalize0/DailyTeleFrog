@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from . import request_status
 from .db import article, article_feed, auth, comment, rows, user
 
-_Accessor = Callable[[], tuple[request_status.Status, object]]
+_Accessor = Callable[[], object]
 _StatusDict = tuple[request_status.Status, dict[str, object] | None]
 _FilterMap = Mapping[str, Sequence[str]]
 
@@ -26,20 +26,16 @@ def _collect_fields(
     # Дедуплицируем ключи через dict.fromkeys, чтобы повторяющиеся значения
     # в requested_data не умножали одинаковые SQL-запросы в одной транзакции.
     for key in dict.fromkeys(keys):
-        if key not in accessors:
-            continue
-        status, data[key] = accessors[key]()
-        if status.is_error:
-            return status, None
+        data[key] = accessors[key]()
     return request_status.Status.ok(), data
 
 
 def _reaction_accessors(
     unique_keys: Sequence[str],
-    fetch_likes: Callable[[], tuple[request_status.Status, int | None]],
-    fetch_dislikes: Callable[[], tuple[request_status.Status, int | None]],
-    fetch_both: Callable[[], tuple[request_status.Status, tuple[int, int] | None]],
-) -> tuple[request_status.Status, dict[str, _Accessor] | None]:
+    fetch_likes: Callable[[], int],
+    fetch_dislikes: Callable[[], int],
+    fetch_both: Callable[[], tuple[int, int]],
+) -> dict[str, _Accessor]:
     """Готовит аксессоры для likes/dislikes/rating с согласованным чтением.
 
     Если запрошен `rating` или одновременно несколько счётчиков реакций, читает
@@ -50,16 +46,13 @@ def _reaction_accessors(
     """
     requested = {"likes", "dislikes", "rating"}.intersection(unique_keys)
     if "rating" in requested or len(requested) > 1:
-        status, counts = fetch_both()
-        if status.is_error or counts is None:
-            return status, None
-        likes_val, dislikes_val = counts
-        return request_status.Status.ok(), {
-            "likes": lambda: (request_status.Status.ok(), likes_val),
-            "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
-            "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
+        likes_val, dislikes_val = fetch_both()
+        return {
+            "likes": lambda: likes_val,
+            "dislikes": lambda: dislikes_val,
+            "rating": lambda: likes_val - dislikes_val,
         }
-    return request_status.Status.ok(), {
+    return {
         "likes": fetch_likes,
         "dislikes": fetch_dislikes,
     }
@@ -71,10 +64,8 @@ def _pair_accessors(
     second_key: str,
     fetch_first: _Accessor,
     fetch_second: _Accessor,
-    fetch_both: Callable[
-        [], tuple[request_status.Status, tuple[object, object] | None]
-    ],
-) -> tuple[request_status.Status, dict[str, _Accessor] | None]:
+    fetch_both: Callable[[], tuple[object, object]],
+) -> dict[str, _Accessor]:
     """Готовит аксессоры для пары взаимоисключающих полей с единым чтением.
 
     Если запрошены оба поля пары (`is_liked`/`is_disliked`, `sub_users`/`blocked_users`,
@@ -83,15 +74,12 @@ def _pair_accessors(
     противоречивую пару. При запросе одного поля сохраняется его одиночный запрос.
     """
     if first_key in unique_keys and second_key in unique_keys:
-        status, pair = fetch_both()
-        if status.is_error or pair is None:
-            return status, None
-        first_val, second_val = pair
-        return request_status.Status.ok(), {
-            first_key: lambda: (request_status.Status.ok(), first_val),
-            second_key: lambda: (request_status.Status.ok(), second_val),
+        first_val, second_val = fetch_both()
+        return {
+            first_key: lambda: first_val,
+            second_key: lambda: second_val,
         }
-    return request_status.Status.ok(), {
+    return {
         first_key: fetch_first,
         second_key: fetch_second,
     }
@@ -125,26 +113,19 @@ def get_article(
     if status.is_error or article_info is None:
         return status, None
 
-    status, counts = article.reaction_counts(session, article_id, check_exists=False)
-    if status.is_error or counts is None:
-        return status, None
-    likes_val, dislikes_val = counts
-
-    status, (is_liked_val, is_disliked_val) = article.user_reaction(
+    _, (likes_val, dislikes_val) = article.reaction_counts(
+        session, article_id, check_exists=False
+    )
+    _, (is_liked_val, is_disliked_val) = article.user_reaction(
         session, article_id, username, check_exists=False
     )
-    if status.is_error:
-        return status, None
-
-    status, comments_tree = comment.from_article(
+    _, comments_tree = comment.from_article(
         session,
         article_id,
         username,
         check_exists=False,
         comments_sort=comments_sort,
     )
-    if status.is_error or comments_tree is None:
-        return status, None
 
     # Считаем comments_count итеративно по уже загруженному дереву вместо
     # отдельного SELECT COUNT(*): это убирает лишний SQL-запрос, гарантирует
@@ -170,24 +151,23 @@ def get_article(
         if raw_json
         else json.loads(article_info.article_preview)
     )
-    data: dict[str, object] = {
+    _, author_preview_val = user.preview(session, article_info.author_username)
+    _, tags_val = article.tags(session, article_id, check_exists=False)
+    return request_status.Status.ok(), {
         "creation_date": article_info.creation_date,
         "title": article_info.title,
         "body": body_value,
         "article_preview": preview_value,
+        "author_preview": author_preview_val,
+        "likes": likes_val,
+        "dislikes": dislikes_val,
+        "rating": likes_val - dislikes_val,
+        "comments_count": active_comments_count,
+        "comments": comments_tree,
+        "is_liked": is_liked_val,
+        "is_disliked": is_disliked_val,
+        "tags": tags_val,
     }
-    accessors: dict[str, _Accessor] = {
-        "author_preview": lambda: user.preview(session, article_info.author_username),
-        "likes": lambda: (request_status.Status.ok(), likes_val),
-        "dislikes": lambda: (request_status.Status.ok(), dislikes_val),
-        "rating": lambda: (request_status.Status.ok(), likes_val - dislikes_val),
-        "comments_count": lambda: (request_status.Status.ok(), active_comments_count),
-        "comments": lambda: (request_status.Status.ok(), comments_tree),
-        "is_liked": lambda: (request_status.Status.ok(), is_liked_val),
-        "is_disliked": lambda: (request_status.Status.ok(), is_disliked_val),
-        "tags": lambda: article.tags(session, article_id, check_exists=False),
-    }
-    return _collect_fields(accessors, accessors, data)
 
 
 def post_article(
@@ -285,10 +265,7 @@ def delete_user(
             - Forbidden — password неверен.
             - NotFound — пользователь не найден.
     """
-    status, is_same = user.check_password(session, password, username=username)
-    if status.is_error:
-        return status
-    if not is_same:
+    if not user.check_password(session, password, username=username):
         return _incorrect_password()
     status = user.delete(session, username)
     if status.is_error:
@@ -318,11 +295,9 @@ def login(
     # а в токены должен записываться канонический username в нижнем регистре.
     username = parameters["username"].lower()
     email = parameters["email"]
-    status, authenticated_username = user.authenticate(
+    authenticated_username = user.authenticate(
         session=session, password=password, username=username, email=email
     )
-    if status.is_error:
-        return status, None
     if authenticated_username is None:
         return (
             request_status.Status.error(
@@ -423,10 +398,7 @@ def change_email(
             - Forbidden — password неверен (или пользователь не найден).
             - Conflict — new_email занят другим пользователем.
     """
-    status, is_same = user.check_password(session, password, username=username)
-    if status.is_error:
-        return status
-    if not is_same:
+    if not user.check_password(session, password, username=username):
         return _incorrect_password()
     return user.update_email(session, username, new_email)
 
@@ -449,10 +421,7 @@ def change_password(
             - Forbidden — previous_password неверен.
             - NotFound — пользователь не найден.
     """
-    status, is_same = user.check_password(session, previous_password, username=username)
-    if status.is_error:
-        return status
-    if not is_same:
+    if not user.check_password(session, previous_password, username=username):
         return _incorrect_password()
     status = user.change_password(session, new_password, username)
     if status.is_error:
@@ -518,30 +487,28 @@ def get_comment_data(
         return request_status.Status.ok(), {"is_deleted": True}
 
     unique_keys = list(dict.fromkeys(requested_data))
-    status, reaction_map = _reaction_accessors(
+    reaction_map = _reaction_accessors(
         unique_keys,
-        lambda: comment.likes_count(session, comment_id, check_exists=False),
-        lambda: comment.dislikes_count(session, comment_id, check_exists=False),
-        lambda: comment.reaction_counts(session, comment_id, check_exists=False),
+        lambda: comment.likes_count(session, comment_id, check_exists=False)[1],
+        lambda: comment.dislikes_count(session, comment_id, check_exists=False)[1],
+        lambda: comment.reaction_counts(session, comment_id, check_exists=False)[1],
     )
-    if status.is_error or reaction_map is None:
-        return status, None
-    status, user_reaction_map = _pair_accessors(
+    user_reaction_map = _pair_accessors(
         unique_keys,
         "is_liked",
         "is_disliked",
-        lambda: comment.is_liked(session, comment_id, username, check_exists=False),
-        lambda: comment.is_disliked(session, comment_id, username, check_exists=False),
+        lambda: comment.is_liked(session, comment_id, username, check_exists=False)[1],
+        lambda: comment.is_disliked(session, comment_id, username, check_exists=False)[
+            1
+        ],
         lambda: comment.user_reaction(
             session, comment_id, username, check_exists=False
-        ),
+        )[1],
     )
-    if status.is_error or user_reaction_map is None:
-        return status, None
     accessors: dict[str, _Accessor] = {
         **reaction_map,
         **user_reaction_map,
-        "creation_date": lambda: (request_status.Status.ok(), cached_creation_date),
+        "creation_date": lambda: cached_creation_date,
     }
     data: dict[str, object] = {}
     return _collect_fields(accessors, unique_keys, data)
@@ -579,35 +546,33 @@ def get_article_data(
     elif article.is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
 
-    status, reaction_map = _reaction_accessors(
+    reaction_map = _reaction_accessors(
         unique_keys,
-        lambda: article.likes_count(session, article_id, check_exists=False),
-        lambda: article.dislikes_count(session, article_id, check_exists=False),
-        lambda: article.reaction_counts(session, article_id, check_exists=False),
+        lambda: article.likes_count(session, article_id, check_exists=False)[1],
+        lambda: article.dislikes_count(session, article_id, check_exists=False)[1],
+        lambda: article.reaction_counts(session, article_id, check_exists=False)[1],
     )
-    if status.is_error or reaction_map is None:
-        return status, None
-    status, user_reaction_map = _pair_accessors(
+    user_reaction_map = _pair_accessors(
         unique_keys,
         "is_liked",
         "is_disliked",
-        lambda: article.is_liked(session, article_id, username, check_exists=False),
-        lambda: article.is_disliked(session, article_id, username, check_exists=False),
+        lambda: article.is_liked(session, article_id, username, check_exists=False)[1],
+        lambda: article.is_disliked(session, article_id, username, check_exists=False)[
+            1
+        ],
         lambda: article.user_reaction(
             session, article_id, username, check_exists=False
-        ),
+        )[1],
     )
-    if status.is_error or user_reaction_map is None:
-        return status, None
 
     accessors: dict[str, _Accessor] = {
         **reaction_map,
         **user_reaction_map,
         "comments_count": lambda: article.comments_count(
             session, article_id, check_exists=False
-        ),
-        "creation_date": lambda: (request_status.Status.ok(), cached_creation_date),
-        "tags": lambda: article.tags(session, article_id, check_exists=False),
+        )[1],
+        "creation_date": lambda: cached_creation_date,
+        "tags": lambda: article.tags(session, article_id, check_exists=False)[1],
     }
     data: dict[str, object] = {}
     return _collect_fields(accessors, unique_keys, data)
@@ -636,48 +601,37 @@ def get_user_data(
     status, scalar_values = user.get_scalar_fields(session, username, unique_keys)
     if status.is_error or scalar_values is None:
         return status, None
-    status, tag_relation_map = _pair_accessors(
+    tag_relation_map = _pair_accessors(
         unique_keys,
         "sub_tags",
         "blocked_tags",
-        lambda: user.get_sub_tag(session, username, check_exists=False),
-        lambda: user.get_blacklist_tag(session, username, check_exists=False),
-        lambda: user.get_tag_relations(session, username, check_exists=False),
+        lambda: user.get_sub_tag(session, username, check_exists=False)[1],
+        lambda: user.get_blacklist_tag(session, username, check_exists=False)[1],
+        lambda: user.get_tag_relations(session, username, check_exists=False)[1],
     )
-    if status.is_error or tag_relation_map is None:
-        return status, None
-    status, user_relation_map = _pair_accessors(
+    user_relation_map = _pair_accessors(
         unique_keys,
         "sub_users",
         "blocked_users",
-        lambda: user.get_sub_user(session, username, check_exists=False),
-        lambda: user.get_blacklist_user(session, username, check_exists=False),
-        lambda: user.get_user_relations(session, username, check_exists=False),
+        lambda: user.get_sub_user(session, username, check_exists=False)[1],
+        lambda: user.get_blacklist_user(session, username, check_exists=False)[1],
+        lambda: user.get_user_relations(session, username, check_exists=False)[1],
     )
-    if status.is_error or user_relation_map is None:
-        return status, None
     accessors: dict[str, _Accessor] = {
         **tag_relation_map,
         **user_relation_map,
-        "avatar": lambda: (request_status.Status.ok(), scalar_values["avatar"]),
+        "avatar": lambda: scalar_values["avatar"],
         "name_history": lambda: user.get_name_history(
             session, username, check_exists=False
-        ),
-        "nickname": lambda: (request_status.Status.ok(), scalar_values["nickname"]),
-        "email": lambda: (request_status.Status.ok(), scalar_values["email"]),
-        "description": lambda: (
-            request_status.Status.ok(),
-            scalar_values["description"],
-        ),
-        "creation_date": lambda: (
-            request_status.Status.ok(),
-            scalar_values["creation_date"],
-        ),
-        "nickname_change_available_at": lambda: (
-            request_status.Status.ok(),
-            scalar_values["nickname_change_available_at"],
-        ),
-        "rating": lambda: user.get_rating(session, username, check_exists=False),
+        )[1],
+        "nickname": lambda: scalar_values["nickname"],
+        "email": lambda: scalar_values["email"],
+        "description": lambda: scalar_values["description"],
+        "creation_date": lambda: scalar_values["creation_date"],
+        "nickname_change_available_at": lambda: scalar_values[
+            "nickname_change_available_at"
+        ],
+        "rating": lambda: user.get_rating(session, username, check_exists=False)[1],
     }
     data: dict[str, object] = {}
     return _collect_fields(accessors, unique_keys, data)

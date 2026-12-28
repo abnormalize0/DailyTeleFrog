@@ -1,7 +1,10 @@
 """
-Unit-тесты на эффективность SQL-запросов: отсутствие полных вычиток Article/User
-при проверке существования, отсутствие загрузки articles.body в ленте и метаданных,
-O(1) пакетная сборка ленты и пропуск мягко удалённых статей под READ COMMITTED.
+Тесты эффективности и согласованности SQL-запросов: отсутствие полных вычиток
+`Article`/`User`, отсутствие загрузки `articles.body` в ленте и `/data`, O(1)
+пакетная сборка ленты и авторов комментариев, подсчёт реакций одним SQL-запросом
+и пропуск мягко удалённых сущностей под `READ COMMITTED`.
+Спецификация: `REQ-ART-004`, `REQ-ART-006`, `REQ-CMT-003`, `REQ-CMT-004`,
+`REQ-USR-002`, `REQ-USR-009`, `decisions/0002`, `decisions/0026`.
 """
 
 from collections.abc import Callable, Generator
@@ -354,8 +357,7 @@ def test_user_single_query_existence_reads_and_updates(
 
     # Аутентификация по username — строго 1 SELECT (без лишнего is_user_not_exist).
     with _capture_sql(session) as sql:
-        status, authed = user.authenticate(session, "Password1!", username="minimal")
-    assert not status.is_error
+        authed = user.authenticate(session, "Password1!", username="minimal")
     assert authed == "minimal"
     assert len(_selects_from(sql, "users")) == 1
 
@@ -417,10 +419,7 @@ def test_user_single_query_existence_reads_and_updates(
     assert len(_selects_from(sql, "users")) == 1
 
     with _capture_sql(session) as sql:
-        auth_status, auth_res = user.authenticate(
-            session, "NewPass2!", username="minimal"
-        )
-    assert not auth_status.is_error
+        auth_res = user.authenticate(session, "NewPass2!", username="minimal")
     assert auth_res is None
     assert len(_selects_from(sql, "users")) == 1
 
@@ -800,3 +799,200 @@ def test_get_comment_data_matches_status_and_creation_date_without_extra_reads(
     }
     assert len(_selects_from(multi_sql, "comments")) == 1
     assert sum("articles" in stmt.lower() for stmt in multi_sql) == 1
+
+
+def _reaction_count_queries(statements: list[str], table_name: str) -> list[str]:
+    return [s for s in statements if "count(" in s.lower() and table_name in s.lower()]
+
+
+def test_reaction_counts_single_query_and_read_committed_consistency(
+    session: Session,
+    add_user: Callable[[str], str],
+    db_engine: Engine,
+    commit_rows: CommitRows,
+) -> None:
+    """REQ-ART-003, REQ-ART-004, REQ-ART-006, REQ-CMT-003, REQ-USR-009:
+    счётчики реакций (likes/dislikes/rating) в get_article, get_article_data,
+    get_comment_data, previews_by_ids и feed_get вычисляются за 1 SQL-запрос
+    и остаются согласованными (`rating == likes - dislikes`) под READ COMMITTED.
+    """
+    for u in ("rc_author", "rc_u1", "rc_u2", "rc_u3"):
+        add_user(u)
+    aid = article.post(
+        session,
+        "T",
+        [{"type": "text", "content": "b"}],
+        "rc_author",
+        {"text": "p", "image": ""},
+    )
+    _, cid = comment.add(session, aid, -1, "c", "rc_author")
+    assert cid is not None
+    for u in ("rc_u1", "rc_u2"):
+        assert not article.like(session, aid, u).is_error
+        assert not comment.like(session, cid, u).is_error
+    assert not article.dislike(session, aid, "rc_u3").is_error
+    assert not comment.dislike(session, cid, "rc_u3").is_error
+
+    with _capture_sql(session) as sql_art:
+        st, d_art = backend.get_article(session, aid, "rc_u1")
+    assert not st.is_error and d_art is not None
+    assert (d_art["likes"], d_art["dislikes"], d_art["rating"]) == (2, 1, 1)
+    assert len(_reaction_count_queries(sql_art, "article_reactions")) == 1
+
+    with _capture_sql(session) as sql_ad:
+        st_ad, d_ad = backend.get_article_data(
+            session, aid, None, ["likes", "dislikes", "rating"]
+        )
+    assert not st_ad.is_error and d_ad == {"likes": 2, "dislikes": 1, "rating": 1}
+    assert len(_reaction_count_queries(sql_ad, "article_reactions")) == 1
+
+    with _capture_sql(session) as sql_cd:
+        st_cd, d_cd = backend.get_comment_data(
+            session, cid, None, ["likes", "dislikes", "rating"]
+        )
+    assert not st_cd.is_error and d_cd == {"likes": 2, "dislikes": 1, "rating": 1}
+    assert len(_reaction_count_queries(sql_cd, "comment_reactions")) == 1
+
+    with _capture_sql(session) as sql_feed:
+        st_f, d_f = backend.feed_get(session, None, 10, None, "new", {}, {})
+    assert not st_f.is_error and d_f is not None
+    assert len(_reaction_count_queries(sql_feed, "article_reactions")) == 1
+
+    # Конкурентное переключение под READ COMMITTED не нарушает likes + dislikes == 1.
+    session.rollback()
+    commit_rows(user_row("sw_author"), user_row("sw_voter"))
+    with Session(db_engine) as s:
+        sw_aid = article.post(
+            s,
+            "T",
+            [{"type": "text", "content": "b"}],
+            "sw_author",
+            {"text": "p", "image": ""},
+        )
+        assert not article.like(s, sw_aid, "sw_voter").is_error
+        s.commit()
+
+    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
+    seen_counts: list[str] = []
+    flipped = False
+
+    def _after(_c: object, _cur: object, stmt: str, *_r: object) -> None:
+        nonlocal flipped
+        if "count(" in stmt.lower() and "article_reactions" in stmt.lower():
+            seen_counts.append(stmt)
+            if not flipped:
+                flipped = True
+                with Session(db_engine) as rival:
+                    assert not article.dislike(rival, sw_aid, "sw_voter").is_error
+                    rival.commit()
+
+    event.listen(rc_engine, "after_cursor_execute", _after)
+    try:
+        with Session(rc_engine) as rs:
+            st_r, d_r = backend.get_article_data(
+                rs, sw_aid, None, ["likes", "dislikes", "rating"]
+            )
+    finally:
+        event.remove(rc_engine, "after_cursor_execute", _after)
+    assert not st_r.is_error and d_r is not None
+    assert len(seen_counts) == 1
+    likes_val, dislikes_val, rating_val = d_r["likes"], d_r["dislikes"], d_r["rating"]
+    assert (
+        isinstance(likes_val, int)
+        and isinstance(dislikes_val, int)
+        and isinstance(rating_val, int)
+    )
+    assert likes_val + dislikes_val == 1
+    assert rating_val == likes_val - dislikes_val
+
+
+def test_comment_authors_o1_queries_empty_skip_and_read_committed_delete(
+    session: Session,
+    add_user: Callable[[str], str],
+    db_engine: Engine,
+    commit_rows: CommitRows,
+) -> None:
+    """REQ-CMT-004: авторы комментариев загружаются за O(1) SQL-запросов,
+    при отсутствии активных комментариев таблицы users/реакций не опрашиваются,
+    а конкурентное удаление комментария под READ COMMITTED сохраняет author_preview.
+    """
+    add_user("ca_author")
+    for idx in range(5):
+        add_user(f"ca_u{idx}")
+
+    # Пустая статья и статья только с заглушками -> 0 SELECT к users и реакциям.
+    empty_aid = article.post(
+        session,
+        "Empty",
+        [{"type": "text", "content": "b"}],
+        "ca_author",
+        {"text": "p", "image": ""},
+    )
+    with _capture_sql(session) as sql_empty:
+        st_e, tree_e = comment.from_article(session, empty_aid, "ca_u0")
+    assert not st_e.is_error and tree_e == []
+    assert not _selects_from(sql_empty, "users")
+    assert not _selects_from(sql_empty, "comment_reactions")
+
+    _, stub_cid = comment.add(session, empty_aid, -1, "bye", "ca_u0")
+    assert (
+        stub_cid is not None
+        and not comment.delete(session, stub_cid, "ca_author").is_error
+    )
+    with _capture_sql(session) as sql_stubs:
+        st_s, tree_s = comment.from_article(session, empty_aid, "ca_u0")
+    assert not st_s.is_error and tree_s is not None and len(tree_s) == 1
+    assert not _selects_from(sql_stubs, "users")
+    assert not _selects_from(sql_stubs, "comment_reactions")
+
+    # 1 vs 5 разных авторов -> константное число запросов к users (ровно 1).
+    aid = article.post(
+        session,
+        "Many",
+        [{"type": "text", "content": "b"}],
+        "ca_author",
+        {"text": "p", "image": ""},
+    )
+    for idx in range(5):
+        assert not comment.add(session, aid, -1, f"msg-{idx}", f"ca_u{idx}")[0].is_error
+    with _capture_sql(session) as sql_many:
+        st_m, tree_m = comment.from_article(session, aid, "ca_u0")
+    assert not st_m.is_error and tree_m is not None and len(tree_m) == 5
+    assert len(_selects_from(sql_many, "users")) == 1
+
+    # Конкурентное удаление комментария между чтением comments и users (RC).
+    session.rollback()
+    commit_rows(user_row("rc_art_auth"), user_row("rc_cmt_auth"))
+    with Session(db_engine) as s:
+        rc_aid = article.post(
+            s,
+            "RC",
+            [{"type": "text", "content": "b"}],
+            "rc_art_auth",
+            {"text": "p", "image": ""},
+        )
+        _, rc_cid = comment.add(s, rc_aid, -1, "live", "rc_cmt_auth")
+        assert rc_cid is not None
+        s.commit()
+
+    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
+    deleted_mid = False
+
+    def _after_comments(_c: object, _cur: object, stmt: str, *_r: object) -> None:
+        nonlocal deleted_mid
+        if not deleted_mid and "from comments" in stmt.lower():
+            deleted_mid = True
+            with Session(db_engine) as rival:
+                assert not comment.delete(rival, rc_cid, "rc_art_auth").is_error
+                rival.commit()
+
+    event.listen(rc_engine, "after_cursor_execute", _after_comments)
+    try:
+        with Session(rc_engine) as rs:
+            st_rc, tree_rc = comment.from_article(rs, rc_aid, None)
+    finally:
+        event.remove(rc_engine, "after_cursor_execute", _after_comments)
+    assert not st_rc.is_error and tree_rc is not None and len(tree_rc) == 1
+    author_preview = tree_rc[0]["author_preview"]
+    assert isinstance(author_preview, dict)
+    assert author_preview["username"] == "rc_cmt_auth"

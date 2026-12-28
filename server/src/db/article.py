@@ -10,7 +10,7 @@ from .. import request_status
 from collections.abc import Mapping, Sequence
 import json
 import time
-from typing import NewType
+from typing import Literal, NewType, overload
 from sqlalchemy import case, false, func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
@@ -340,6 +340,18 @@ def _count_dislikes(session: Session, article_id: int) -> int:
     )
 
 
+@overload
+def likes_count(
+    session: Session, article_id: int, *, check_exists: Literal[True] = True
+) -> _StatusInt: ...
+
+
+@overload
+def likes_count(
+    session: Session, article_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
+
+
 def likes_count(
     session: Session, article_id: int, *, check_exists: bool = True
 ) -> _StatusInt:
@@ -358,6 +370,18 @@ def likes_count(
     if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), _count_likes(session, article_id)
+
+
+@overload
+def dislikes_count(
+    session: Session, article_id: int, *, check_exists: Literal[True] = True
+) -> _StatusInt: ...
+
+
+@overload
+def dislikes_count(
+    session: Session, article_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
 
 
 def dislikes_count(
@@ -419,6 +443,18 @@ def _count_reactions(session: Session, article_id: int) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
+@overload
+def reaction_counts(
+    session: Session, article_id: int, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, tuple[int, int] | None]: ...
+
+
+@overload
+def reaction_counts(
+    session: Session, article_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, tuple[int, int]]: ...
+
+
 def reaction_counts(
     session: Session, article_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, tuple[int, int] | None]:
@@ -437,6 +473,18 @@ def reaction_counts(
     if check_exists and is_article_not_exist(session, article_id):
         return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), _count_reactions(session, article_id)
+
+
+@overload
+def comments_count(
+    session: Session, article_id: int, *, check_exists: Literal[True] = True
+) -> _StatusInt: ...
+
+
+@overload
+def comments_count(
+    session: Session, article_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
 
 
 def comments_count(
@@ -512,6 +560,18 @@ def get(
     if article is None:
         return request_status.not_found("article with id", article_id), None
     return request_status.Status.ok(), article
+
+
+@overload
+def tags(
+    session: Session, article_id: int, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def tags(
+    session: Session, article_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
 
 
 def tags(
@@ -800,14 +860,12 @@ def feed_get(
             # Когда нужны и чёрные списки, и подписки, читаем каждую таблицу
             # связей один раз (единый MVCC-снимок под READ COMMITTED), чтобы
             # при переключении цель не попала одновременно в оба фильтра.
-            _, user_rels = user.get_user_relations(
+            _, (subscribed_authors, blocked_authors) = user.get_user_relations(
                 session, username, check_exists=False
             )
-            _, tag_rels = user.get_tag_relations(session, username, check_exists=False)
-            if user_rels is not None:
-                subscribed_authors, blocked_authors = user_rels
-            if tag_rels is not None:
-                subscribed_tags, blocked_tags = tag_rels
+            _, (subscribed_tags, blocked_tags) = user.get_tag_relations(
+                session, username, check_exists=False
+            )
 
     query = article_feed.apply_exclude_filters(
         session,

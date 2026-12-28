@@ -1,5 +1,6 @@
 """
 Этот файл служит для хранения тестов на API-метод публикации статьи (`POST /articles`).
+Требования: REQ-ART-001, REQ-ART-002, REQ-ART-010 (decisions/0009, decisions/0032).
 """
 
 import requests

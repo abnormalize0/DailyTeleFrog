@@ -1,5 +1,7 @@
 """
 Этот файл служит для хранения тестов на API-методы пути /comments/{id}: GET и DELETE.
+Требования: REQ-CMT-002, REQ-CMT-005, REQ-CMT-007
+(decisions/0005, decisions/0016, decisions/0029).
 """
 
 import requests

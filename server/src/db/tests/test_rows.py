@@ -75,3 +75,13 @@ def test_is_duplicate_entry_error_checks_mysql_errno() -> None:
     assert rows.is_duplicate_entry_error(check) is False
     assert rows.is_duplicate_entry_error(empty_args) is False
     assert rows.is_duplicate_entry_error(no_orig) is False
+
+    # extract_duplicate_key_name корректно обрабатывает не-1062 и пустой orig.
+    assert rows.extract_duplicate_key_name(fk) is None
+    assert rows.extract_duplicate_key_name(no_orig) is None
+    bad_msg = IntegrityError("INSERT ...", {}, Exception(1062, 123))
+    assert rows.extract_duplicate_key_name(bad_msg) is None
+    key_err = IntegrityError(
+        "INSERT ...", {}, Exception(1062, "Duplicate entry 'x' for key 'users.email'")
+    )
+    assert rows.extract_duplicate_key_name(key_err) == "users.email"

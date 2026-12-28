@@ -1,22 +1,25 @@
 """
 Локальные fixtures для e2e-тестов маршрутов API (`tests/spec/routes/`):
-включают автозапуск тестового Gunicorn перед каждым тестом и привязывают
-`add_user` к HTTP-регистрации (`e2e_add_user`).
+поднимают быстрый сессионный in-process WSGI-сервер (`werkzeug`) с очисткой
+таблиц `TRUNCATE` перед каждым тестом (совместимо с `coverage.py` и `mutmut`)
+и привязывают `add_user` к HTTP-регистрации (`e2e_add_user`).
 """
-
-import subprocess
 
 import pytest
 
 from tests.helpers import AddUserFixture
 
 
+@pytest.fixture
+def e2e_server(in_process_server: None) -> object:
+    """Переключает маршрутные e2e-тесты на быстрый in-process WSGI-сервер."""
+    return in_process_server
+
+
 @pytest.fixture(autouse=True)
-def _autouse_e2e_server(
-    server: subprocess.Popen[bytes],
-) -> subprocess.Popen[bytes]:
-    """Гарантирует поднятый Gunicorn поверх чистой БД для каждого e2e-теста."""
-    return server
+def _autouse_e2e_server(e2e_server: object) -> object:
+    """Гарантирует готовый in-process WSGI-сервер и чистую БД для каждого теста."""
+    return e2e_server
 
 
 @pytest.fixture

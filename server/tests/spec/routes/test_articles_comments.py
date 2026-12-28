@@ -1,5 +1,6 @@
 """
 Этот файл служит для хранения теста на API-метод POST /articles/{id}/comments.
+Требования: REQ-CMT-001, REQ-CMT-007 (decisions/0016, decisions/0032).
 """
 
 import requests

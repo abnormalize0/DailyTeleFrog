@@ -15,7 +15,7 @@ from sqlalchemy import case, false, func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
-from typing import TypeVar
+from typing import Literal, TypeVar, overload
 import hashlib
 import hmac
 import os
@@ -327,7 +327,7 @@ def authenticate(
     username: str | None = None,
     email: str | None = None,
     for_update: bool = False,
-) -> tuple[request_status.Status, str | None]:
+) -> str | None:
     """Проверяет пароль пользователя, найденного по username или email, под
     блокировкой строки пользователя и возвращает его username.
 
@@ -352,10 +352,8 @@ def authenticate(
             реакции, но ждёт `FOR UPDATE`).
 
     Returns:
-        Кортеж (`Status`, str | None):
-            - OK и username (в нижнем регистре) — если пользователь найден, не удалён
-              и password совпадает.
-            - OK и `None` — если пользователь не найден, удалён или пароль неверен.
+        `username` в нижнем регистре, если пользователь найден, не удалён и
+        `password` совпадает; иначе `None`.
 
     Raises:
         ValueError: если переданы оба непустых идентификатора или не передан ни один.
@@ -407,8 +405,8 @@ def authenticate(
     # время ответа не раскрывало существование аккаунта (timing-атака).
     password_ok = _verify_password(password, stored_hash)
     if auth_username is None or not password_ok:
-        return request_status.Status.ok(), None
-    return request_status.Status.ok(), auth_username.lower()
+        return None
+    return auth_username.lower()
 
 
 def check_password(
@@ -416,7 +414,7 @@ def check_password(
     password: str,
     username: str | None = None,
     email: str | None = None,
-) -> tuple[request_status.Status, bool]:
+) -> bool:
     """Проверяет пароль пользователя, найденного по username или email.
 
     Блокирует строку пользователя (FOR UPDATE) до конца транзакции, чтобы
@@ -433,23 +431,23 @@ def check_password(
             допустима пустая строка, если передан непустой username).
 
     Returns:
-        Кортеж (`Status`, bool):
-            - OK и `True`/`False` — совпадает ли password с паролем найденного
-              пользователя.
-            - OK и `False` — если пользователь не найден или удалён (PBKDF2 при
-              этом выполняется против фиктивного хеша для защиты от timing-атак).
+        `True`, если пользователь найден, не удалён и `password` совпадает;
+        иначе `False` (PBKDF2 при этом выполняется против фиктивного хеша для
+        защиты от timing-атак).
 
     Raises:
         ValueError: если переданы оба непустых идентификатора или не передан ни один.
     """
-    status, authenticated_username = authenticate(
-        session=session,
-        password=password,
-        username=username,
-        email=email,
-        for_update=True,
+    return (
+        authenticate(
+            session=session,
+            password=password,
+            username=username,
+            email=email,
+            for_update=True,
+        )
+        is not None
     )
-    return status, authenticated_username is not None
 
 
 def change_password(
@@ -990,6 +988,18 @@ def unblock_tag(
     return _remove_tag_relation(session, username, tag_name, RelationType.BLACKLIST)
 
 
+@overload
+def get_rating(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, int | None]: ...
+
+
+@overload
+def get_rating(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
+
+
 def get_rating(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
@@ -1169,6 +1179,18 @@ def _get_user_list_field(
     return request_status.Status.ok(), [row[0] for row in rows]
 
 
+@overload
+def get_name_history(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def get_name_history(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
+
+
 def get_name_history(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
@@ -1192,6 +1214,18 @@ def get_name_history(
         scheme.UserNameHistory.username,
         check_exists=check_exists,
     )
+
+
+@overload
+def get_sub_user(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def get_sub_user(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
 
 
 def get_sub_user(
@@ -1223,6 +1257,18 @@ def get_sub_user(
     return status, [name.lower() for name in users]
 
 
+@overload
+def get_blacklist_user(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def get_blacklist_user(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
+
+
 def get_blacklist_user(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
@@ -1252,6 +1298,18 @@ def get_blacklist_user(
     return status, [name.lower() for name in users]
 
 
+@overload
+def get_sub_tag(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def get_sub_tag(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
+
+
 def get_sub_tag(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, list[str] | None]:
@@ -1276,6 +1334,18 @@ def get_sub_tag(
         scheme.TagRelation.relation_type,
         check_exists=check_exists,
     )
+
+
+@overload
+def get_blacklist_tag(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, list[str] | None]: ...
+
+
+@overload
+def get_blacklist_tag(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, list[str]]: ...
 
 
 def get_blacklist_tag(
@@ -1361,6 +1431,18 @@ def _get_relation_pair(
     return request_status.Status.ok(), (subscriptions, blocked)
 
 
+@overload
+def get_user_relations(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]: ...
+
+
+@overload
+def get_user_relations(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, tuple[list[str], list[str]]]: ...
+
+
 def get_user_relations(
     session: Session, username: str, *, check_exists: bool = True
 ) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]:
@@ -1385,6 +1467,18 @@ def get_user_relations(
         lowercase_values=True,
         check_exists=check_exists,
     )
+
+
+@overload
+def get_tag_relations(
+    session: Session, username: str, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, tuple[list[str], list[str]] | None]: ...
+
+
+@overload
+def get_tag_relations(
+    session: Session, username: str, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, tuple[list[str], list[str]]]: ...
 
 
 def get_tag_relations(

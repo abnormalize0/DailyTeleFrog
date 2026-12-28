@@ -13,12 +13,14 @@
 
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
@@ -28,10 +30,18 @@ import requests
 from sqlalchemy import Engine, text
 from sqlalchemy.engine.row import Row
 from sqlalchemy.orm import Session
+from werkzeug.serving import BaseWSGIServer, make_server
 
+from src import config
+from src.api import shared
+from src.api.wsgi import create_app
 from src.conftest import CommitRows
 from src.db import scheme
-from src.tests.db_guard import create_guarded_test_engine, reset_test_schema
+from src.tests.db_guard import (
+    assert_safe_test_engine,
+    create_guarded_test_engine,
+    reset_test_schema,
+)
 from src.tests.helpers import user_row
 from tests.helpers import (
     LOCALHOST,
@@ -50,6 +60,11 @@ from tests.helpers import (
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 SERVER_START_TIMEOUT_S = 30
 SERVER_STOP_TIMEOUT_S = 10
+
+_in_process_httpd: BaseWSGIServer | None = None
+_in_process_thread: threading.Thread | None = None
+_in_process_log_handler: logging.FileHandler | None = None
+_in_process_cleanup: Callable[[], None] | None = None
 
 _PATH_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tests/spec/", ("spec",)),
@@ -174,11 +189,13 @@ def _wait_for_server(process: subprocess.Popen[bytes], log_path: str) -> None:
     pytest.fail(f"Server did not start in {SERVER_START_TIMEOUT_S} s")
 
 
-def _save_test_log(nodeid: str) -> None:
-    """Переносит лог текущего теста в `WORKDIR/per_test/<nodeid>_<hash>.log`.
+def _save_test_log(nodeid: str, *, copy_only: bool = False) -> None:
+    """Переносит/копирует лог теста в `WORKDIR/per_test/<nodeid>_<hash>.log`.
 
     Args:
         nodeid: полный идентификатор теста pytest (`request.node.nodeid`).
+        copy_only: если `True`, копирует файл без удаления исходного
+            (используется in-process WSGI-сервером, держащим `FileHandler` открытым).
 
     Returns:
         None
@@ -191,7 +208,176 @@ def _save_test_log(nodeid: str) -> None:
     # Короткий хеш от nodeid исключает коллизии санитайзера и укладывается в лимит.
     digest = hashlib.sha256(nodeid.encode()).hexdigest()[:8]
     safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", nodeid).strip("_")[:120]
-    shutil.move(source, os.path.join(per_test_dir, f"{safe_name}_{digest}.log"))
+    destination = os.path.join(per_test_dir, f"{safe_name}_{digest}.log")
+    if copy_only:
+        shutil.copyfile(source, destination)
+    else:
+        shutil.move(source, destination)
+
+
+def _truncate_test_tables(db_engine: Engine) -> None:
+    """Быстро очищает тестовые таблицы и сбрасывает AUTO_INCREMENT без DROP/CREATE.
+
+    Также удаляет любые MySQL-триггеры (например, от `fail_write` или гонок),
+    чтобы состояние БД между тестами было полностью изолировано.
+
+    Args:
+        db_engine: проверенный engine тестовой БД.
+    """
+    assert_safe_test_engine(db_engine)
+    with db_engine.begin() as conn:
+        triggers = conn.execute(
+            text(
+                "SELECT TRIGGER_NAME FROM information_schema.TRIGGERS "
+                "WHERE TRIGGER_SCHEMA = DATABASE()"
+            )
+        ).scalars()
+        for trigger_name in list(triggers):
+            safe_trigger = str(trigger_name).replace("`", "``")
+            conn.execute(text(f"DROP TRIGGER IF EXISTS `{safe_trigger}`"))
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        try:
+            for table in scheme.Base.metadata.sorted_tables:
+                safe_table = table.name.replace("`", "``")
+                conn.execute(text(f"TRUNCATE TABLE `{safe_table}`"))
+        finally:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+
+
+def _stop_in_process_server() -> None:
+    """Останавливает фоновый in-process WSGI-сервер и восстанавливает состояние."""
+    global _in_process_httpd, _in_process_thread
+    global _in_process_log_handler, _in_process_cleanup
+    httpd = _in_process_httpd
+    thread = _in_process_thread
+    cleanup = _in_process_cleanup
+    _in_process_httpd = None
+    _in_process_thread = None
+    _in_process_log_handler = None
+    _in_process_cleanup = None
+    if httpd is not None:
+        httpd.shutdown()
+        httpd.server_close()
+    if thread is not None:
+        thread.join(timeout=5)
+    if cleanup is not None:
+        cleanup()
+
+
+def _ensure_in_process_server() -> None:
+    """Поднимает один многопоточный WSGI-сервер `werkzeug` на `127.0.0.1:5000`
+    внутри процесса `pytest`.
+
+    Работа в одном процессе с `pytest` убирает перезапуски Gunicorn для каждого
+    маршрутного теста и позволяет `coverage.py` и `mutmut` напрямую видеть
+    выполнение кода `src/api/routes/*`.
+    """
+    global _in_process_httpd, _in_process_thread
+    global _in_process_log_handler, _in_process_cleanup
+    if _in_process_httpd is not None:
+        return
+
+    log_dir = os.path.join(WORKDIR, "log")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "server_api.log")
+
+    saved_engine = shared._engine
+    saved_cors_after = shared._cors_after_request
+    saved_cors = shared.cors
+    saved_cors_env = os.environ.get("CORS_ORIGINS")
+    api_logger = logging.getLogger(config.log_server_api.path)
+    saved_handlers = list(api_logger.handlers)
+    saved_level = api_logger.level
+    werkzeug_logger = logging.getLogger("werkzeug")
+    saved_werkzeug_level = werkzeug_logger.level
+    werkzeug_logger.setLevel(logging.WARNING)
+
+    os.environ["CORS_ORIGINS"] = "http://client.test"
+    try:
+        app = create_app(server_mode="test")
+    finally:
+        if saved_cors_env is None:
+            os.environ.pop("CORS_ORIGINS", None)
+        else:
+            os.environ["CORS_ORIGINS"] = saved_cors_env
+
+    created_engine = shared._engine
+    file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    )
+    api_logger.addHandler(file_handler)
+
+    httpd = make_server("127.0.0.1", 5000, app, threaded=True)
+    thread = threading.Thread(
+        target=httpd.serve_forever,
+        name="dtf-in-process-wsgi",
+        daemon=True,
+    )
+    thread.start()
+
+    def _cleanup() -> None:
+        api_logger.removeHandler(file_handler)
+        file_handler.close()
+        api_logger.handlers[:] = saved_handlers
+        api_logger.setLevel(saved_level)
+        werkzeug_logger.setLevel(saved_werkzeug_level)
+        shared._cors_after_request = saved_cors_after
+        shared.cors = saved_cors
+        if created_engine is not None and created_engine is not saved_engine:
+            created_engine.dispose()
+        shared._engine = saved_engine
+
+    _in_process_httpd = httpd
+    _in_process_thread = thread
+    _in_process_log_handler = file_handler
+    _in_process_cleanup = _cleanup
+
+
+@pytest.fixture(scope="module")
+def _in_process_wsgi_session(
+    db_engine: Engine, _schema_ready: None
+) -> Generator[None, None, None]:
+    """Гарантирует остановку in-process WSGI-сервера по окончании модуля тестов,
+    чтобы не оставлять `FileHandler`, `shared._engine` и сокет `:5000`
+    для последующих тестов (`tests/infra/ops/`, `tests/security/e2e/`).
+    """
+    del db_engine, _schema_ready
+    try:
+        yield
+    finally:
+        _stop_in_process_server()
+
+
+@pytest.fixture
+def in_process_server(
+    db_engine: Engine,
+    _schema_ready: None,
+    _in_process_wsgi_session: None,
+    request: pytest.FixtureRequest,
+) -> Generator[None, None, None]:
+    """Готовит чистые таблицы (`TRUNCATE`) и чистый лог-файл перед тестом
+    поверх сессионного in-process WSGI-сервера (`werkzeug`).
+    """
+    del _schema_ready, _in_process_wsgi_session
+    _ensure_in_process_server()
+    _truncate_test_tables(db_engine)
+    if _in_process_log_handler is not None:
+        _in_process_log_handler.acquire()
+        try:
+            _in_process_log_handler.flush()
+            stream = _in_process_log_handler.stream
+            if stream is not None:
+                stream.seek(0)
+                stream.truncate(0)
+        finally:
+            _in_process_log_handler.release()
+    try:
+        yield
+    finally:
+        if _in_process_log_handler is not None:
+            _in_process_log_handler.flush()
+        _save_test_log(request.node.nodeid, copy_only=True)
 
 
 @pytest.fixture(scope="session")
@@ -280,6 +466,7 @@ def server(
     Returns:
         Generator[subprocess.Popen[bytes], None, None]: процесс тестового сервера.
     """
+    _stop_in_process_server()
     reset_test_schema(db_engine)
     shutil.rmtree(os.path.join(WORKDIR, "log"), ignore_errors=True)
     log_dir = os.path.join(WORKDIR, "log")
@@ -346,19 +533,29 @@ def server(
 
 
 @pytest.fixture
-def e2e_add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
+def e2e_server(server: subprocess.Popen[bytes]) -> object:
+    """Возвращает активный тестовый HTTP-сервер (по умолчанию Gunicorn).
+
+    В `tests/spec/routes/conftest.py` переопределяется на быстрый
+    `in_process_server`, а в `tests/security/e2e/` сохраняет реальный Gunicorn.
+    """
+    return server
+
+
+@pytest.fixture
+def e2e_add_user(e2e_server: object) -> AddUserFixture:
     """Дает функцию для регистрации нового тестового пользователя через POST
     /users и немедленного входа через POST /auth/login.
 
     Args:
-        server: fixture тестового сервера (гарантирует порядок запуска).
+        e2e_server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
         Функция без аргументов, возвращающая
         (username, password, nickname, email, access_token, refresh_token)
         очередного нового пользователя.
     """
-    del server
+    del e2e_server
     user_count = 0
 
     def _add_user() -> tuple[str, str, str, str, str, str]:
@@ -399,16 +596,17 @@ def e2e_add_user(server: subprocess.Popen[bytes]) -> AddUserFixture:
 
 
 @pytest.fixture
-def add_article(server: subprocess.Popen[bytes]) -> AddArticleFixture:
+def add_article(e2e_server: object) -> AddArticleFixture:
     """Дает функцию для публикации тестовой статьи через POST /articles.
 
     Args:
-        server: fixture тестового сервера (гарантирует порядок запуска).
+        e2e_server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
         Функция (access_token, tags=None, preview_text=None, preview_image=None,
         body=None) -> article_id; автор статьи — владелец access_token.
     """
+    del e2e_server
 
     def _add_article(
         access_token: str,
@@ -448,17 +646,18 @@ def add_article(server: subprocess.Popen[bytes]) -> AddArticleFixture:
 
 
 @pytest.fixture
-def add_comment(server: subprocess.Popen[bytes]) -> AddCommentFixture:
+def add_comment(e2e_server: object) -> AddCommentFixture:
     """Дает функцию для добавления тестового комментария верхнего уровня через
     POST /articles/{id}/comments.
 
     Args:
-        server: fixture тестового сервера (гарантирует порядок запуска).
+        e2e_server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
         Функция (access_token, article_id) -> id комментария;
         автор комментария — владелец access_token.
     """
+    del e2e_server
 
     def _add_comment(access_token: str, article_id: int) -> int:
         response = requests.post(
@@ -476,16 +675,17 @@ def add_comment(server: subprocess.Popen[bytes]) -> AddCommentFixture:
 
 
 @pytest.fixture
-def like_article(server: subprocess.Popen[bytes]) -> LikeArticleFixture:
+def like_article(e2e_server: object) -> LikeArticleFixture:
     """Дает функцию для лайка статьи через PUT /articles/{id}/like.
 
     Args:
-        server: fixture тестового сервера (гарантирует порядок запуска).
+        e2e_server: fixture тестового сервера (гарантирует порядок запуска).
 
     Returns:
         Функция (article_id, access_token); лайк ставится от имени
         владельца access_token.
     """
+    del e2e_server
 
     def _like_article(article_id: int, access_token: str) -> None:
         response = requests.put(

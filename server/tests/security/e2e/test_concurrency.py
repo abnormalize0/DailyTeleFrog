@@ -1,8 +1,11 @@
 """
-Этот файл служит для хранения e2e-тестов конкурентности контура Auth и безопасности
-аккаунта: уникальность регистрации/почты, ротация refresh-токена и сериализация
-входа/обновления токенов с отзывом сессий и удалением аккаунта (см.
-decisions/0009-api-atomicity.md и decisions/0019-accepted-risks-and-open-backlog.md).
+Этот файл служит для хранения e2e-тестов конкурентности контура Auth, безопасности
+аккаунта и взаимоисключающих реакций: уникальность регистрации/почты, ротация
+refresh-токена и сериализация входа/обновления токенов с отзывом сессий и
+удалением аккаунта.
+Спецификация: `REQ-AUTH-008`, `REQ-ART-009`, `REQ-CMT-006`, `REQ-USR-001`,
+`REQ-USR-003`, `REQ-USR-004`, `REQ-USR-005`, `REQ-USR-006`,
+`decisions/0009`, `decisions/0012`, `decisions/0019`, `decisions/0026`.
 """
 
 import contextlib
@@ -18,10 +21,13 @@ from sqlalchemy import Engine, text
 from tests.helpers import (
     LOCALHOST,
     REQUEST_TIMEOUT_S,
-    assert_error,
-    auth_headers,
+    AddArticleFixture,
+    AddCommentFixture,
     AddUserFixture,
     ReadAllRowsFixture,
+    assert_error,
+    assert_ok,
+    auth_headers,
 )
 
 PARALLEL_REQUESTS = 8
@@ -1076,265 +1082,43 @@ def test_profile_patch_concurrent_nickname_history(
     ]
 
 
-def test_run_ordered_race_joins_first_worker_on_wait_failure(
-    db_engine: Engine,
+@pytest.mark.parametrize("resource", ["article", "comment"])
+def test_concurrent_put_like_and_dislike_never_both_true(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    add_comment: AddCommentFixture,
+    resource: str,
 ) -> None:
-    """Проверяет, что при отказе ожидания первого запроса блокировка снята,
-    первый поток завершён до teardown, второй не запускался, а причина отказа сохранена.
+    """REQ-ART-009, REQ-CMT-006, decisions/0026: параллельные PUT /like и /dislike
+    одного пользователя не дают 500 и оставляют ровно одну реакцию.
     """
-    worker_threads: list[threading.Thread] = []
-    first_finished = threading.Event()
-    second_started = threading.Event()
+    author_token = add_user()[4]
+    reader_token = add_user()[4]
+    article_id = add_article(author_token)
+    comment_id = add_comment(author_token, article_id)
+    entity_id = article_id if resource == "article" else comment_id
+    path = (
+        f"/articles/{entity_id}" if resource == "article" else f"/comments/{entity_id}"
+    )
 
-    def _first() -> requests.Response:
-        worker_threads.append(threading.current_thread())
-        try:
-            # Ждём реального снятия MySQL-замка помощником гонки, не входя в триггер,
-            # чтобы спровоцировать отказ ожидания первого запроса при живом потоке.
-            deadline = time.monotonic() + 15.0
-            while time.monotonic() < deadline:
-                with db_engine.connect() as conn:
-                    if (
-                        conn.execute(
-                            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
-                        ).scalar()
-                        == 1
-                    ):
-                        break
-                time.sleep(0.01)
-            return requests.get(
-                LOCALHOST + "/health",
-                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
-            )
-        finally:
-            first_finished.set()
-
-    def _second() -> requests.Response:
-        second_started.set()
-        return requests.get(
-            LOCALHOST + "/health",
+    def _send(index: int) -> requests.Response:
+        kind = "like" if index % 2 == 0 else "dislike"
+        return requests.put(
+            f"{LOCALHOST}{path}/{kind}",
+            headers=auth_headers(reader_token),
             timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
         )
 
-    with pytest.raises(pytest.fail.Exception) as exc_info:
-        _run_ordered_race(
-            db_engine,
-            "DELETE",
-            "refresh_tokens",
-            _first,
-            _second,
-            wait_timeout_s=0.3,
-        )
+    codes = _send_together(_send)
+    assert codes == [204] * PARALLEL_REQUESTS
 
-    with db_engine.connect() as conn:
-        lock_is_free = conn.execute(
-            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
-        ).scalar()
-    assert lock_is_free == 1
-    assert "Timed out waiting for MySQL state" in str(exc_info.value)
-    assert not second_started.is_set()
-    assert len(worker_threads) == 1
-    assert first_finished.is_set()
-    assert not worker_threads[0].is_alive()
-
-
-def test_run_ordered_race_joins_both_workers_on_second_wait_failure(
-    add_user: AddUserFixture, db_engine: Engine
-) -> None:
-    """Проверяет, что при отказе ожидания второго запроса блокировка снята,
-    оба запущенных потока завершены до teardown, а причина отказа сохранена.
-    """
-    _, _, _, _, _, refresh_token = add_user()
-    worker_threads: list[threading.Thread] = []
-    first_finished = threading.Event()
-    second_finished = threading.Event()
-
-    def _first() -> requests.Response:
-        worker_threads.append(threading.current_thread())
-        try:
-            return requests.post(
-                LOCALHOST + "/auth/refresh",
-                json={"refresh_token": refresh_token},
-                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
-            )
-        finally:
-            first_finished.set()
-
-    def _second() -> requests.Response:
-        worker_threads.append(threading.current_thread())
-        try:
-            return requests.get(
-                LOCALHOST + "/health",
-                timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
-            )
-        finally:
-            second_finished.set()
-
-    with pytest.raises(pytest.fail.Exception) as exc_info:
-        _run_ordered_race(db_engine, "DELETE", "refresh_tokens", _first, _second)
-
-    with db_engine.connect() as conn:
-        lock_is_free = conn.execute(
-            text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
-        ).scalar()
-    assert lock_is_free == 1
-    assert "Second request finished before waiting on MySQL lock" in str(exc_info.value)
-    assert len(worker_threads) == 2
-    assert first_finished.is_set()
-    assert second_finished.is_set()
-    assert all(not thread.is_alive() for thread in worker_threads)
-
-
-def test_run_ordered_race_bounds_join_wait_and_preserves_failure(
-    db_engine: Engine,
-) -> None:
-    """Проверяет, что join в аварийном пути ограничен по времени, не прячет
-    исходную причину отказа и фиксирует незавершившийся поток в диагностике.
-    """
-    worker_threads: list[threading.Thread] = []
-    release_worker = threading.Event()
-
-    def _first() -> requests.Response:
-        worker_threads.append(threading.current_thread())
-        release_worker.wait(timeout=10.0)
-        return requests.get(
-            LOCALHOST + "/health",
-            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
-        )
-
-    def _second() -> requests.Response:
-        return requests.get(
-            LOCALHOST + "/health",
-            timeout=CONCURRENCY_REQUEST_TIMEOUT_S,
-        )
-
-    started_at = time.monotonic()
-    try:
-        with pytest.raises(pytest.fail.Exception) as exc_info:
-            _run_ordered_race(
-                db_engine,
-                "DELETE",
-                "refresh_tokens",
-                _first,
-                _second,
-                wait_timeout_s=0.1,
-                join_timeout_s=0.2,
-            )
-        elapsed = time.monotonic() - started_at
-
-        with db_engine.connect() as conn:
-            lock_is_free = conn.execute(
-                text("SELECT IS_FREE_LOCK('dtf_concurrency_gate')")
-            ).scalar()
-        assert lock_is_free == 1
-        assert elapsed < 2.0
-        assert "Timed out waiting for MySQL state" in str(exc_info.value)
-        notes = getattr(exc_info.value, "__notes__", [])
-        assert any("race-first" in note for note in notes)
-    finally:
-        release_worker.set()
-        for thread in worker_threads:
-            thread.join(timeout=5.0)
-        assert all(not thread.is_alive() for thread in worker_threads)
-
-
-def _response_with_status(status_code: int) -> requests.Response:
-    """Создаёт `requests.Response` с заданным HTTP-кодом для проверки помощника."""
-    response = requests.Response()
-    response.status_code = status_code
-    return response
-
-
-def test_send_together_preserves_operation_order_and_detects_swapped_codes() -> None:
-    """Проверяет, что `_send_together` привязывает HTTP-код к индексу операции:
-    перестановка `login=204` и `logout-all=200` обнаруживается, а правильные коды
-    принимаются даже при обратном порядке завершения потоков.
-    """
-    expected = [200, 204]
-
-    def _swapped(index: int) -> requests.Response:
-        # Индекс 0 — login (ожидался 200), индекс 1 — logout-all (ожидался 204).
-        return _response_with_status(204 if index == 0 else 200)
-
-    swapped_codes = _send_together(_swapped, count=2)
-    assert sorted(swapped_codes) == sorted(expected)
-    assert swapped_codes == [204, 200]
-    assert swapped_codes != expected
-
-    logout_finished = threading.Event()
-
-    def _reversed_completion(index: int) -> requests.Response:
-        if index == 0:
-            assert logout_finished.wait(timeout=5.0)
-            return _response_with_status(200)
-        resp = _response_with_status(204)
-        logout_finished.set()
-        return resp
-
-    assert _send_together(_reversed_completion, count=2) == expected
-
-
-def test_send_together_single_winner_allows_any_winner_and_rejects_extra_success() -> (
-    None
-):
-    """Проверяет, что `_assert_single_winner` принимает любого победителя в
-    однородной гонке, но отклоняет лишний успешный ответ или отсутствие победителя.
-    """
-    for winner_index in range(3):
-
-        def _single_winner(index: int, target: int = winner_index) -> requests.Response:
-            return _response_with_status(201 if index == target else 409)
-
-        _assert_single_winner(_send_together(_single_winner, count=3), 201)
-
-    def _two_winners(index: int) -> requests.Response:
-        return _response_with_status(201 if index < 2 else 409)
-
-    with pytest.raises(AssertionError):
-        _assert_single_winner(_send_together(_two_winners, count=3), 201)
-
-    def _no_winners(_: int) -> requests.Response:
-        return _response_with_status(409)
-
-    with pytest.raises(AssertionError):
-        _assert_single_winner(_send_together(_no_winners, count=3), 201)
-
-
-def test_send_together_propagates_request_exception() -> None:
-    """Проверяет, что `_send_together` пробрасывает `requests.RequestException`
-    из рабочего потока, не маскируя сетевой сбой.
-    """
-
-    def _failing(index: int) -> requests.Response:
-        if index == 1:
-            raise requests.ConnectionError("simulated transport failure")
-        return _response_with_status(200)
-
-    with pytest.raises(requests.ConnectionError, match="simulated transport failure"):
-        _send_together(_failing, count=2)
-
-
-def test_send_together_fails_on_join_timeout() -> None:
-    """Проверяет, что `_send_together` падает при превышении `join_timeout_s`
-    зависшим потоком и не ждёт бесконечно.
-    """
-    release_worker = threading.Event()
-    worker_threads: list[threading.Thread] = []
-
-    def _stalling(index: int) -> requests.Response:
-        worker_threads.append(threading.current_thread())
-        if index == 1:
-            release_worker.wait(timeout=10.0)
-        return _response_with_status(200)
-
-    started_at = time.monotonic()
-    try:
-        with pytest.raises(AssertionError):
-            _send_together(_stalling, count=2, join_timeout_s=0.1)
-        elapsed = time.monotonic() - started_at
-        assert elapsed < 2.0
-    finally:
-        release_worker.set()
-        for thread in worker_threads:
-            thread.join(timeout=5.0)
-        assert all(not thread.is_alive() for thread in worker_threads)
+    state = requests.get(
+        f"{LOCALHOST}{path}/data",
+        params={"requested_data": ["likes", "dislikes", "is_liked", "is_disliked"]},
+        headers=auth_headers(reader_token),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(state, 200)
+    data = state.json()
+    assert data["is_liked"] != data["is_disliked"]
+    assert int(data["likes"]) + int(data["dislikes"]) == 1

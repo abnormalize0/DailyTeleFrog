@@ -3,3 +3,5 @@
 pytest==9.2.0
 requests==2.34.2
 python-dotenv==1.2.4
+coverage==7.18.1
+mutmut==2.5.1

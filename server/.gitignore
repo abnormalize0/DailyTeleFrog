@@ -4,9 +4,12 @@
 __pycache__*
 build*
 
-# Результаты тестов
+# Результаты тестов, покрытия и мутационного тестирования
 /test_logs
 /test_tmp
+/coverage.json
+/htmlcov
+/mutants
 /quality/.cache/
 
 # Файлы и папки, начинающиеся с точки

@@ -199,3 +199,27 @@ ignore_names = [
     "sub_users",
     "blocked_users",
 ]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+patch = ["subprocess"]
+source = ["src"]
+include = ["src/*", "start.py"]
+omit = ["*/tests/*", "src/conftest.py"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "@overload",
+    "@typing.overload",
+    "^\\s*\\.\\.\\.\\s*$",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]
+
+[tool.mutmut]
+# mutmut 2.5.1 (v3 несовместим с top-level пакетом `src.*`).
+paths_to_mutate = "src/request_status.py,src/backend.py,src/db/auth.py,src/db/user.py,src/db/article.py,src/db/article_feed.py,src/db/comment.py,src/db/rows.py,src/api/text_rules.py,src/api/validation.py,src/api/schemas/"
+tests_dir = "src/"
+runner = "python3 -m pytest src -x -q"

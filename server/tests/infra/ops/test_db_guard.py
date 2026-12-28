@@ -14,6 +14,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 import src.conftest as src_conftest
+import tests.conftest as tests_conftest
 from src.conftest import CommitRows
 from src.db import scheme
 from src.tests.db_guard import (
@@ -351,3 +352,94 @@ def test_unit_db_engine_fixture_disposes_pool_on_teardown(db_engine: Engine) -> 
         event.remove(created_engine, "engine_disposed", _on_disposed)
         if not disposed:
             created_engine.dispose()
+
+
+def test_e2e_fixtures_refuse_unsafe_targets_and_dispose_pool(
+    db_engine: Engine,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Фикстуры `tests/conftest.py` (`db_engine` и `server`) отказывают до DDL
+    при совпадении с prod URL (в т.ч. под другими реквизитами), non-test схеме
+    без prod URL и невалидном `MVP_DB_URL_PRODUCTION`, не раскрывая пароли и
+    сохраняя контрольную строку в БД; пул освобождается при teardown.
+    """
+    sentinel_username = "e2e_guard_sentinel"
+    with Session(db_engine) as seed:
+        if seed.get(scheme.User, sentinel_username) is None:
+            seed.add(user_row(sentinel_username))
+            seed.commit()
+
+    test_url = os.environ["MVP_DB_URL_TEST"]
+    prod_secret = "super_secret_e2e_prod_password_789"
+    other_creds = _same_target_with_other_credentials(test_url, prod_secret)
+    raw_db_engine = inspect.unwrap(tests_conftest.db_engine)
+    raw_server = inspect.unwrap(tests_conftest.server)
+
+    for prod_url in (test_url, other_creds):
+        monkeypatch.setenv("MVP_DB_URL_PRODUCTION", prod_url)
+        for gen in (raw_db_engine(), raw_server(db_engine, request)):
+            try:
+                with pytest.raises(RuntimeError) as exc_info:
+                    next(gen)
+                assert prod_secret not in str(exc_info.value)
+            finally:
+                gen.close()
+        with Session(db_engine) as verify:
+            assert (
+                verify.scalar(
+                    select(scheme.User.username).where(
+                        scheme.User.username == sentinel_username
+                    )
+                )
+                == sentinel_username
+            )
+
+    # Невалидный prod URL и non-test схема без prod URL блокируются fail-closed.
+    bad_secret = "invalid_prod_e2e_secret_654"
+    monkeypatch.setenv(
+        "MVP_DB_URL_PRODUCTION", f"mysql://user:{bad_secret}@host:port/dailytelefrog"
+    )
+    gen_bad: Generator[Engine, None, None] = raw_db_engine()
+    try:
+        with pytest.raises(RuntimeError) as exc_bad:
+            next(gen_bad)
+        assert bad_secret not in str(exc_bad.value)
+    finally:
+        gen_bad.close()
+
+    parsed = make_url(test_url)
+    test_secret = "super_secret_e2e_test_password_321"
+    unsafe_url = parsed.set(
+        password=test_secret, database="dailytelefrog"
+    ).render_as_string(hide_password=False)
+    monkeypatch.setenv("MVP_DB_URL_PRODUCTION", "")
+    monkeypatch.setenv("MVP_DB_URL_TEST", unsafe_url)
+    gen_unsafe: Generator[Engine, None, None] = raw_db_engine()
+    try:
+        with pytest.raises(RuntimeError) as exc_unsafe:
+            next(gen_unsafe)
+        assert test_secret not in str(exc_unsafe.value)
+    finally:
+        gen_unsafe.close()
+
+    # Teardown фикстуры tests/conftest.py::db_engine освобождает пул.
+    monkeypatch.setenv("MVP_DB_URL_TEST", test_url)
+    assert inspect.isgeneratorfunction(raw_db_engine)
+    gen_ok: Generator[Engine, None, None] = raw_db_engine()
+    created = next(gen_ok)
+    orig_pool = created.pool
+    disposed = False
+
+    def _on_disposed(_engine: Engine) -> None:
+        nonlocal disposed
+        disposed = True
+
+    event.listen(created, "engine_disposed", _on_disposed)
+    try:
+        gen_ok.close()
+        assert disposed is True and created.pool is not orig_pool
+    finally:
+        event.remove(created, "engine_disposed", _on_disposed)
+        if not disposed:
+            created.dispose()

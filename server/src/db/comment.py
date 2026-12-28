@@ -5,7 +5,7 @@
 
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
-from typing import Literal
+from typing import Literal, overload
 from . import scheme, user
 from .scheme.base import ReactionType
 import time
@@ -447,6 +447,27 @@ def answers(
     return children_by_parent.get(id, [])
 
 
+@overload
+def from_article(
+    session: Session,
+    article_id: int,
+    username: str | None = None,
+    check_exists: Literal[True] = True,
+    comments_sort: CommentSort = DEFAULT_COMMENT_SORT,
+) -> tuple[request_status.Status, list[dict[str, object]] | None]: ...
+
+
+@overload
+def from_article(
+    session: Session,
+    article_id: int,
+    username: str | None = None,
+    *,
+    check_exists: Literal[False],
+    comments_sort: CommentSort = DEFAULT_COMMENT_SORT,
+) -> tuple[request_status.Status, list[dict[str, object]]]: ...
+
+
 def from_article(
     session: Session,
     article_id: int,
@@ -783,6 +804,18 @@ def _count_reactions(session: Session, comment_id: int) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
+@overload
+def likes_count(
+    session: Session, comment_id: int, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, int | None]: ...
+
+
+@overload
+def likes_count(
+    session: Session, comment_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
+
+
 def likes_count(
     session: Session, comment_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
@@ -803,6 +836,18 @@ def likes_count(
     return request_status.Status.ok(), _count_likes(session, comment_id)
 
 
+@overload
+def dislikes_count(
+    session: Session, comment_id: int, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, int | None]: ...
+
+
+@overload
+def dislikes_count(
+    session: Session, comment_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, int]: ...
+
+
 def dislikes_count(
     session: Session, comment_id: int, *, check_exists: bool = True
 ) -> tuple[request_status.Status, int | None]:
@@ -821,6 +866,18 @@ def dislikes_count(
     if check_exists and is_comment_not_exist(session, comment_id):
         return request_status.not_found("comment with id", comment_id), None
     return request_status.Status.ok(), _count_dislikes(session, comment_id)
+
+
+@overload
+def reaction_counts(
+    session: Session, comment_id: int, *, check_exists: Literal[True] = True
+) -> tuple[request_status.Status, tuple[int, int] | None]: ...
+
+
+@overload
+def reaction_counts(
+    session: Session, comment_id: int, *, check_exists: Literal[False]
+) -> tuple[request_status.Status, tuple[int, int]]: ...
 
 
 def reaction_counts(

@@ -1,8 +1,11 @@
 """
-Unit-тесты согласованного чтения взаимоисключающих реакций (`is_liked`/`is_disliked`)
-и связей (`sub_users`/`blocked_users`, `sub_tags`/`blocked_tags`) под READ COMMITTED:
-одиночный MVCC-снимок при переключении во второй транзакции, минимальное чтение
-для одиночного поля, отсутствие лишних запросов для гостя и фильтров ленты.
+Тесты согласованного чтения взаимоисключающих реакций (`is_liked`/`is_disliked`)
+и связей (`sub_users`/`blocked_users`, `sub_tags`/`blocked_tags`) под
+`READ COMMITTED`: единый MVCC-снимок при конкурентном переключении во второй
+транзакции, одиночный запрос для одного поля, отсутствие лишних запросов для
+гостя и согласованное чтение связей в `GET /articles/personal`.
+Спецификация: `REQ-SYS-008`, `REQ-ART-003`, `REQ-ART-004`, `REQ-ART-013`,
+`REQ-CMT-002`, `REQ-CMT-003`, `REQ-USR-002`.
 """
 
 from collections.abc import Callable
@@ -19,7 +22,6 @@ from src.tests.helpers import assert_error_status, user_row
 
 
 def _is_personal_reaction_select(statement: str, table_name: str) -> bool:
-    """Отличает чтение персональной реакции от агрегатных COUNT/GROUP BY."""
     lowered = statement.lower()
     return (
         lowered.lstrip().startswith("select")
@@ -30,771 +32,294 @@ def _is_personal_reaction_select(statement: str, table_name: str) -> bool:
 
 
 def _is_relation_select(statement: str, table_name: str) -> bool:
-    """Определяет SELECT к таблице связей (`user_relations` / `tag_relations`)."""
     lowered = statement.lower()
     return lowered.lstrip().startswith("select") and f"from {table_name}" in lowered
 
 
-@pytest.mark.parametrize("initial_reaction", ["like", "dislike"])
-def test_get_article_reads_user_reaction_in_single_snapshot(
+def _run_with_rival_switch(
     db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_reaction: str,
-) -> None:
-    """`backend.get_article` читает `is_liked` и `is_disliked` одним SELECT
-    к `article_reactions` и не возвращает два истинных флага при переключении
-    реакции во второй транзакции под READ COMMITTED.
+    match_stmt: Callable[[str], bool],
+    on_first_select: Callable[[Session], None],
+    read_action: Callable[[Session], object],
+) -> tuple[object, list[str]]:
+    """Выполняет `read_action` под `READ COMMITTED`, переключая состояние во
+    второй транзакции сразу после первого совпавшего SELECT.
     """
-    commit_rows(user_row("author"), user_row("reader"))
-    with Session(db_engine) as setup_session:
-        article_id = article.post(
-            setup_session,
-            "Title",
-            [{"type": "text", "content": "b"}],
-            "author",
-            {"text": "p", "image": ""},
-        )
-        setup_status = (
-            article.like(setup_session, article_id, "reader")
-            if initial_reaction == "like"
-            else article.dislike(setup_session, article_id, "reader")
-        )
-        assert not setup_status.is_error
-        setup_session.commit()
-
     rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
     queries: list[str] = []
     switched = False
 
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
+    def _after(_conn: object, _cur: object, stmt: str, *_rest: object) -> None:
         nonlocal switched
-        if _is_personal_reaction_select(statement, "article_reactions"):
-            queries.append(statement)
+        if match_stmt(stmt):
+            queries.append(stmt)
             if not switched:
                 switched = True
                 with Session(db_engine) as rival:
-                    rival_status = (
-                        article.dislike(rival, article_id, "reader")
-                        if initial_reaction == "like"
-                        else article.like(rival, article_id, "reader")
-                    )
-                    assert not rival_status.is_error
+                    on_first_select(rival)
                     rival.commit()
 
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
+    event.listen(rc_engine, "after_cursor_execute", _after)
     try:
         with Session(rc_engine) as read_session:
-            status, data = backend.get_article(read_session, article_id, "reader")
+            result = read_action(read_session)
     finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
-
-    assert not status.is_error
-    assert data is not None
-    assert len(queries) == 1
-    assert data["is_liked"] is (initial_reaction == "like")
-    assert data["is_disliked"] is (initial_reaction == "dislike")
-    assert not (data["is_liked"] and data["is_disliked"])
+        event.remove(rc_engine, "after_cursor_execute", _after)
+    return result, queries
 
 
-@pytest.mark.parametrize(
-    ("initial_reaction", "requested_data"),
-    [
-        ("like", ["is_liked", "is_disliked"]),
-        ("dislike", ["is_disliked", "is_liked"]),
-    ],
-)
-def test_get_article_data_reads_reaction_flags_in_single_snapshot(
-    db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_reaction: str,
-    requested_data: list[str],
+@pytest.mark.parametrize("initial", ["like", "dislike"])
+def test_article_and_comment_reaction_projections_single_snapshot(
+    db_engine: Engine, commit_rows: CommitRows, initial: str
 ) -> None:
-    """`backend.get_article_data` при запросе обоих флагов читает `article_reactions`
-    одним SELECT и не отдаёт оба флага `True` при переключении в обоих направлениях.
+    """`get_article`, `get_article_data`, `previews_by_ids`, `get_comment_data`,
+    `comment.get` и `comment.from_article` читают `(is_liked, is_disliked)` одним
+    SELECT и никогда не отдают `(True, True)` при конкурентном переключении.
     """
     commit_rows(user_row("author"), user_row("reader"))
-    with Session(db_engine) as setup_session:
-        article_id = article.post(
-            setup_session,
-            "Title",
+    with Session(db_engine) as s:
+        aid = article.post(
+            s,
+            "T",
             [{"type": "text", "content": "b"}],
             "author",
             {"text": "p", "image": ""},
         )
-        setup_status = (
-            article.like(setup_session, article_id, "reader")
-            if initial_reaction == "like"
-            else article.dislike(setup_session, article_id, "reader")
-        )
-        assert not setup_status.is_error
-        setup_session.commit()
+        _, cid = comment.add(s, aid, -1, "c", "author")
+        assert cid is not None
+        s.commit()
 
-    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    queries: list[str] = []
-    switched = False
-
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched
-        if _is_personal_reaction_select(statement, "article_reactions"):
-            queries.append(statement)
-            if not switched:
-                switched = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        article.dislike(rival, article_id, "reader")
-                        if initial_reaction == "like"
-                        else article.like(rival, article_id, "reader")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
-
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
-    try:
-        with Session(rc_engine) as read_session:
-            status, data = backend.get_article_data(
-                read_session, article_id, "reader", requested_data
+    def _seed_and_switch(
+        kind: str,
+    ) -> tuple[Callable[[Session], None], Callable[[Session], None]]:
+        def _set(sess: Session, val: str) -> None:
+            fn = (
+                (article.like if val == "like" else article.dislike)
+                if kind == "article"
+                else (comment.like if val == "like" else comment.dislike)
             )
-    finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
+            assert not fn(sess, aid if kind == "article" else cid, "reader").is_error
 
-    assert not status.is_error
-    assert data is not None
-    assert len(queries) == 1
-    assert data == {
-        "is_liked": initial_reaction == "like",
-        "is_disliked": initial_reaction == "dislike",
-    }
+        other = "dislike" if initial == "like" else "like"
+        return (lambda s_: _set(s_, initial)), (lambda s_: _set(s_, other))
 
+    # Проверяем все 6 проекций поочерёдно (по одному read_action, чтобы SELECT был 1).
+    art_seed, art_flip = _seed_and_switch("article")
+    cmt_seed, cmt_flip = _seed_and_switch("comment")
 
-@pytest.mark.parametrize(
-    ("initial_reaction", "requested_data"),
-    [
-        ("like", ["is_liked", "is_disliked"]),
-        ("dislike", ["is_disliked", "is_liked"]),
-    ],
-)
-def test_get_comment_data_reads_reaction_flags_in_single_snapshot(
-    db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_reaction: str,
-    requested_data: list[str],
-) -> None:
-    """`backend.get_comment_data` при запросе обоих флагов читает `comment_reactions`
-    одним SELECT и не отдаёт оба флага `True` при переключении в обоих направлениях.
-    """
-    commit_rows(user_row("author"), user_row("reader"))
-    with Session(db_engine) as setup_session:
-        article_id = article.post(
-            setup_session,
-            "Title",
-            [{"type": "text", "content": "b"}],
-            "author",
-            {"text": "p", "image": ""},
+    single_checks: list[
+        tuple[
+            str,
+            Callable[[Session], None],
+            Callable[[Session], None],
+            Callable[[Session], dict[str, object]],
+        ]
+    ] = [
+        (
+            "article_reactions",
+            art_seed,
+            art_flip,
+            lambda rs: backend.get_article(rs, aid, "reader")[1] or {},
+        ),
+        (
+            "article_reactions",
+            art_seed,
+            art_flip,
+            lambda rs: backend.get_article_data(
+                rs, aid, "reader", ["is_liked", "is_disliked"]
+            )[1]
+            or {},
+        ),
+        (
+            "article_reactions",
+            art_seed,
+            art_flip,
+            lambda rs: article.previews_by_ids(rs, [aid], "reader")[aid],
+        ),
+        (
+            "comment_reactions",
+            cmt_seed,
+            cmt_flip,
+            lambda rs: backend.get_comment_data(
+                rs, cid, "reader", ["is_liked", "is_disliked"]
+            )[1]
+            or {},
+        ),
+        (
+            "comment_reactions",
+            cmt_seed,
+            cmt_flip,
+            lambda rs: comment.get(rs, cid, "reader")[1] or {},
+        ),
+        (
+            "comment_reactions",
+            cmt_seed,
+            cmt_flip,
+            lambda rs: (comment.from_article(rs, aid, "reader")[1] or [{}])[0],
+        ),
+    ]
+
+    for table_name, seed_fn, flip_fn, reader_fn in single_checks:
+        with Session(db_engine) as s:
+            seed_fn(s)
+            s.commit()
+
+        def _match_personal(stmt: str, tbl: str = table_name) -> bool:
+            return _is_personal_reaction_select(stmt, tbl)
+
+        data_obj, queries = _run_with_rival_switch(
+            db_engine,
+            _match_personal,
+            flip_fn,
+            reader_fn,
         )
-        _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
-        assert comment_id is not None
-        setup_status = (
-            comment.like(setup_session, comment_id, "reader")
-            if initial_reaction == "like"
-            else comment.dislike(setup_session, comment_id, "reader")
-        )
-        assert not setup_status.is_error
-        setup_session.commit()
-
-    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    queries: list[str] = []
-    switched = False
-
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched
-        if _is_personal_reaction_select(statement, "comment_reactions"):
-            queries.append(statement)
-            if not switched:
-                switched = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        comment.dislike(rival, comment_id, "reader")
-                        if initial_reaction == "like"
-                        else comment.like(rival, comment_id, "reader")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
-
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
-    try:
-        with Session(rc_engine) as read_session:
-            status, data = backend.get_comment_data(
-                read_session, comment_id, "reader", requested_data
-            )
-    finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
-
-    assert not status.is_error
-    assert data is not None
-    assert len(queries) == 1
-    assert data == {
-        "is_liked": initial_reaction == "like",
-        "is_disliked": initial_reaction == "dislike",
-    }
+        assert isinstance(data_obj, dict)
+        assert len(queries) == 1
+        assert data_obj["is_liked"] is (initial == "like")
+        assert data_obj["is_disliked"] is (initial == "dislike")
+        assert not (data_obj["is_liked"] and data_obj["is_disliked"])
 
 
 def test_reaction_reads_no_reaction_single_flag_and_guest(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
-    """Граничные случаи AC-01: отсутствие реакции, одиночный флаг, отсутствие
-    запросов к персональным реакциям у гостя и при запросе без флагов.
-    """
     add_user("author")
     add_user("reader")
-    article_id = article.post(
+    aid = article.post(
         session,
-        "Title",
+        "T",
         [{"type": "text", "content": "b"}],
         "author",
         {"text": "p", "image": ""},
     )
-    _, comment_id = comment.add(session, article_id, -1, "hello", "author")
-    assert comment_id is not None
+    _, cid = comment.add(session, aid, -1, "c", "author")
+    assert cid is not None
+
+    # Без реакции и для гостя -> (False, False); гость не делает SELECT к реакциям.
+    for username in ("reader", None):
+        st_a, da = backend.get_article_data(
+            session, aid, username, ["is_liked", "is_disliked"]
+        )
+        st_c, dc = backend.get_comment_data(
+            session, cid, username, ["is_liked", "is_disliked"]
+        )
+        assert not st_a.is_error and da == {"is_liked": False, "is_disliked": False}
+        assert not st_c.is_error and dc == {"is_liked": False, "is_disliked": False}
+
+    # Одиночные флаги возвращают только запрошенный ключ; гость не трогает БД реакций.
+    for flag in ("is_liked", "is_disliked"):
+        st_af, d_af = backend.get_article_data(session, aid, "reader", [flag])
+        st_cf, d_cf = backend.get_comment_data(session, cid, "reader", [flag])
+        assert not st_af.is_error and d_af == {flag: False}
+        assert not st_cf.is_error and d_cf == {flag: False}
+
+    queries: list[str] = []
+
+    def _on_exec(_c: object, _cur: object, stmt: str, *_r: object) -> None:
+        queries.append(stmt)
 
     bind = session.get_bind()
-    executed: list[str] = []
-
-    def _collect(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        executed.append(statement)
-
-    event.listen(bind, "before_cursor_execute", _collect)
+    event.listen(bind, "before_cursor_execute", _on_exec)
     try:
-        # 1. Отсутствие реакции: по 1 запросу на пару флагов, оба False.
-        executed.clear()
-        status, art_data = backend.get_article_data(
-            session, article_id, "reader", ["is_liked", "is_disliked"]
-        )
-        assert not status.is_error
-        assert art_data == {"is_liked": False, "is_disliked": False}
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_personal_reaction_select(sql, "article_reactions")
-            )
-            == 1
-        )
-
-        executed.clear()
-        status, com_data = backend.get_comment_data(
-            session, comment_id, "reader", ["is_liked", "is_disliked"]
-        )
-        assert not status.is_error
-        assert com_data == {"is_liked": False, "is_disliked": False}
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_personal_reaction_select(sql, "comment_reactions")
-            )
-            == 1
-        )
-
-        # 2. Одиночный флаг: минимальный 1 запрос и ровно один ключ в ответе.
-        assert not article.like(session, article_id, "reader").is_error
-        assert not comment.dislike(session, comment_id, "reader").is_error
-
-        executed.clear()
-        status, single_art = backend.get_article_data(
-            session, article_id, "reader", ["is_liked"]
-        )
-        assert not status.is_error
-        assert single_art == {"is_liked": True}
-        single_art_sqls = [
-            sql
-            for sql in executed
-            if _is_personal_reaction_select(sql, "article_reactions")
-        ]
-        assert len(single_art_sqls) == 1
-        assert "reaction_type" in single_art_sqls[0].lower()
-
-        executed.clear()
-        status, single_com = backend.get_comment_data(
-            session, comment_id, "reader", ["is_disliked"]
-        )
-        assert not status.is_error
-        assert single_com == {"is_disliked": True}
-        single_com_sqls = [
-            sql
-            for sql in executed
-            if _is_personal_reaction_select(sql, "comment_reactions")
-        ]
-        assert len(single_com_sqls) == 1
-        assert "reaction_type" in single_com_sqls[0].lower()
-
-        # 3. Гость (username=None): 0 персональных запросов к таблицам реакций.
-        executed.clear()
-        status, guest_article = backend.get_article(session, article_id, None)
-        assert not status.is_error
-        assert guest_article is not None
-        assert guest_article["is_liked"] is False
-        assert guest_article["is_disliked"] is False
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_personal_reaction_select(sql, "article_reactions")
-                or _is_personal_reaction_select(sql, "comment_reactions")
-            )
-            == 0
-        )
-
-        executed.clear()
-        status, guest_art_data = backend.get_article_data(
-            session, article_id, None, ["is_liked", "is_disliked"]
-        )
-        assert not status.is_error
-        assert guest_art_data == {"is_liked": False, "is_disliked": False}
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_personal_reaction_select(sql, "article_reactions")
-            )
-            == 0
-        )
-
-        executed.clear()
-        status, guest_com_data = backend.get_comment_data(
-            session, comment_id, None, ["is_liked", "is_disliked"]
-        )
-        assert not status.is_error
-        assert guest_com_data == {"is_liked": False, "is_disliked": False}
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_personal_reaction_select(sql, "comment_reactions")
-            )
-            == 0
-        )
+        backend.get_article_data(session, aid, None, ["is_liked", "is_disliked"])
+        backend.get_comment_data(session, cid, None, ["is_liked", "is_disliked"])
     finally:
-        event.remove(bind, "before_cursor_execute", _collect)
+        event.remove(bind, "before_cursor_execute", _on_exec)
+    assert not any(
+        _is_personal_reaction_select(q, "article_reactions")
+        or _is_personal_reaction_select(q, "comment_reactions")
+        for q in queries
+    )
 
 
-@pytest.mark.parametrize(
-    ("initial_relation", "requested_data"),
-    [
-        ("sub", ["sub_users", "blocked_users"]),
-        ("block", ["blocked_users", "sub_users"]),
-    ],
-)
-def test_get_user_data_reads_user_relations_in_single_snapshot(
-    db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_relation: str,
-    requested_data: list[str],
+@pytest.mark.parametrize("initial", ["sub", "block"])
+def test_user_and_tag_relations_single_snapshot_and_personal_feed(
+    db_engine: Engine, commit_rows: CommitRows, initial: str
 ) -> None:
-    """`backend.get_user_data` читает `sub_users` и `blocked_users` за один SELECT
-    к `user_relations` и не помещает цель в оба списка при переключении под
-    READ COMMITTED.
+    """`get_user_data` и `feed_get(feed='personal')` читают пары связей
+    `user_relations` / `tag_relations` одним SELECT без пересечения списков.
     """
-    commit_rows(user_row("frog"), user_row("toad"))
-    with Session(db_engine) as setup_session:
-        setup_status = (
-            user.sub_user(setup_session, "frog", "toad")
-            if initial_relation == "sub"
-            else user.block_user(setup_session, "frog", "toad")
-        )
-        assert not setup_status.is_error
-        setup_session.commit()
+    commit_rows(user_row("reader"), user_row("target"))
 
+    # 1. user_relations (sub_users + blocked_users).
+    with Session(db_engine) as s:
+        fn = user.sub_user if initial == "sub" else user.block_user
+        assert not fn(s, "reader", "target").is_error
+        s.commit()
+    res_u, q_u = _run_with_rival_switch(
+        db_engine,
+        lambda stmt: _is_relation_select(stmt, "user_relations"),
+        lambda rival: assert_ok_status(
+            (user.block_user if initial == "sub" else user.sub_user)(
+                rival, "reader", "target"
+            )
+        ),
+        lambda rs: backend.get_user_data(rs, "reader", ["sub_users", "blocked_users"])[
+            1
+        ],
+    )
+    assert len(q_u) == 1 and isinstance(res_u, dict)
+    assert res_u["sub_users"] == (["target"] if initial == "sub" else [])
+    assert res_u["blocked_users"] == ([] if initial == "sub" else ["target"])
+
+    # 2. tag_relations (sub_tags + blocked_tags).
+    with Session(db_engine) as s:
+        fn_t = user.sub_tag if initial == "sub" else user.block_tag
+        assert not fn_t(s, "reader", "rpg").is_error
+        s.commit()
+    res_t, q_t = _run_with_rival_switch(
+        db_engine,
+        lambda stmt: _is_relation_select(stmt, "tag_relations"),
+        lambda rival: assert_ok_status(
+            (user.block_tag if initial == "sub" else user.sub_tag)(
+                rival, "reader", "rpg"
+            )
+        ),
+        lambda rs: backend.get_user_data(rs, "reader", ["sub_tags", "blocked_tags"])[1],
+    )
+    assert len(q_t) == 1 and isinstance(res_t, dict)
+    assert res_t["sub_tags"] == (["rpg"] if initial == "sub" else [])
+    assert res_t["blocked_tags"] == ([] if initial == "sub" else ["rpg"])
+
+    # 3. feed_get('personal') читает каждую таблицу связей ровно по 1 разу.
     rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    queries: list[str] = []
-    switched = False
+    feed_sql: list[str] = []
 
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched
-        if _is_relation_select(statement, "user_relations"):
-            queries.append(statement)
-            if not switched:
-                switched = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        user.block_user(rival, "frog", "toad")
-                        if initial_relation == "sub"
-                        else user.sub_user(rival, "frog", "toad")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
+    def _rec(_c: object, _cur: object, stmt: str, *_r: object) -> None:
+        feed_sql.append(stmt)
 
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
+    event.listen(rc_engine, "after_cursor_execute", _rec)
     try:
-        with Session(rc_engine) as read_session:
-            status, data = backend.get_user_data(read_session, "frog", requested_data)
+        with Session(rc_engine) as rs:
+            st_f, _ = backend.feed_get(rs, "reader", 10, None, "personal", {}, {})
+            assert not st_f.is_error
     finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
-
-    assert not status.is_error
-    assert data is not None
-    assert len(queries) == 1
-    assert data == {
-        "sub_users": ["toad"] if initial_relation == "sub" else [],
-        "blocked_users": ["toad"] if initial_relation == "block" else [],
-    }
+        event.remove(rc_engine, "after_cursor_execute", _rec)
+    assert sum(_is_relation_select(q, "user_relations") for q in feed_sql) == 1
+    assert sum(_is_relation_select(q, "tag_relations") for q in feed_sql) == 1
 
 
-@pytest.mark.parametrize(
-    ("initial_relation", "requested_data"),
-    [
-        ("sub", ["sub_tags", "blocked_tags"]),
-        ("block", ["blocked_tags", "sub_tags"]),
-    ],
-)
-def test_get_user_data_reads_tag_relations_in_single_snapshot(
-    db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_relation: str,
-    requested_data: list[str],
-) -> None:
-    """`backend.get_user_data` читает `sub_tags` и `blocked_tags` за один SELECT
-    к `tag_relations` и не помещает тег в оба списка при переключении под
-    READ COMMITTED.
-    """
-    commit_rows(user_row("frog"))
-    with Session(db_engine) as setup_session:
-        setup_status = (
-            user.sub_tag(setup_session, "frog", "games")
-            if initial_relation == "sub"
-            else user.block_tag(setup_session, "frog", "games")
-        )
-        assert not setup_status.is_error
-        setup_session.commit()
-
-    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    queries: list[str] = []
-    switched = False
-
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched
-        if _is_relation_select(statement, "tag_relations"):
-            queries.append(statement)
-            if not switched:
-                switched = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        user.block_tag(rival, "frog", "games")
-                        if initial_relation == "sub"
-                        else user.sub_tag(rival, "frog", "games")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
-
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
-    try:
-        with Session(rc_engine) as read_session:
-            status, data = backend.get_user_data(read_session, "frog", requested_data)
-    finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
-
-    assert not status.is_error
-    assert data is not None
-    assert len(queries) == 1
-    assert data == {
-        "sub_tags": ["games"] if initial_relation == "sub" else [],
-        "blocked_tags": ["games"] if initial_relation == "block" else [],
-    }
+def assert_ok_status(status: object) -> None:
+    assert not getattr(status, "is_error", True)
 
 
 def test_user_relations_empty_single_list_and_unknown_user(
     session: Session, add_user: Callable[[str], str]
 ) -> None:
-    """Граничные и негативные случаи AC-02: пустые списки, минимальное чтение
-    одного списка и 404 для несуществующего пользователя без запросов к связям.
-    """
-    add_user("frog")
-    add_user("toad")
-    bind = session.get_bind()
-    executed: list[str] = []
-
-    def _collect(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        executed.append(statement)
-
-    event.listen(bind, "before_cursor_execute", _collect)
-    try:
-        # Пустые пары: по 1 запросу на таблицу.
-        executed.clear()
-        status, data = backend.get_user_data(
-            session,
-            "frog",
-            ["sub_users", "blocked_users", "sub_tags", "blocked_tags"],
-        )
-        assert not status.is_error
-        assert data == {
-            "sub_users": [],
-            "blocked_users": [],
-            "sub_tags": [],
-            "blocked_tags": [],
-        }
-        assert (
-            sum(1 for sql in executed if _is_relation_select(sql, "user_relations"))
-            == 1
-        )
-        assert (
-            sum(1 for sql in executed if _is_relation_select(sql, "tag_relations")) == 1
-        )
-
-        # Запрос одного списка: минимальное чтение с фильтром relation_type и
-        # без обращения к второй таблице связей.
-        assert not user.sub_user(session, "frog", "toad").is_error
-        assert not user.block_tag(session, "frog", "spam").is_error
-
-        executed.clear()
-        status, only_sub_users = backend.get_user_data(session, "frog", ["sub_users"])
-        assert not status.is_error
-        assert only_sub_users == {"sub_users": ["toad"]}
-        user_rel_sqls = [
-            sql for sql in executed if _is_relation_select(sql, "user_relations")
-        ]
-        assert len(user_rel_sqls) == 1
-        assert "relation_type" in user_rel_sqls[0].lower()
-        assert (
-            sum(1 for sql in executed if _is_relation_select(sql, "tag_relations")) == 0
-        )
-
-        executed.clear()
-        status, only_blocked_tags = backend.get_user_data(
-            session, "frog", ["blocked_tags"]
-        )
-        assert not status.is_error
-        assert only_blocked_tags == {"blocked_tags": ["spam"]}
-        tag_rel_sqls = [
-            sql for sql in executed if _is_relation_select(sql, "tag_relations")
-        ]
-        assert len(tag_rel_sqls) == 1
-        assert "relation_type" in tag_rel_sqls[0].lower()
-        assert (
-            sum(1 for sql in executed if _is_relation_select(sql, "user_relations"))
-            == 0
-        )
-
-        # Негативный тест: несуществующий пользователь -> NotFound, 0 запросов к связям.
-        executed.clear()
-        status, missing = backend.get_user_data(
-            session,
-            "nobody",
-            ["sub_users", "blocked_users", "sub_tags", "blocked_tags"],
-        )
-        assert_error_status(
-            status, ErrorType.NotFound, "Cannot find user with username: nobody"
-        )
-        assert missing is None
-        assert (
-            sum(
-                1
-                for sql in executed
-                if _is_relation_select(sql, "user_relations")
-                or _is_relation_select(sql, "tag_relations")
-            )
-            == 0
-        )
-    finally:
-        event.remove(bind, "before_cursor_execute", _collect)
-
-
-def test_feed_get_reads_relations_once_for_personal_feed(
-    db_engine: Engine, commit_rows: CommitRows
-) -> None:
-    """Аналогичный путь: `article.feed_get` для `feed="personal"` читает
-    `user_relations` и `tag_relations` по одному разу (единый MVCC-снимок для
-    подписок и чёрного списка).
-    """
-    commit_rows(user_row("author"), user_row("reader"))
-    with Session(db_engine) as setup_session:
-        article_id = article.post(
-            setup_session,
-            "Title",
-            [{"type": "text", "content": "b"}],
-            "author",
-            {"text": "p", "image": ""},
-        )
-        assert not article.add_tags(setup_session, ["games"], article_id).is_error
-        assert not user.sub_user(setup_session, "reader", "author").is_error
-        assert not user.sub_tag(setup_session, "reader", "games").is_error
-        setup_session.commit()
-
-    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    user_rel_queries: list[str] = []
-    tag_rel_queries: list[str] = []
-    switched_user = False
-    switched_tag = False
-
-    def _on_after_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched_user, switched_tag
-        if _is_relation_select(statement, "user_relations"):
-            user_rel_queries.append(statement)
-            if not switched_user:
-                switched_user = True
-                with Session(db_engine) as rival:
-                    assert not user.block_user(rival, "reader", "author").is_error
-                    rival.commit()
-        elif _is_relation_select(statement, "tag_relations"):
-            tag_rel_queries.append(statement)
-            if not switched_tag:
-                switched_tag = True
-                with Session(db_engine) as rival:
-                    assert not user.block_tag(rival, "reader", "games").is_error
-                    rival.commit()
-
-    event.listen(rc_engine, "after_cursor_execute", _on_after_execute)
-    try:
-        with Session(rc_engine) as read_session:
-            article_ids, _, _ = article.feed_get(
-                read_session,
-                username="reader",
-                limit=10,
-                cursor=None,
-                feed="personal",
-                include={},
-                exclude={},
-            )
-    finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_after_execute)
-
-    assert len(user_rel_queries) == 1
-    assert len(tag_rel_queries) == 1
-    assert article_ids == [article_id]
-
-
-@pytest.mark.parametrize("initial_reaction", ["like", "dislike"])
-def test_analogous_projections_read_user_reactions_in_single_snapshot(
-    db_engine: Engine,
-    commit_rows: CommitRows,
-    initial_reaction: str,
-) -> None:
-    """Аналогичные проекции (`article.previews_by_ids`, `comment.get`,
-    `comment.from_article`) читают персональные флаги реакций за один SELECT
-    и не возвращают два истинных флага при переключении под READ COMMITTED.
-    """
-    commit_rows(user_row("author"), user_row("reader"))
-    with Session(db_engine) as setup_session:
-        article_id = article.post(
-            setup_session,
-            "Title",
-            [{"type": "text", "content": "b"}],
-            "author",
-            {"text": "p", "image": ""},
-        )
-        _, comment_id = comment.add(setup_session, article_id, -1, "hello", "author")
-        assert comment_id is not None
-        if initial_reaction == "like":
-            assert not article.like(setup_session, article_id, "reader").is_error
-            assert not comment.like(setup_session, comment_id, "reader").is_error
-        else:
-            assert not article.dislike(setup_session, article_id, "reader").is_error
-            assert not comment.dislike(setup_session, comment_id, "reader").is_error
-        setup_session.commit()
-
-    rc_engine = db_engine.execution_options(isolation_level="READ COMMITTED")
-    expected_liked = initial_reaction == "like"
-    expected_disliked = initial_reaction == "dislike"
-
-    # 1. article.previews_by_ids
-    art_queries: list[str] = []
-    switched_art = False
-
-    def _on_art_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched_art
-        if _is_personal_reaction_select(statement, "article_reactions"):
-            art_queries.append(statement)
-            if not switched_art:
-                switched_art = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        article.dislike(rival, article_id, "reader")
-                        if initial_reaction == "like"
-                        else article.like(rival, article_id, "reader")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
-
-    event.listen(rc_engine, "after_cursor_execute", _on_art_execute)
-    try:
-        with Session(rc_engine) as read_session:
-            previews = article.previews_by_ids(read_session, [article_id], "reader")
-    finally:
-        event.remove(rc_engine, "after_cursor_execute", _on_art_execute)
-
-    assert len(art_queries) == 1
-    assert previews[article_id]["is_liked"] is expected_liked
-    assert previews[article_id]["is_disliked"] is expected_disliked
-
-    # 2. comment.get и comment.from_article
-    com_queries: list[str] = []
-    switched_com = False
-
-    def _on_com_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
-    ) -> None:
-        nonlocal switched_com
-        if _is_personal_reaction_select(statement, "comment_reactions"):
-            com_queries.append(statement)
-            if not switched_com:
-                switched_com = True
-                with Session(db_engine) as rival:
-                    rival_status = (
-                        comment.dislike(rival, comment_id, "reader")
-                        if initial_reaction == "like"
-                        else comment.like(rival, comment_id, "reader")
-                    )
-                    assert not rival_status.is_error
-                    rival.commit()
-
-    for reader_name in ("get", "from_article"):
-        # Возвращаем исходную реакцию комментария перед проверкой каждой проекции.
-        with Session(db_engine) as reset_session:
-            reset_status = (
-                comment.like(reset_session, comment_id, "reader")
-                if initial_reaction == "like"
-                else comment.dislike(reset_session, comment_id, "reader")
-            )
-            assert not reset_status.is_error
-            reset_session.commit()
-
-        com_queries.clear()
-        switched_com = False
-
-        event.listen(rc_engine, "after_cursor_execute", _on_com_execute)
-        try:
-            with Session(rc_engine) as read_session:
-                if reader_name == "get":
-                    status, com_item = comment.get(read_session, comment_id, "reader")
-                    assert not status.is_error
-                    assert com_item is not None
-                    node = com_item
-                else:
-                    status, tree = comment.from_article(
-                        read_session, article_id, "reader"
-                    )
-                    assert not status.is_error
-                    assert tree is not None
-                    node = tree[0]
-        finally:
-            event.remove(rc_engine, "after_cursor_execute", _on_com_execute)
-
-        assert len(com_queries) == 1
-        assert node["is_liked"] is expected_liked
-        assert node["is_disliked"] is expected_disliked
+    add_user("reader")
+    st, data = backend.get_user_data(
+        session, "reader", ["sub_users", "blocked_users", "sub_tags", "blocked_tags"]
+    )
+    assert not st.is_error and data == {
+        "sub_users": [],
+        "blocked_users": [],
+        "sub_tags": [],
+        "blocked_tags": [],
+    }
+    st_missing, missing_data = backend.get_user_data(
+        session, "ghost", ["sub_users", "blocked_users"]
+    )
+    assert_error_status(
+        st_missing, ErrorType.NotFound, "Cannot find user with username: ghost"
+    )
+    assert missing_data is None

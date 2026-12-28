@@ -147,6 +147,28 @@ test-category: ## Запуск тестов одной категории в з�
 		docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m pytest tests -m "$(CATEGORY)" -v; \
 	fi
 
+.PHONY: test-cov
+test-cov: test-env ## Запуск всех тестов в Docker с замером покрытия (coverage.py) и проверкой уровневых порогов.
+	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
+	docker cp ./quality $(TEST_SERVER_CONTAINER):/app/quality
+	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'rm -f /app/.coverage /app/.coverage.* /app/coverage.json'
+	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage run -m pytest src -v; unit_code=$$?; \
+	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage run -m pytest tests -v; e2e_code=$$?; \
+	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage combine; combine_code=$$?; \
+	docker exec -w /app -e COVERAGE_FILE=/app/.coverage $(TEST_SERVER_CONTAINER) python3 -m coverage json -o /app/coverage.json; json_code=$$?; \
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 quality/check_coverage.py /app/coverage.json; cov_code=$$?; \
+	exit $$(( unit_code || e2e_code || combine_code || json_code || cov_code ))
+
+.PHONY: mutate
+mutate: ## Мутационное тестирование в запущенном server-test (make mutate [TARGET=src/request_status.py] [RUNNER="python3 -m pytest src/tests/test_request_status.py -x -q"]).
+	@if [ "$$(docker inspect -f '{{.State.Running}}' $(TEST_SERVER_CONTAINER) 2>/dev/null)" != "true" ]; then \
+		echo "Error: контейнер $(TEST_SERVER_CONTAINER) не запущен — выполните сначала make test-env" >&2; \
+		exit 1; \
+	fi
+	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
+	docker exec -w /app $(TEST_SERVER_CONTAINER) mutmut run --simple-output $(if $(TARGET),--paths-to-mutate="$(TARGET)",) $(if $(RUNNER),--runner="$(RUNNER)",) || true
+	docker exec -w /app $(TEST_SERVER_CONTAINER) mutmut results
+
 .PHONY: test
 test: test-env ## Запуск всех 5 категорий тестов (src + tests) в Docker.
 	# Логи копируются и после падения тестов: тогда они нужнее всего. Обычная

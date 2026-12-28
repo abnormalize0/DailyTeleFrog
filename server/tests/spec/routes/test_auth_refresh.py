@@ -1,5 +1,7 @@
 """
 Этот файл служит для хранения теста на API-метод POST /auth/refresh.
+Требования: REQ-AUTH-003, REQ-AUTH-004, REQ-AUTH-008, REQ-AUTH-009
+(decisions/0003, decisions/0012).
 """
 
 import hashlib

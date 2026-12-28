@@ -1,5 +1,7 @@
 """
 Этот файл служит для хранения тестов на API-методы пути /articles/{id}: GET и DELETE.
+Требования: REQ-ART-003, REQ-ART-008, REQ-ART-010, REQ-CMT-004
+(decisions/0005, decisions/0016).
 """
 
 import sys

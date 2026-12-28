@@ -1,5 +1,6 @@
 """
 Этот файл служит для хранения теста на API-метод POST /auth/logout.
+Требования: REQ-AUTH-005, REQ-AUTH-007, REQ-AUTH-008, REQ-AUTH-009 (decisions/0012).
 """
 
 import requests

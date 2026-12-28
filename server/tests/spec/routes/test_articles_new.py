@@ -2,6 +2,7 @@
 Этот файл служит для хранения e2e-тестов API-метода ленты «Новая»
 (`GET /articles/new`, `REQ-ART-005`, `REQ-ART-006`, `REQ-ART-007`,
 `REQ-ART-010`, `REQ-ART-012`).
+Решения: decisions/0014, decisions/0035.
 """
 
 from collections.abc import Mapping, Sequence
@@ -293,3 +294,122 @@ def test_articles_new_filter_lists_max_items(
     tags = [f"limit_tag_{i}" for i in range(30)]
     article_id = add_article(author_token, tags=tags)
     assert article_id in _feed_ids(_get_new({"include_tags": tags}))
+
+
+def test_articles_feeds_bounds_and_cross_cursor_rejection(
+    add_user: AddUserFixture,
+    add_article: AddArticleFixture,
+    like_article: LikeArticleFixture,
+) -> None:
+    """REQ-ART-005, REQ-ART-007, decisions/0035: включительные границы дат/рейтинга
+    и кросс-ленточная/кросс-периодная защита cursor на всех трёх лентах.
+    """
+    author, _, _, _, author_token, _ = add_user()
+    _, _, _, _, reader_token, _ = add_user()
+    _, _, _, _, voter_token, _ = add_user()
+    reader_headers = auth_headers(reader_token)
+
+    assert_ok(
+        requests.put(
+            f"{LOCALHOST}/users/{author}/subscription",
+            headers=reader_headers,
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        204,
+    )
+
+    tag = "cross_bounds_tag"
+    a1 = add_article(author_token, tags=[tag])  # rating=0
+    a2 = add_article(author_token, tags=[tag])  # rating=1
+    a3 = add_article(author_token, tags=[tag])  # rating=2
+    a4 = add_article(author_token, tags=[tag])  # rating=0
+    like_article(a2, reader_token)
+    like_article(a3, reader_token)
+    like_article(a3, voter_token)
+
+    # Включительные границы дат и рейтинга на /new и /popular.
+    all_resp = _get_new({"include_tags": tag})
+    assert_ok(all_resp)
+    dates = {item["id"]: item["creation_date"] for item in all_resp.json()["articles"]}
+    assert _feed_ids(
+        _get_new(
+            {"include_tags": tag, "lower_date": dates[a1], "upper_date": dates[a2]}
+        )
+    ) == [a2, a1]
+    assert _feed_ids(
+        _get_new({"include_tags": tag, "lower_rating": 1, "upper_rating": 2})
+    ) == [a3, a2]
+    assert _feed_ids(
+        requests.get(
+            LOCALHOST + "/articles/popular",
+            params={"include_tags": tag, "lower_rating": "1", "upper_rating": "2"},
+            timeout=REQUEST_TIMEOUT_S,
+        )
+    ) == [a3, a2]
+
+    # Кросс-ленточные и кросс-периодные курсоры отклоняются с 422.
+    def _feed(ep: str, params: Mapping[str, str | int]) -> requests.Response:
+        return requests.get(
+            LOCALHOST + ep,
+            params=params,
+            headers=reader_headers,
+            timeout=REQUEST_TIMEOUT_S,
+        )
+
+    new_c = _feed("/articles/new", {"include_tags": tag, "limit": 2}).json()[
+        "next_cursor"
+    ]
+    pers_c = _feed("/articles/personal", {"include_tags": tag, "limit": 2}).json()[
+        "next_cursor"
+    ]
+    day_c = _feed(
+        "/articles/popular", {"include_tags": tag, "period": "day", "limit": 2}
+    ).json()["next_cursor"]
+    all_c = _feed(
+        "/articles/popular", {"include_tags": tag, "period": "all", "limit": 2}
+    ).json()["next_cursor"]
+    assert all(isinstance(c, str) for c in (new_c, pers_c, day_c, all_c))
+
+    for target_ep, params in (
+        ("/articles/personal", {"cursor": new_c}),
+        ("/articles/popular", {"cursor": new_c}),
+        ("/articles/new", {"cursor": pers_c}),
+        ("/articles/popular", {"cursor": pers_c}),
+        ("/articles/new", {"cursor": day_c}),
+        ("/articles/personal", {"cursor": day_c}),
+        ("/articles/popular", {"period": "week", "cursor": day_c}),
+        ("/articles/popular", {"period": "all", "cursor": day_c}),
+        ("/articles/popular", {"period": "day", "cursor": all_c}),
+    ):
+        assert_error(
+            _feed(target_ep, params),
+            "validation",
+            "Wrong request parameters structure",
+            errors=[
+                {
+                    "pointer": "/cursor",
+                    "detail": "cursor does not match current feed parameters",
+                }
+            ],
+        )
+
+    for ep in ("/articles/popular", "/articles/new", "/articles/personal"):
+        for bad_cursor in ("not-base64!!!", "e30=", ""):
+            assert_error(
+                _feed(ep, {"cursor": bad_cursor}),
+                "validation",
+                "Wrong request parameters structure",
+                errors=[{"pointer": "/cursor", "detail": "invalid cursor"}],
+            )
+        for bad_limit, detail in (
+            (0, "must be at least 1"),
+            (-1, "must be at least 1"),
+            (51, "must be at most 50"),
+        ):
+            assert_error(
+                _feed(ep, {"limit": bad_limit}),
+                "validation",
+                "Wrong request parameters structure",
+                errors=[{"pointer": "/limit", "detail": detail}],
+            )
+    assert a4 in dates

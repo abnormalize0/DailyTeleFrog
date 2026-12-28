@@ -3,6 +3,7 @@ E2E-тесты уникальности, вечного закрепления, 
 атомарности и конкурентности `nickname` (`REQ-USR-001`, `REQ-USR-002`, `REQ-USR-003`,
 `REQ-USR-006`, `REQ-USR-011`, `REQ-USR-012`, `REQ-SYS-003`, `REQ-SYS-009`,
 `AC-02`..`AC-07`).
+Решения: decisions/0034.
 """
 
 from __future__ import annotations
