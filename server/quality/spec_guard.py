@@ -443,13 +443,12 @@ _is_full_change_dir_removal = is_full_change_dir_removal
 def _check_approved_head_protection(
     repo_root: Path,
     prefix: str,
-    allowed_protected: set[str],
 ) -> list[str]:
     """Блокирует незакоммиченные правки `changes/*/approved.sha256` от `HEAD`.
 
     Проверка намеренно ведётся от `HEAD`, а не от `merge-base main HEAD`, чтобы
     закоммиченный пользователем на ветке `change-NNNN-slug` файл `approved.sha256`
-    проходил без `ALLOW_PROTECTED_PATHS`.
+    проходил без дополнительных разрешений.
     """
     changes_scope = f"{prefix}changes"
     head_exists = run_git(["rev-parse", "--verify", "HEAD"], repo_root).returncode == 0
@@ -492,8 +491,6 @@ def _check_approved_head_protection(
 
     violations: list[str] = []
     for status, rel_path in all_entries:
-        if rel_path in allowed_protected:
-            continue
         match = APPROVED_REL_PATH_RE.match(rel_path)
         if not match:
             continue
@@ -515,7 +512,6 @@ def _check_approved_head_protection(
 def check_approved_specs(
     repo_root: Path,
     prefix: str,
-    allowed_protected: set[str] | None = None,
 ) -> list[str]:
     """Выполняет полную проверку всех `server/changes/*/approved.sha256`.
 
@@ -525,13 +521,11 @@ def check_approved_specs(
     Args:
         repo_root: корень git-репозитория.
         prefix: префикс `server/` в репозитории.
-        allowed_protected: белый список путей из `ALLOW_PROTECTED_PATHS`.
 
     Returns:
         Список строковых описаний нарушений.
     """
-    protected_allow = allowed_protected or set()
-    violations = _check_approved_head_protection(repo_root, prefix, protected_allow)
+    violations = _check_approved_head_protection(repo_root, prefix)
 
     changes_dir = repo_root / f"{prefix}changes"
     if changes_dir.is_dir():

@@ -66,10 +66,10 @@ description: "Use to plan a DailyTeleFrog backend task in server/changes/ (slash
 ## Шаг 5. Независимый read-only `Spec Reviewer` и `make check-review` (обязательно при `spec_required: true`)
 
 1. Заверши все правки в `proposal.md`, `spec.md` и (если есть) `design.md` и не меняй их до прохождения `make check-review`.
-2. Вычисли актуальный `target_fingerprint` спеки простой командой из `server/` (при наличии `.venv` используй `.venv/bin/python`):
+2. Вычисли актуальный `target_fingerprint` спеки простой командой из `server/`:
 
 ```bash
-PYTHONPATH=.:quality python3 quality/spec_guard.py fingerprint --mode spec_review --change <slug>
+make fingerprint MODE=spec_review CHANGE=<slug>
 ```
 
 3. Запусти **нового** субагента с чистого контекста через `invoke_subagent`:

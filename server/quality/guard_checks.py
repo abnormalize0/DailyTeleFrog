@@ -289,6 +289,7 @@ QUALITY_MONKEYPATCH_TARGETS = frozenset(
         "guard",
         "guard_checks",
         "guard_git",
+        "protected_approval",
         "quality_checks",
         "quality_gate",
         "review_gate",

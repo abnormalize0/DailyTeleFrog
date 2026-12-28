@@ -83,7 +83,7 @@ make setup-dev             # однократно: создать .venv и ус�
 make verify                # запустить полный Quality Gate (guard + все статические проверки)
 ```
 
-При согласованной с пользователем правке защищённых конфигов используется `ALLOW_PROTECTED_PATHS="..." make verify`, а для правок защищённых тестов групп 1–4 — Human Gate `make approve-test-change CHANGE=<slug> FILE=<path> REASON="<причина>"` с коммитом `changes/<slug>/approved_tests.json` пользователем ([decisions/0036-test-categories-and-approved-tests.md](decisions/0036-test-categories-and-approved-tests.md)). Все проверки работают в строгом режиме (`zero-tolerance`).
+При согласованной с пользователем правке защищённых конфигов, правил и скриптов `quality/` используется Human Gate `make approve-protected CHANGE=<slug> FILE=<path[,path2]> REASON="<причина>"` с коммитом `changes/<slug>/approved_protected.json`, а для правок защищённых тестов групп 1–4 — `make approve-test-change CHANGE=<slug> FILE=<path[,path2]> REASON="<причина>"` с коммитом `changes/<slug>/approved_tests.json` пользователем ([decisions/0036-test-categories-and-approved-tests.md](decisions/0036-test-categories-and-approved-tests.md)). Все проверки работают в строгом режиме (`zero-tolerance`).
 
 ## Контракт API и OpenAPI
 

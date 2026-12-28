@@ -260,6 +260,18 @@ approve-test-change: ## Одобрить правку защищённых те�
 	@if [ -z "$(CHANGE)" ] || [ -z "$(FILE)" ] || [ -z "$(REASON)" ]; then echo "Error: укажите CHANGE=<slug>, FILE=<path[,path2]> и REASON=\"<причина>\"" >&2; exit 1; fi
 	@if [ -x .venv/bin/python ]; then PYTHONPATH=.:quality .venv/bin/python quality/test_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)"; else PYTHONPATH=.:quality python3 quality/test_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)"; fi
 
+.PHONY: approve-protected
+approve-protected: ## Одобрить правку защищённых конфигов, правил и скриптов quality/ (только пользователь: make approve-protected CHANGE=<slug> FILE=<path[,path2]> REASON="...").
+	@if [ -z "$(CHANGE)" ] || [ -z "$(FILE)" ] || [ -z "$(REASON)" ]; then echo "Error: укажите CHANGE=<slug>, FILE=<path[,path2]> и REASON=\"<причина>\"" >&2; exit 1; fi
+	@if [ -x .venv/bin/python ]; then .venv/bin/python quality/protected_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)" $(if $(BASE),--base "$(BASE)",); else python3 quality/protected_approval.py --change "$(CHANGE)" --file "$(FILE)" --reason "$(REASON)" $(if $(BASE),--base "$(BASE)",); fi
+
+.PHONY: fingerprint
+fingerprint: ## Вычислить target_fingerprint для ревью (make fingerprint [MODE=diff_review|spec_review] [CHANGE=<slug>] [BASE=<ref>]).
+	@mode="$(if $(MODE),$(MODE),diff_review)"; \
+	if [ "$$mode" = "spec_review" ] && [ -z "$(CHANGE)" ]; then echo "Error: для MODE=spec_review укажите CHANGE=<slug>" >&2; exit 1; fi; \
+	if [ -x .venv/bin/python ]; then py=".venv/bin/python"; else py="python3"; fi; \
+	"$$py" quality/spec_guard.py fingerprint --mode "$$mode" $(if $(CHANGE),--change "$(CHANGE)",) $(if $(BASE),--base "$(BASE)",)
+
 .PHONY: check-review
 check-review: ## Проверить JSON-вердикт ревьюера fail-closed (make check-review FILE=<path> [CHANGE=<slug>]).
 	@if [ -z "$(FILE)" ]; then echo "Error: укажите FILE=<path> (например, make check-review FILE=/tmp/verdict.json)" >&2; exit 1; fi

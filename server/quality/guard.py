@@ -24,10 +24,15 @@ from guard_git import (
     collect_changed_entries,
     collect_rename_destinations,
     get_repo_root_and_prefix,
-    parse_allowed_paths,
     read_candidate_sources,
     resolve_diff_ref,
     run_git,
+)
+from protected_approval import (
+    PROTECTED_EXACT,
+    PROTECTED_PREFIXES,
+    check_approved_protected,
+    is_protected_file,
 )
 from spec_guard import check_approved_specs
 from test_approval import (
@@ -35,22 +40,6 @@ from test_approval import (
     check_approved_tests,
     classify_test_category,
     is_protected_test_file,
-)
-
-PROTECTED_EXACT = {
-    "pyproject.toml",
-    "Makefile",
-    "AGENTS.md",
-    "ARCH_INVARIANTS.md",
-    ".gitignore",
-    "deployment/requirements-dev.txt",
-    "tests/helpers.py",
-    "app/tests/db_guard.py",
-}
-
-PROTECTED_PREFIXES = (
-    ".agents/",
-    "quality/",
 )
 
 CONFTEST_RE = re.compile(r"^(?:(?:app|tests)(?:/[^/]+)*|)/?conftest\.py$")
@@ -62,28 +51,6 @@ SKIP_OR_XFAIL_RE = re.compile(
     r"|\bpytest\.(?:skip|xfail|importorskip)\("
     r"|\bfrom\s+pytest\s+import\b.*\b(?:skip|xfail|importorskip)\b)"
 )
-
-
-def is_protected_file(rel_path: str) -> bool:
-    """Проверяет, относится ли файл к защищённым конфигам, правилам или conftest.
-
-    Тестовые файлы из `quality/tests/` защищаются как категория тестов `quality`
-    (через `approved_tests.json`), а не как конфиг, чтобы дописывание новых
-    тестов в `quality/tests/` не требовало `ALLOW_PROTECTED_PATHS`.
-
-    Args:
-        rel_path: путь файла относительно `server/`.
-
-    Returns:
-        `True`, если файл защищён как конфиг/скрипт/хелпер.
-    """
-    if rel_path in PROTECTED_EXACT:
-        return True
-    if rel_path == "conftest.py" or rel_path.endswith("/conftest.py"):
-        return True
-    if rel_path.startswith("quality/tests/") and rel_path.endswith(".py"):
-        return False
-    return any(rel_path.startswith(pref) for pref in PROTECTED_PREFIXES)
 
 
 def is_existing_test_file(rel_path: str) -> bool:
@@ -296,7 +263,6 @@ def find_guard_report(
     repo_root: Path,
     prefix: str,
     base_ref: str | None,
-    allowed_protected: set[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Проверяет все изменения на нарушение защиты конфигов, тестов и границ.
 
@@ -304,14 +270,16 @@ def find_guard_report(
         repo_root: корень git-репозитория.
         prefix: префикс `server/`.
         base_ref: базовая ссылка или `None`.
-        allowed_protected: белый список разрешённых защищённых конфигов/скриптов.
 
     Returns:
         Кортеж `(violations, external_markers)`.
     """
-    protected_allow = allowed_protected or set()
     violations: list[str] = check_outside_server_changes(repo_root, prefix, base_ref)
-    violations.extend(check_approved_specs(repo_root, prefix, protected_allow))
+    violations.extend(check_approved_specs(repo_root, prefix))
+    protected_approval_violations, approved_protected = check_approved_protected(
+        repo_root, prefix, base_ref
+    )
+    violations.extend(protected_approval_violations)
     test_approval_violations, approved_tests = check_approved_tests(
         repo_root, prefix, base_ref
     )
@@ -320,8 +288,11 @@ def find_guard_report(
 
     external_markers: list[str] = []
     for status, rel_path in collect_changed_entries(repo_root, prefix, base_ref):
-        if is_protected_file(rel_path) and rel_path not in protected_allow:
-            violations.append(f"Затронут защищённый файл ({status}): {rel_path}")
+        if is_protected_file(rel_path) and rel_path not in approved_protected:
+            violations.append(
+                f"Затронут защищённый файл без approved_protected.json "
+                f"({status}): {rel_path}"
+            )
         violations.extend(
             check_diff_suppressions(repo_root, prefix, rel_path, status, base_ref)
         )
@@ -344,7 +315,6 @@ def find_guard_violations(
     repo_root: Path,
     prefix: str,
     base_ref: str | None,
-    allowed_protected: set[str] | None = None,
 ) -> list[str]:
     """Проверяет изменения на нарушение защиты конфигов и тестов.
 
@@ -352,17 +322,11 @@ def find_guard_violations(
         repo_root: корень git-репозитория.
         prefix: префикс `server/`.
         base_ref: базовая ссылка или `None`.
-        allowed_protected: белый список разрешённых защищённых файлов.
 
     Returns:
         Список строковых описаний нарушений.
     """
-    violations, _ = find_guard_report(
-        repo_root,
-        prefix,
-        base_ref,
-        allowed_protected=allowed_protected,
-    )
+    violations, _ = find_guard_report(repo_root, prefix, base_ref)
     return violations
 
 
@@ -375,8 +339,19 @@ def main() -> int:
     if os.getenv("ALLOW_PROTECTED_CHANGES", "").strip():
         print(
             "GUARD ERROR: глобальный флаг ALLOW_PROTECTED_CHANGES удалён. "
-            "Используйте ALLOW_PROTECTED_PATHS для конфигов/правил и "
-            "make approve-test-change (approved_tests.json) для защищённых тестов.",
+            "Используйте Human Gate: make approve-protected CHANGE=<slug> "
+            "FILE=<path[,path2]> REASON='<причина>' (approved_protected.json) для "
+            "конфигов/правил и make approve-test-change (approved_tests.json) "
+            "для защищённых тестов.",
+            file=sys.stderr,
+        )
+        return 1
+    if os.getenv("ALLOW_PROTECTED_PATHS", "").strip():
+        print(
+            "GUARD ERROR: env-флаг ALLOW_PROTECTED_PATHS удалён. "
+            "Для правки защищённых конфигов, правил и скриптов quality/ используйте "
+            "Human Gate: make approve-protected CHANGE=<slug> FILE=<path[,path2]> "
+            "REASON='<причина>' с коммитом approved_protected.json пользователем.",
             file=sys.stderr,
         )
         return 1
@@ -399,26 +374,27 @@ def main() -> int:
     parser.add_argument(
         "--allow-protected-path",
         action="append",
-        default=[],
-        help=(
-            "Разрешить правку конкретного защищённого конфига/скрипта "
-            "(относительно server/)"
-        ),
+        default=None,
+        help=argparse.SUPPRESS,
     )
     args = parser.parse_args()
 
+    if args.allow_protected_path is not None:
+        print(
+            "GUARD ERROR: CLI-флаг --allow-protected-path удалён. "
+            "Для правки защищённых конфигов, правил и скриптов quality/ используйте "
+            "Human Gate: make approve-protected CHANGE=<slug> FILE=<path[,path2]> "
+            "REASON='<причина>' с коммитом approved_protected.json пользователем.",
+            file=sys.stderr,
+        )
+        return 1
+
     try:
         repo_root, prefix = get_repo_root_and_prefix()
-        allowed_protected = parse_allowed_paths(
-            os.getenv("ALLOW_PROTECTED_PATHS", ""),
-            args.allow_protected_path,
-            prefix,
-        )
         violations, external_markers = find_guard_report(
             repo_root,
             prefix,
             args.base,
-            allowed_protected=allowed_protected,
         )
     except RuntimeError as exc:
         print(f"GUARD ERROR: {exc}", file=sys.stderr)
@@ -442,9 +418,10 @@ def main() -> int:
     for item in violations:
         print(f"  * {item}", file=sys.stderr)
     print(
-        "Для конфигов/правил укажите конкретные файлы в ALLOW_PROTECTED_PATHS; "
-        "для защищённых тестов групп 1–4 пользователь должен зафиксировать "
-        "approved_tests.json через make approve-test-change.",
+        "Для конфигов/правил пользователь должен зафиксировать "
+        "approved_protected.json через make approve-protected; "
+        "для защищённых тестов групп 1–4 — approved_tests.json через "
+        "make approve-test-change.",
         file=sys.stderr,
     )
     return 1

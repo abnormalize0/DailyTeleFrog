@@ -27,6 +27,7 @@ from guard import (
     is_protected_test_file,
 )
 import pytest
+import protected_approval
 import quality_checks
 from quality_checks import (
     SUPPRESSION_PATTERNS,
@@ -98,6 +99,7 @@ def _copy_guard_scripts(tmp_path: Path) -> Path:
         "guard.py",
         "guard_checks.py",
         "guard_git.py",
+        "protected_approval.py",
         "quality_checks.py",
         "spec_guard.py",
         "test_approval.py",
@@ -109,6 +111,28 @@ def _copy_guard_scripts(tmp_path: Path) -> Path:
     _git(tmp_path, "add", "server/quality")
     _git(tmp_path, "commit", "-q", "-m", "add guard scripts")
     return tmp_path / "server" / "quality" / "guard.py"
+
+
+def _commit_protected_approval(
+    tmp_path: Path,
+    slug: str,
+    rel_paths: list[str],
+    reason: str = "Согласованная правка конфига",
+    *,
+    base_ref: str | None = None,
+) -> Path:
+    """Создаёт `changes/<slug>/approved_protected.json` и коммитит его."""
+    change_dir = tmp_path / "server" / "changes" / slug
+    change_dir.mkdir(parents=True, exist_ok=True)
+    proposal = change_dir / "proposal.md"
+    if not proposal.exists():
+        proposal.write_text(f"# {slug}\n", encoding="utf-8")
+    manifest = protected_approval.approve_protected_changes(
+        tmp_path, "server/", slug, rel_paths, reason, base_ref=base_ref
+    )
+    _git(tmp_path, "add", f"server/changes/{slug}")
+    _git(tmp_path, "commit", "-q", "-m", f"approve protected for {slug}")
+    return manifest
 
 
 def _commit_test_approval(
@@ -217,40 +241,45 @@ def test_guard_blocks_staged_only_index_bypass_new_conftest_and_skips(
 
 
 def test_guard_cli_override_flags(tmp_path: Path) -> None:
-    """Проверяет отказ от ALLOW_PROTECTED_CHANGES и работу ALLOW_PROTECTED_PATHS."""
+    """Проверяет fail-closed отказ от старых env/CLI обходов и работу manifest."""
     _init_git_repo(tmp_path)
+    _git(tmp_path, "branch", "-M", "main")
     guard_copy = _copy_guard_scripts(tmp_path)
+    _git(tmp_path, "checkout", "-q", "-b", "change-0900-cfg")
     (tmp_path / "server" / "pyproject.toml").write_text("x = 1\n", encoding="utf-8")
 
     clean_env = _clean_guard_env()
-    assert _run_cmd([sys.executable, str(guard_copy)], env=clean_env).returncode == 1
+    blocked = _run_cmd([sys.executable, str(guard_copy)], env=clean_env)
+    assert blocked.returncode == 1
+    assert "approve-protected" in blocked.stderr
 
-    old_rejected = _run_cmd(
-        [sys.executable, str(guard_copy)],
-        env=_clean_guard_env(ALLOW_PROTECTED_CHANGES="1"),
-    )
-    assert old_rejected.returncode == 1
-    assert "ALLOW_PROTECTED_PATHS" in old_rejected.stderr
-
-    assert (
-        _run_cmd(
-            [
-                sys.executable,
-                str(guard_copy),
-                "--allow-protected-path",
-                "pyproject.toml",
-            ],
-            env=clean_env,
-        ).returncode
-        == 0
-    )
-    assert (
-        _run_cmd(
+    for env_override in (
+        {"ALLOW_PROTECTED_CHANGES": "1"},
+        {"ALLOW_PROTECTED_PATHS": "server/pyproject.toml"},
+    ):
+        old_rejected = _run_cmd(
             [sys.executable, str(guard_copy)],
-            env=_clean_guard_env(ALLOW_PROTECTED_PATHS="server/pyproject.toml"),
-        ).returncode
-        == 0
+            env=_clean_guard_env(**env_override),
+        )
+        assert old_rejected.returncode == 1
+        assert "approve-protected" in old_rejected.stderr
+
+    for cli_val in ("pyproject.toml", ""):
+        cli_rejected = _run_cmd(
+            [sys.executable, str(guard_copy), "--allow-protected-path", cli_val],
+            env=clean_env,
+        )
+        assert cli_rejected.returncode == 1
+        assert "approve-protected" in cli_rejected.stderr
+
+    _commit_protected_approval(
+        tmp_path,
+        "0900-cfg",
+        ["pyproject.toml"],
+        reason="Обновление настроек ruff",
     )
+    ok_proc = _run_cmd([sys.executable, str(guard_copy)], env=clean_env)
+    assert ok_proc.returncode == 0, ok_proc.stderr
 
 
 def test_guard_path_classifiers() -> None:
@@ -555,16 +584,22 @@ def test_audit_prep_snapshot_duplicates_and_ruff_error_handling(
 def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
     tmp_path: Path,
 ) -> None:
-    """ALLOW_PROTECTED_PATHS не отключает проверки тестов, подавлений и границ."""
+    """`approved_protected.json` не отключает тесты, skip, подавления и границы."""
     _init_git_repo(tmp_path)
+    _git(tmp_path, "branch", "-M", "main")
     srv = tmp_path / "server"
     (srv / "Makefile").write_text("help:\n\t@echo ok\n", encoding="utf-8")
     _git(tmp_path, "add", "server/Makefile")
     _git(tmp_path, "commit", "-q", "-m", "add makefile")
 
     guard_copy = _copy_guard_scripts(tmp_path)
-    env = _clean_guard_env(ALLOW_PROTECTED_PATHS="server/Makefile")
+    _git(tmp_path, "checkout", "-q", "-b", "change-0905-makefile")
+    _commit_protected_approval(
+        tmp_path, "0905-makefile", ["Makefile"], reason="Новая цель Makefile"
+    )
+    env = _clean_guard_env()
     (srv / "Makefile").write_text("help:\n\t@echo changed\n", encoding="utf-8")
+    assert _run_cmd([sys.executable, str(guard_copy)], env=env).returncode == 0
 
     # 1. Правка старого теста -> блок.
     demo_test = srv / "tests" / "routes" / "test_demo.py"
@@ -574,20 +609,30 @@ def test_guard_granular_allowlist_does_not_bypass_tests_or_suppressions(
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
     assert proc.returncode == 1 and "test_demo.py" in proc.stderr
 
-    # 2. Директива подавления ruff в app/ -> блок.
+    # 2. skip/xfail в новом тесте -> блок.
     _git(tmp_path, "checkout", "--", "server/tests/routes/test_demo.py")
+    skip_test = srv / "tests" / "routes" / "test_skip_blocked.py"
+    skip_test.write_text(
+        "import pytest\n@pytest.mark.skip\ndef test_s() -> None:\n    assert True\n",
+        encoding="utf-8",
+    )
+    proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
+    assert proc.returncode == 1 and "skip/xfail" in proc.stderr
+    skip_test.unlink()
+
+    # 3. Директива подавления ruff в app/ -> блок.
     (srv / "app" / "app.py").write_text("x = 1  # noqa: F401\n", encoding="utf-8")
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
     assert proc.returncode == 1 and "noqa" in proc.stderr
 
-    # 3. Файл в client/ -> блок.
+    # 4. Файл в client/ -> блок.
     _git(tmp_path, "checkout", "--", "server/app/app.py")
     (tmp_path / "client").mkdir()
     (tmp_path / "client" / "x.js").write_text("console.log(1);\n", encoding="utf-8")
     proc = _run_cmd([sys.executable, str(guard_copy)], env=env)
     assert proc.returncode == 1 and "client/x.js" in proc.stderr
 
-    # 4. Внутренний мок в новом тесте -> блок.
+    # 5. Внутренний мок в новом тесте -> блок.
     (tmp_path / "client" / "x.js").unlink()
     (srv / "tests" / "routes" / "test_mock.py").write_text(
         "from unittest.mock import patch\ndef test_m() -> None:\n"
@@ -691,20 +736,17 @@ def test_guard_dot_paths_and_rename_bypass(tmp_path: Path) -> None:
     guard_copy = _copy_guard_scripts(tmp_path)
     clean_env = _clean_guard_env()
 
+    _git(tmp_path, "branch", "-M", "main")
+    _git(tmp_path, "checkout", "-q", "-b", "change-0902-rename")
+    _commit_protected_approval(
+        tmp_path, "0902-rename", [".gitignore"], reason="Обновление .gitignore"
+    )
     (tmp_path / "server" / ".gitignore").write_text(
         "__pycache__/\n*.log\n", encoding="utf-8"
     )
-    assert (
-        _run_cmd(
-            [sys.executable, str(guard_copy), "--allow-protected-path", ".gitignore"],
-            env=clean_env,
-        ).returncode
-        == 0
-    )
+    assert _run_cmd([sys.executable, str(guard_copy)], env=clean_env).returncode == 0
     _git(tmp_path, "checkout", "--", "server/.gitignore")
 
-    _git(tmp_path, "branch", "-M", "main")
-    _git(tmp_path, "checkout", "-q", "-b", "change-0902-rename")
     _commit_test_approval(
         tmp_path, "0902-rename", ["tests/routes/test_demo.py"], reason="Переименование"
     )
@@ -1656,24 +1698,24 @@ def test_guard_approved_sha256_head_protection_and_non_ascii(tmp_path: Path) -> 
     )
     _git(tmp_path, "checkout", "--", "server/changes/0999-demo/design.md")
 
-    # ALLOW_PROTECTED_PATHS разрешает пересчёт валидного manifest, но не битый staged.
-    (change_dir / "design.md").write_text("# Design v2\n", encoding="utf-8")
-    spec_guard.generate_approved_sha256(change_dir)
-    allowed = {"changes/0999-demo/approved.sha256"}
-    assert (
-        find_guard_violations(tmp_path, "server/", None, allowed_protected=allowed)
-        == []
-    )
-    valid_recomputed = approved_path.read_text(encoding="utf-8")
+    # approved_protected.json не может одобрить approved.sha256, а битый staged ловится.
+    with pytest.raises(ValueError, match="не относится к защищённым"):
+        protected_approval.approve_protected_changes(
+            tmp_path,
+            "server/",
+            "0999-demo",
+            ["changes/0999-demo/approved.sha256"],
+            "Попытка обойти spec gate",
+        )
     approved_path.write_text("not-a-valid-hash  proposal.md\n", encoding="utf-8")
     _git(tmp_path, "add", rel_app)
-    approved_path.write_text(valid_recomputed, encoding="utf-8")
+    approved_path.write_text(orig_app, encoding="utf-8")
+    v_broken_staged = find_guard_violations(tmp_path, "server/", None)
     assert any(
         "Битый staged-файл changes/0999-demo/approved.sha256" in v
-        for v in find_guard_violations(
-            tmp_path, "server/", None, allowed_protected=allowed
-        )
+        for v in v_broken_staged
     )
+    assert any("approved.sha256" in v and "(M)" in v for v in v_broken_staged)
     _git(tmp_path, "reset", "-q", "HEAD", "--", rel_app)
     _git(tmp_path, "checkout", "--", "server/changes/0999-demo")
 
@@ -1951,12 +1993,15 @@ def test_review_gate_diff_and_spec_review_scenarios(tmp_path: Path) -> None:
 
 
 def test_makefile_human_gate_and_review_targets(tmp_path: Path) -> None:
-    """Реальные цели `make approve-spec`, `check-review`, `approve-test-change`."""
+    """Реальные цели `approve-spec`, `check-review`, `approve-test-change`,
+    `approve-protected` и `fingerprint`.
+    """
     _init_git_repo(tmp_path)
     srv = tmp_path / "server"
     for rel in (
         "Makefile",
         "quality/guard_git.py",
+        "quality/protected_approval.py",
         "quality/spec_guard.py",
         "quality/review_gate.py",
         "quality/test_approval.py",
@@ -1966,9 +2011,16 @@ def test_makefile_human_gate_and_review_targets(tmp_path: Path) -> None:
             encoding="utf-8",
         )
 
+    # Убираем PYTHONPATH и переменные внешнего make (MAKELEVEL/MAKEFLAGS),
+    # чтобы запуск внутри `make verify` не печатал `make[1]: Entering directory`.
+    no_pp_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PYTHONPATH", "MAKELEVEL", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES"}
+    }
     change_dir = _create_demo_change(tmp_path, "0999-demo", spec_required=True)
-    assert _run_cmd(["make", "approve-spec"], cwd=srv).returncode != 0
-    assert _run_cmd(["make", "check-review"], cwd=srv).returncode != 0
+    assert _run_cmd(["make", "approve-spec"], cwd=srv, env=no_pp_env).returncode != 0
+    assert _run_cmd(["make", "check-review"], cwd=srv, env=no_pp_env).returncode != 0
     assert (
         _run_cmd(
             [
@@ -1978,11 +2030,27 @@ def test_makefile_human_gate_and_review_targets(tmp_path: Path) -> None:
                 "FILE=tests/routes/test_demo.py",
             ],
             cwd=srv,
+            env=no_pp_env,
+        ).returncode
+        != 0
+    )
+    assert (
+        _run_cmd(
+            [
+                "make",
+                "approve-protected",
+                "CHANGE=0999-demo",
+                "FILE=pyproject.toml",
+            ],
+            cwd=srv,
+            env=no_pp_env,
         ).returncode
         != 0
     )
 
-    approved = _run_cmd(["make", "approve-spec", "CHANGE=0999-demo"], cwd=srv)
+    approved = _run_cmd(
+        ["make", "approve-spec", "CHANGE=0999-demo"], cwd=srv, env=no_pp_env
+    )
     assert approved.returncode == 0 and "Закоммитьте" in approved.stdout
     assert (change_dir / "approved.sha256").is_file()
 
@@ -2003,6 +2071,7 @@ def test_makefile_human_gate_and_review_targets(tmp_path: Path) -> None:
         _run_cmd(
             ["make", "check-review", f"FILE={verdict_file}", "CHANGE=0999-demo"],
             cwd=srv,
+            env=no_pp_env,
         ).returncode
         == 0
     )
@@ -2016,12 +2085,70 @@ def test_makefile_human_gate_and_review_targets(tmp_path: Path) -> None:
             "REASON=Изменение контракта API",
         ],
         cwd=srv,
+        env=no_pp_env,
     )
     assert ok_t.returncode == 0, ok_t.stderr
     parsed = test_approval.parse_approved_tests_manifest(
         (change_dir / "approved_tests.json").read_text(encoding="utf-8")
     )
     assert parsed["tests/routes/test_demo.py"][1] == "Изменение контракта API"
+
+    ok_p = _run_cmd(
+        [
+            "make",
+            "approve-protected",
+            "CHANGE=0999-demo",
+            "FILE=pyproject.toml,quality/brand_new.py",
+            "REASON=Новое правило Quality Gate",
+        ],
+        cwd=srv,
+        env=no_pp_env,
+    )
+    assert ok_p.returncode == 0, ok_p.stderr
+    parsed_prot = protected_approval.parse_approved_protected_manifest(
+        (change_dir / "approved_protected.json").read_text(encoding="utf-8")
+    )
+    assert parsed_prot["pyproject.toml"][0] is not None
+    assert parsed_prot["pyproject.toml"][1] == "Новое правило Quality Gate"
+    assert parsed_prot["quality/brand_new.py"] == (None, "Новое правило Quality Gate")
+
+    # Цель make fingerprint работает без внешнего PYTHONPATH.
+    fp_default = _run_cmd(["make", "fingerprint"], cwd=srv, env=no_pp_env)
+    assert fp_default.returncode == 0, fp_default.stderr
+    assert fp_default.stdout.strip() == spec_guard.compute_diff_fingerprint(
+        tmp_path, "server/"
+    )
+
+    fp_base = _run_cmd(
+        ["make", "fingerprint", "MODE=diff_review", "BASE=HEAD"],
+        cwd=srv,
+        env=no_pp_env,
+    )
+    assert fp_base.returncode == 0, fp_base.stderr
+    assert fp_base.stdout.strip() == spec_guard.compute_diff_fingerprint(
+        tmp_path, "server/", "HEAD"
+    )
+
+    fp_spec = _run_cmd(
+        ["make", "fingerprint", "MODE=spec_review", "CHANGE=0999-demo"],
+        cwd=srv,
+        env=no_pp_env,
+    )
+    assert fp_spec.returncode == 0, fp_spec.stderr
+    assert fp_spec.stdout.strip() == spec_guard.compute_spec_fingerprint(change_dir)
+
+    assert (
+        _run_cmd(
+            ["make", "fingerprint", "MODE=spec_review"], cwd=srv, env=no_pp_env
+        ).returncode
+        != 0
+    )
+    assert (
+        _run_cmd(
+            ["make", "fingerprint", "MODE=invalid"], cwd=srv, env=no_pp_env
+        ).returncode
+        != 0
+    )
 
 
 def test_guard_five_categories_and_move_bypass_blocked(tmp_path: Path) -> None:
@@ -2314,3 +2441,227 @@ def test_check_coverage_tiered_thresholds_and_fail_closed(
     assert check_coverage.main([str(cov_file)]) == 1
     cov_file.write_text(json.dumps({"files": {}}), encoding="utf-8")
     assert check_coverage.main([str(cov_file)]) == 1
+
+
+def test_guard_approved_protected_head_protection_and_manifest_validation(
+    tmp_path: Path,
+) -> None:
+    """`approved_protected.json` защищён от HEAD, валидирует SHA и пути."""
+    _init_git_repo(tmp_path)
+    _git(tmp_path, "branch", "-M", "main")
+    srv = tmp_path / "server"
+    (srv / "Makefile").write_text("help:\n\t@echo ok\n", encoding="utf-8")
+    (srv / ".agents" / "skills").mkdir(parents=True)
+    _git(tmp_path, "add", "server/Makefile")
+    _git(tmp_path, "commit", "-q", "-m", "add makefile")
+    _git(tmp_path, "checkout", "-q", "-b", "change-0912-prot")
+    change_dir = _create_demo_change(tmp_path, "0912-prot", spec_required=False)
+    _git(tmp_path, "add", "server/changes/0912-prot")
+    _git(tmp_path, "commit", "-q", "-m", "add proposal")
+
+    with pytest.raises(ValueError, match="Причина"):
+        protected_approval.approve_protected_changes(
+            tmp_path, "server/", "0912-prot", ["pyproject.toml"], "   "
+        )
+    with pytest.raises(ValueError, match="Не указан"):
+        protected_approval.approve_protected_changes(
+            tmp_path, "server/", "0912-prot", [], "Причина"
+        )
+    for bad_path in (
+        "app/app.py",
+        "quality/tests/test_quality_scripts.py",
+        "../Makefile",
+        ".agents/",
+        ".agents/skills",
+    ):
+        with pytest.raises(ValueError):
+            protected_approval.approve_protected_changes(
+                tmp_path, "server/", "0912-prot", [bad_path], "Причина"
+            )
+
+    manifest = protected_approval.approve_protected_changes(
+        tmp_path, "server/", "0912-prot", ["pyproject.toml"], "Настройка mypy"
+    )
+    (srv / "pyproject.toml").write_text("[tool.ruff]\nx = 1\n", encoding="utf-8")
+
+    # Untracked (?) и staged (A) блокируются; после коммита — PASS.
+    v_untr = find_guard_violations(tmp_path, "server/", None)
+    assert any("approved_protected.json" in v and "(?)" in v for v in v_untr)
+    assert any("pyproject.toml" in v for v in v_untr)
+
+    _git(tmp_path, "add", str(manifest))
+    assert any(
+        "approved_protected.json" in v and "(A)" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "commit", "-q", "-m", "approve pyproject")
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Неодобренный защищённый файл по-прежнему блокируется.
+    (srv / "Makefile").write_text("help:\n\t@echo hacked\n", encoding="utf-8")
+    assert any(
+        "Makefile" in v for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "checkout", "--", "server/Makefile")
+
+    # Правка и одиночное удаление approved_protected.json (WT и staged) блокируются.
+    orig = manifest.read_text(encoding="utf-8")
+    manifest.write_text(orig.replace("mypy", "подмена"), encoding="utf-8")
+    assert any(
+        "approved_protected.json" in v and "(M)" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "add", str(manifest))
+    manifest.write_text(orig, encoding="utf-8")
+    assert any(
+        "approved_protected.json" in v and "(M)" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "reset", "-q", "HEAD", "--", str(manifest))
+
+    manifest.unlink()
+    assert any(
+        "approved_protected.json" in v and "(D)" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "checkout", "--", str(manifest))
+    _git(tmp_path, "rm", "-q", "--cached", str(manifest))
+    assert any(
+        "approved_protected.json" in v and "(D)" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _git(tmp_path, "reset", "-q", "HEAD", "--", str(manifest))
+
+    # Полное удаление папки задачи (rm -rf и git rm -rf) разрешено.
+    shutil.rmtree(change_dir)
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    _git(tmp_path, "checkout", "--", str(change_dir))
+    _git(tmp_path, "rm", "-rq", str(change_dir))
+    assert find_guard_violations(tmp_path, "server/", None) == []
+    _git(tmp_path, "reset", "-q", "HEAD", "--", str(change_dir))
+    _git(tmp_path, "checkout", "--", str(change_dir))
+
+    # Битый SHA, null для существующего файла и не-null для отсутствующего -> блок.
+    for bad_entry, needle in (
+        (
+            {
+                "path": "pyproject.toml",
+                "base_sha256": "0" * 64,
+                "reason": "Устаревший хеш",
+            },
+            "base_sha256",
+        ),
+        (
+            {
+                "path": "pyproject.toml",
+                "base_sha256": None,
+                "reason": "Ложный null для существующего файла",
+            },
+            "уже существует на базе",
+        ),
+        (
+            {
+                "path": "quality/missing.py",
+                "base_sha256": "a" * 64,
+                "reason": "Хеш для отсутствующего файла",
+            },
+            "base_sha256",
+        ),
+    ):
+        manifest.write_text(json.dumps({"entries": [bad_entry]}), encoding="utf-8")
+        _git(tmp_path, "add", str(manifest))
+        _git(tmp_path, "commit", "-q", "-m", "bad manifest case")
+        v_bad = find_guard_violations(tmp_path, "server/", None)
+        assert any(needle in v for v in v_bad), (needle, v_bad)
+
+
+def test_guard_approved_protected_new_delete_rename_and_non_ascii(
+    tmp_path: Path,
+) -> None:
+    """`approved_protected.json`: новый файл (null), удаление, rename и non-ASCII."""
+    _init_git_repo(tmp_path)
+    srv = tmp_path / "server"
+    (srv / "quality" / "old_mod.py").write_text("VAL = 1\n", encoding="utf-8")
+    (srv / "quality" / "drop_me.py").write_text("DROP = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "server/quality")
+    _git(tmp_path, "commit", "-q", "-m", "add quality mods")
+    _git(tmp_path, "branch", "-M", "main")
+    _git(tmp_path, "checkout", "-q", "-b", "change-0913-ops")
+    _create_demo_change(tmp_path, "0913-ops", spec_required=False)
+    _git(tmp_path, "add", "server/changes/0913-ops")
+    _git(tmp_path, "commit", "-q", "-m", "add proposal")
+
+    # 1. Новые защищённые файлы: quality/new_helper.py и app/conftest.py.
+    new_q = srv / "quality" / "new_helper.py"
+    new_c = srv / "app" / "conftest.py"
+    new_q.write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+    new_c.write_text("import pytest\n", encoding="utf-8")
+    v_new = find_guard_violations(tmp_path, "server/", None)
+    assert any("quality/new_helper.py" in v for v in v_new)
+    assert any("app/conftest.py" in v for v in v_new)
+
+    manifest = _commit_protected_approval(
+        tmp_path,
+        "0913-ops",
+        ["quality/new_helper.py", "app/conftest.py"],
+        reason="Новые защищённые модули",
+    )
+    parsed = protected_approval.parse_approved_protected_manifest(
+        manifest.read_text(encoding="utf-8")
+    )
+    assert parsed["quality/new_helper.py"][0] is None
+    assert parsed["app/conftest.py"][0] is None
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # Запреты на подавления и skip сохраняются даже для одобренных защищённых файлов.
+    new_q.write_text("x = 1  # noqa: F401\n", encoding="utf-8")
+    assert any("noqa" in v for v in find_guard_violations(tmp_path, "server/", None))
+    new_q.write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+    new_c.write_text("import pytest\npytest.skip('no')\n", encoding="utf-8")
+    assert any(
+        "skip/xfail" in v for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    new_c.write_text("import pytest\n", encoding="utf-8")
+
+    # 2. Удаление существующего защищённого файла.
+    (srv / "quality" / "drop_me.py").unlink()
+    assert any(
+        "quality/drop_me.py" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _commit_protected_approval(
+        tmp_path, "0913-ops", ["quality/drop_me.py"], reason="Удаление модуля"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 3. Переименование защищённого файла требует одобрения и old, и new.
+    _git(tmp_path, "mv", "server/quality/old_mod.py", "server/quality/new_mod.py")
+    v_ren0 = find_guard_violations(tmp_path, "server/", None)
+    assert any("quality/old_mod.py" in v for v in v_ren0)
+    assert any("quality/new_mod.py" in v for v in v_ren0)
+
+    _commit_protected_approval(
+        tmp_path, "0913-ops", ["quality/old_mod.py"], reason="Переименование (old)"
+    )
+    v_ren1 = find_guard_violations(tmp_path, "server/", None)
+    assert not any("quality/old_mod.py" in v for v in v_ren1)
+    assert any("quality/new_mod.py" in v for v in v_ren1)
+
+    _commit_protected_approval(
+        tmp_path, "0913-ops", ["quality/new_mod.py"], reason="Переименование (new)"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []
+
+    # 4. Не-ASCII путь защищённого файла при core.quotepath=true.
+    _git(tmp_path, "config", "core.quotepath", "true")
+    ru_rule = srv / ".agents" / "правило.md"
+    ru_rule.parent.mkdir(parents=True, exist_ok=True)
+    ru_rule.write_text("# Правило\n", encoding="utf-8")
+    assert any(
+        ".agents/правило.md" in v
+        for v in find_guard_violations(tmp_path, "server/", None)
+    )
+    _commit_protected_approval(
+        tmp_path, "0913-ops", [".agents/правило.md"], reason="Новое правило"
+    )
+    assert find_guard_violations(tmp_path, "server/", None) == []

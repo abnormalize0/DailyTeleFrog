@@ -1,5 +1,5 @@
 """
-Git-хелперы и разбор белых списков для guard.py и guard_checks.py.
+Git-хелперы для guard.py, guard_checks.py и скриптов Human Gate.
 Определяют базу diff (от merge-base main HEAD на ветках) и читают версии файлов.
 """
 
@@ -108,31 +108,6 @@ def read_candidate_sources(
         if staged.returncode == 0 and staged.stdout not in sources:
             sources.append(staged.stdout)
     return sources
-
-
-def parse_allowed_paths(raw_env: str, cli_paths: list[str], prefix: str) -> set[str]:
-    """Разбирает белый список путей из env (через запятую) и CLI-флагов.
-
-    Args:
-        raw_env: значение переменной окружения с путями через запятую.
-        cli_paths: список путей, переданных через повторяемые CLI-флаги.
-        prefix: префикс `server/` (или пустая строка).
-
-    Returns:
-        Множество нормализованных путей относительно `server/`.
-    """
-    raw_items = [item.strip() for item in raw_env.split(",") if item.strip()]
-    raw_items.extend(item.strip() for item in cli_paths if item.strip())
-    normalized: set[str] = set()
-    for item in raw_items:
-        clean = item.removeprefix("./")
-        if prefix and clean.startswith(prefix):
-            clean = clean[len(prefix) :]
-        elif not prefix and clean.startswith("server/"):
-            clean = clean[len("server/") :]
-        if clean:
-            normalized.add(clean)
-    return normalized
 
 
 def get_repo_root_and_prefix() -> tuple[Path, str]:

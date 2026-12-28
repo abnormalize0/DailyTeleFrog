@@ -7,7 +7,7 @@ scope: [backend]
 areas: [tests, quality, db]
 files: [server/tests/, server/src/tests/, server/src/api/tests/, server/src/db/tests/, server/src/conftest.py, server/quality/guard.py, server/quality/test_approval.py, server/quality/quality_checks.py, server/quality/verify.sh, server/Makefile, server/pyproject.toml, server/AGENTS.md, server/ARCH_INVARIANTS.md]
 date: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 superseded_by:
 supersedes: 0010
 ---
@@ -56,7 +56,7 @@ Pytest-маркеры (`spec`, `security`, `infra`, `perf`, `quality`, `internal
 В корневом `tests/conftest.py` фикстура `server` (запуск Gunicorn и `reset_test_schema`) **не** имеет `autouse=True`; там же предоставлены DB-фикстуры `session`, `commit_rows` и `add_user` (ORM) для не-e2e категорий. Автозапуск `server` и HTTP-версия `add_user` (`e2e_add_user`) включены только в локальных `tests/spec/routes/conftest.py` и `tests/security/e2e/conftest.py`. Быстрые тесты без БД (`quality/tests`, `tests/quality`, `test_openapi_contract.py`, `test_cors_contract.py`, `test_article_feeds_contract.py`, `test_start.py`) запускаются локально в `make verify`.
 
 ### 3. Двухуровневая защита и Human Gate `approved_tests.json`
-- `quality/guard.py` + `quality/test_approval.py` классифицируют тесты по пути (fail-closed: любой прочий `tests/**/*.py` считается защищённым `spec`, а `**/conftest.py`, `tests/helpers.py` и `src/tests/db_guard.py` защищены как инфраструктурные файлы через `ALLOW_PROTECTED_PATHS`).
+- `quality/guard.py` + `quality/test_approval.py` классифицируют тесты по пути (fail-closed: любой прочий `tests/**/*.py` считается защищённым `spec`, а `**/conftest.py`, `tests/helpers.py` и `app/tests/db_guard.py` защищены как инфраструктурные файлы через закоммиченный `approved_protected.json` / `make approve-protected`).
 - Env-флаг `ALLOW_TEST_CHANGES_PATHS` удалён и приводит к ошибке `GUARD ERROR`.
 - Для правки, удаления или перемещения файла из групп 1–4 **только пользователь** выполняет:
   ```bash
