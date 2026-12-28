@@ -1,0 +1,64 @@
+{
+  "entries": [
+    {
+      "path": ".agents/skills/dailytelefrog-backend/SKILL.md",
+      "base_sha256": "42365166c090a2735a47d9f6f46769bf03e83d907baecef16516c129efe4c111",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": ".agents/skills/dailytelefrog-self-review/SKILL.md",
+      "base_sha256": "526d0082e03fce4d2e41e957145a2418379cbaacc709eb33e9aea7090acb7d8f",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": ".agents/skills/plan-change/SKILL.md",
+      "base_sha256": "9f52dc37c8861787bba8c7a3c2561c9cd5d2ed44fcc60b3ccb036734f839ad1b",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": ".agents/skills/run-change/SKILL.md",
+      "base_sha256": "acc6e153c156d2c32cbc31857bb2c71a86181b84fb91f3fadc81fce837913200",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "AGENTS.md",
+      "base_sha256": "5a46d751c8f9adf92d47e2c0c641d9582265a396e90975650c944286d51e4723",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "Makefile",
+      "base_sha256": "16c2e7cd5fb73880bba2b95e965028190ac68fb9ba7ad9fb0ffcf50d113c1e50",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/guard.py",
+      "base_sha256": "643d9b0cff33f181d54d3a8dff6cf96cf2ac9fe3f46c9caf95831df7ee12beb0",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/guard_checks.py",
+      "base_sha256": "0fb04eb4b460e9a0943c0fbcf39fff15994bb44170db20247d26065aaa3cf2a5",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/guard_git.py",
+      "base_sha256": "3d23116f8e2b983e9055b589d331ea42ba80c8c1ac99f578dcf0c4a921a0faac",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/protected_approval.py",
+      "base_sha256": null,
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/spec_guard.py",
+      "base_sha256": "48dd3678bf8a2a92a4556f6b661da4f7c9efbe9de17941cade1d0daeb58b2593",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    },
+    {
+      "path": "quality/test_approval.py",
+      "base_sha256": "6e98c25d78f71c73693bb32983171979996f79dac3c5b4c65bf44dcb8f393f8d",
+      "reason": "Замена ALLOW_PROTECTED_PATHS на approved_protected.json и добавление make fingerprint (#185)"
+    }
+  ]
+}

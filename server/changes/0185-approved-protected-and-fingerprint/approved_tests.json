@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "path": "quality/tests/test_quality_scripts.py",
+      "base_sha256": "5f9343e5a42f0d85b490b3a9d543e7fb293e54a0cd28baefaef7d0656f0f411f",
+      "reason": "Обновление тестов guard под approved_protected.json и make fingerprint (#185)"
+    }
+  ]
+}
