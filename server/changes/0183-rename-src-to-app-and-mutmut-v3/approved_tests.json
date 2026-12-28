@@ -1,0 +1,104 @@
+{
+  "entries": [
+    {
+      "path": "quality/tests/test_quality_scripts.py",
+      "base_sha256": "81453b01b8e7d97b6b1bf7502a98500736d581c86e681b5d6a90db2869408597",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/ops/test_db_guard.py",
+      "base_sha256": "3ec3e6449dc8f7e77e4f9929297b34e43936e5ba169a45c534700304604b7968",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/ops/test_engine_init.py",
+      "base_sha256": "d27a40fa1834239bcbefa30cb1de2ed27ed7fde41b4aa6ef469ba478a00e2852",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/ops/test_init_db.py",
+      "base_sha256": "15a3532d92a6a1b0a08031ce5ca4b3011daf1bbb0d3493c42ab2c7dbbf26a58d",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/ops/test_wsgi.py",
+      "base_sha256": "260898832b7e5790a07e1e36444c29633740a93592c7039f77be7ff725b2b51c",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/perf/test_article_serialization.py",
+      "base_sha256": "be8a189603b0ea217bc6eaf7092a3fdeae681e5d568c8ed21c0920a28bacd42b",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/perf/test_query_efficiency.py",
+      "base_sha256": "74259142744b929495e2d9735cc5bcc7d85ebe5880eb41bc5ba0fb574fbebbc5",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/infra/perf/test_scheme.py",
+      "base_sha256": "b6898fc448f487f5823665b7c1f36c9e5d4e2f9ecb78d8e880c7ddb8379d4ae5",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/quality/test_exports.py",
+      "base_sha256": "8fa23ee8010b824d30bdec7d28b8b88cf2959a68fad9f5ced5a5950bfdbf754c",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/quality/test_helpers_contract.py",
+      "base_sha256": "26c2265d62a7d20b4c3cabd3857b4a3cef23101225a98d578a2ef5be4773f515",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/quality/test_transactions.py",
+      "base_sha256": "92b8e69410706f2f46e59991f98cf805382a0255cf89775d5bde7efbdb7cc252",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/security/db/test_consistent_reads.py",
+      "base_sha256": "a183e484e2615ee2a6677bb9de3c1a77e273a497b4007faae131269ad52527ad",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/security/db/test_reactions.py",
+      "base_sha256": "7f3d539c75da9b45e03612469b5448f2303e72259b4b03ade51531f1537339da",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/contracts/test_article_feeds_contract.py",
+      "base_sha256": "e6675e11cb01650e418525342664741bff3fe32c49b5ff2a57b154bd53defd7b",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/contracts/test_canonical_enum_types.py",
+      "base_sha256": "88a9e753e748568c683f5867def9749a89d388ebc34b8c7ddc41cd4a234c8ed9",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/contracts/test_cors_contract.py",
+      "base_sha256": "5150e858c3a83275a99a76459f28da82272ea18e49528c5c5cc3d3a094342172",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/contracts/test_openapi_contract.py",
+      "base_sha256": "e93c8f88ad87c19529571668a3f8b45b027e5fe6fbc501c99d7f9a562b776070",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/routes/test_articles_item.py",
+      "base_sha256": "bc68e74ce618140ef39b21581ad3323c318a16f43350873577b84976c761c923",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/routes/test_health.py",
+      "base_sha256": "e2afbe7b8ae355c6c2e25f922c67e4c611e11d9df99656d3d18ab9caa6c30209",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    },
+    {
+      "path": "tests/spec/routes/test_input_validation.py",
+      "base_sha256": "42bf6d1c8fa9e61ba20a448d21ba12bba1814e6a5e5b177fa7800941be0198f9",
+      "reason": "Переименование корневого пакета src/ в app/ для совместимости с mutmut 3.10 (#0183)"
+    }
+  ]
+}
