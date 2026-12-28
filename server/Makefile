@@ -160,13 +160,27 @@ test-cov: test-env ## Запуск всех тестов в Docker с замер
 	exit $$(( unit_code || e2e_code || combine_code || json_code || cov_code ))
 
 .PHONY: mutate
-mutate: ## Мутационное тестирование (mutmut 3.10) в запущенном server-test (make mutate [TARGET="app.request_status.*"]).
+mutate: ## Мутационное тестирование ядра на unit-тестах app/ в server-test (make mutate [TARGET="app.request_status.*"]).
 	@if [ "$$(docker inspect -f '{{.State.Running}}' $(TEST_SERVER_CONTAINER) 2>/dev/null)" != "true" ]; then \
 		echo "Error: контейнер $(TEST_SERVER_CONTAINER) не запущен — выполните сначала make test-env" >&2; \
 		exit 1; \
 	fi
 	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m mutmut run $(if $(TARGET),"$(TARGET)",)
+	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'python3 -m mutmut results | grep -v ": not checked" || true'
+
+.PHONY: mutate-e2e
+mutate-e2e: ## Мутационное тестирование на тестах tests/{spec,infra,quality} без тестов гонок (make mutate-e2e [TARGET="app.api.routes.articles.*"]).
+	@if [ "$$(docker inspect -f '{{.State.Running}}' $(TEST_SERVER_CONTAINER) 2>/dev/null)" != "true" ]; then \
+		echo "Error: контейнер $(TEST_SERVER_CONTAINER) не запущен — выполните сначала make test-env" >&2; \
+		exit 1; \
+	fi
+	docker cp ./pyproject.toml $(TEST_SERVER_CONTAINER):/app/pyproject.toml
+	# Внутри контейнера переключаем mutmut на отдельный каталог mutants_e2e и
+	# тесты spec/infra/quality без специфических тестов гонок; --max-children 1
+	# исключает гонку за порт 127.0.0.1:5000 и TRUNCATE в общей тестовой БД.
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -c 'old = "pytest_add_cli_args_test_selection = [\"app/\"]"; p = open("pyproject.toml", encoding="utf-8").read(); assert old in p, "expected mutmut selection line in pyproject.toml"; p = p.replace(old, "mutants_dir = \"mutants_e2e\"\npytest_add_cli_args_test_selection = [\"tests/spec\", \"tests/infra\", \"tests/quality\", \"-k\", \"not concurrency and not race\"]", 1); open("pyproject.toml", "w", encoding="utf-8").write(p)'
+	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m mutmut run --max-children 1 $(if $(TARGET),"$(TARGET)",)
 	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'python3 -m mutmut results | grep -v ": not checked" || true'
 
 .PHONY: test

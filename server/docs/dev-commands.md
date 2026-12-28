@@ -35,8 +35,10 @@ docker exec -w /app -t server-test python3 -m pytest app -v                     
 docker exec -w /app -t server-test python3 -m pytest tests -v                           # группы 1–4: spec, security, infra, quality
 make test-category CATEGORY=spec                                                        # одна категория (spec|security|infra|perf|quality|internal)
 make test-cov                                                                           # полный прогон с coverage.py (branch=true) и проверкой порогов Tier 1/2/3
-make mutate                                                                             # мутационное тестирование ядра (mutmut 3.10) в запущенном server-test
-make mutate TARGET="app.request_status.*"                                               # точечный прогон одного модуля (пример: app.db.article_feed.*)
+make mutate                                                                             # мутационное тестирование ядра на unit-тестах app/ (параллельно, mutmut 3.10)
+make mutate TARGET="app.request_status.*"                                               # точечный прогон одного модуля на app/ (пример: app.db.article_feed.*)
+make mutate-e2e                                                                         # мутационное тестирование на tests/{spec,infra,quality} без тестов гонок (--max-children 1)
+make mutate-e2e TARGET="app.api.routes.articles.*"                                      # точечный прогон маршрута/HTTP-слоя на tests/{spec,infra,quality} без тестов гонок
 docker exec -w /app -t server-test python3 -m pytest tests -v -k test_auth_login_post   # один тест
 docker exec -w /app -t server-test python3 -m pytest tests --collect-only -q            # список тестов
 docker exec -w /app -t server-test python3 -m pytest tests -v -k "not test_users"       # фильтр

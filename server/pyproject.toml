@@ -228,9 +228,19 @@ source_paths = [
     "app/db/article_feed.py",
     "app/db/comment.py",
     "app/db/rows.py",
+    "app/api/api.py",
+    "app/api/decorators.py",
+    "app/api/errors.py",
+    "app/api/registry.py",
+    "app/api/shared.py",
     "app/api/text_rules.py",
     "app/api/validation.py",
     "app/api/schemas/",
+    "app/api/routes/",
+]
+do_not_mutate = [
+    "*/tests/*",
+    "app/conftest.py",
 ]
 pytest_add_cli_args_test_selection = ["app/"]
-also_copy = ["app/", "tests/", "openapi.json", "pyproject.toml"]
+also_copy = ["app/", "tests/", "openapi.json", "pyproject.toml", "start.py"]
