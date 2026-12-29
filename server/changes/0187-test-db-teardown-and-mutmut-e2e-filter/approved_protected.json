@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "path": "Makefile",
+      "base_sha256": "9c515382f5bd500c33537a1feb414a63948be16c783c723758a512c2e5603018",
+      "reason": "Teardown БД и триггеров в e2e-фикстурах и фильтрация неубитых мутантов Прогона 1 в mutate-e2e"
+    },
+    {
+      "path": "tests/conftest.py",
+      "base_sha256": "970d3655cd86565132042c32dfdf2cc79746bfb0266e91692767a01d62204cb5",
+      "reason": "Teardown БД и триггеров в e2e-фикстурах и фильтрация неубитых мутантов Прогона 1 в mutate-e2e"
+    }
+  ]
+}

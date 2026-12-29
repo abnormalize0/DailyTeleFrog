@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "path": "tests/spec/routes/test_nickname_rules.py",
+      "base_sha256": "c085b564b3717af35e26bb2b082afb8d1b70cae8ac54e4bb3ce34d0e002e114d",
+      "reason": "Удаление триггера gate_after_update_users в finally"
+    }
+  ]
+}
