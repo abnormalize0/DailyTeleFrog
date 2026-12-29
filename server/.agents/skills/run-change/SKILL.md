@@ -19,6 +19,7 @@ description: "Use to implement and close a DailyTeleFrog backend task from serve
 1. Открой `server/changes/<slug>/proposal.md` (по указанному `<slug>` или первую открытую задачу по порядку [changes/ROADMAP.md](../../../changes/ROADMAP.md) при запросе «следующая задача»).
 2. Проверь Definition of Ready по [changes/README.md](../../../changes/README.md): зависимости выполнены, сценарий актуален на текущем коде и `server/specs/{domain}.md`, открытых вопросов нет.
 3. Если есть незакрытые вопросы или при `spec_required: true` отсутствует утверждённая спека (`spec.md` + закоммиченный `approved.sha256`) — остановись и переведи задачу в [`plan-change`](../plan-change/SKILL.md) (`/plan-change`).
+4. **Явное проговаривание `spec_required: false`:** если задача идёт с `spec_required: false`, до начала реализации (либо вместе с вопросом по открытой развилке, если она есть) кратко проговори пользователю в чате обоснование, почему `spec.md` и Human Gate (`make approve-spec`) не требуются, и явно отметь, если уточнение `server/specs/{domain}.md` пойдёт как Direct Patch.
 
 ## Шаг 2. Ветка задачи и проверка `approved.sha256`
 

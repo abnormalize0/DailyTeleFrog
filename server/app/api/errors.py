@@ -10,8 +10,8 @@
 
 import json
 
-from flask import Response, request
-from werkzeug.exceptions import RequestEntityTooLarge
+from flask import Response, g, request
+from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
 
 from ..request_status import ErrorType, Status
 
@@ -83,6 +83,16 @@ def problem_response(status: Status) -> Response:
     )
 
 
+# Ключ состояния проверки потокового тела в `flask.g`: кэширует исход
+# контрольного чтения за границей `MAX_CONTENT_LENGTH`, чтобы повторные вызовы
+# `read_request_data()` в том же запросе (например, из `_summarize_body`, а
+# затем из `parse_body` или `unexpected_body_errors`) не читали `wsgi.input`
+# повторно после достижения EOF или превышения лимита.
+_BODY_LIMIT_STATE_ATTR = "_request_body_limit_state"
+_BODY_LIMIT_OK = "ok"
+_BODY_LIMIT_EXCEEDED = "exceeded"
+
+
 def enforce_max_content_length() -> None:
     """Отсекает запрос с `Content-Length > MAX_CONTENT_LENGTH` ошибкой 413.
 
@@ -102,3 +112,55 @@ def enforce_max_content_length() -> None:
         and content_length > max_content_length
     ):
         raise RequestEntityTooLarge()
+
+
+def read_request_data() -> bytes:
+    """Читает тело запроса с жёсткой проверкой `MAX_CONTENT_LENGTH` (в т.ч. chunked).
+
+    В Werkzeug `LimitedStream.readall()` завершает чтение ровно на
+    `_pos == max_content_length` и не делает контрольного чтения следующего байта,
+    поэтому chunked-запрос без `Content-Length` с телом свыше лимита молча
+    обрезается без `RequestEntityTooLarge`. При `len(data) == max_content_length`
+    на терминированном потоке (`wsgi.input_terminated`) функция выполняет
+    контрольное `read(1)` из исходного `wsgi.input`: непустой результат означает
+    превышение лимита (`413`), `b""` — точное попадание в границу лимита. При
+    `Content-Length > MAX_CONTENT_LENGTH` отсечение происходит до чтения потока
+    через `enforce_max_content_length()`.
+
+    Returns:
+        Сырые байты тела запроса (длиной `<= max_content_length`, если лимит задан).
+
+    Raises:
+        RequestEntityTooLarge: если `Content-Length` или фактическая длина
+            потокового тела превышает `request.max_content_length`.
+        ClientDisconnected: если исходный `wsgi.input` завершился ошибкой чтения
+            при контрольной проверке границы.
+    """
+    enforce_max_content_length()
+    state = getattr(g, _BODY_LIMIT_STATE_ATTR, None)
+    if state == _BODY_LIMIT_EXCEEDED:
+        raise RequestEntityTooLarge()
+
+    data = request.get_data(cache=True)
+    max_content_length = request.max_content_length
+    if max_content_length is None or state == _BODY_LIMIT_OK:
+        return data
+
+    if len(data) > max_content_length:
+        setattr(g, _BODY_LIMIT_STATE_ATTR, _BODY_LIMIT_EXCEEDED)
+        raise RequestEntityTooLarge()
+
+    if len(data) == max_content_length and "wsgi.input_terminated" in request.environ:
+        raw_stream: object = request.environ.get("wsgi.input")
+        read_method = getattr(raw_stream, "read", None)
+        if callable(read_method):
+            try:
+                extra = read_method(1)
+            except (OSError, ValueError) as exc:
+                raise ClientDisconnected() from exc
+            if extra:
+                setattr(g, _BODY_LIMIT_STATE_ATTR, _BODY_LIMIT_EXCEEDED)
+                raise RequestEntityTooLarge()
+
+    setattr(g, _BODY_LIMIT_STATE_ATTR, _BODY_LIMIT_OK)
+    return data

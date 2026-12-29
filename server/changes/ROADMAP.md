@@ -15,7 +15,6 @@
 
 | ID | Задача | Приоритет | Спека | Старт | Клиент | Зависимости |
 |---|---|---|---|---|---|---|
-| [0186](0186-enforce-chunked-max-content-length/proposal.md) | Закрыть обход лимита 2 МиБ (413) при Transfer-Encoding chunked | P1 | `false` | `auto` | `none` | — |
 | [0187](0187-test-db-teardown-and-mutmut-e2e-filter/proposal.md) | Исправить teardown тестовой БД в conftest и разблокировать make mutate-e2e | P1 | `false` | `auto` | `none` | — |
 
 ---

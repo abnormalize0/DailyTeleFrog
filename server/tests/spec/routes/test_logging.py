@@ -249,3 +249,129 @@ def test_request_size_limit_and_413_priority(add_user: AddUserFixture) -> None:
     assert "Result: 413 Request Entity Too Large" in log_text
     assert "Result: 400 BAD REQUEST" in log_text
     assert "Result: 422 UNPROCESSABLE" in log_text
+
+
+def test_chunked_request_size_limit_and_413_priority(
+    add_user: AddUserFixture,
+) -> None:
+    """REQ-SYS-004: реальный HTTP/1.1 Transfer-Encoding: chunked соблюдает лимит
+    2 МиБ (2 МиБ принимается, 2 МиБ + 1 -> 413 на POST /articles, GET /health и
+    GET /articles/new, без записи в БД и утечек в лог), а не-JSON chunked на
+    JSON-маршруте отклоняется 400 по decisions/0030.
+    """
+    from collections.abc import Iterator
+
+    _, _, _, _, access_token, _ = add_user()
+
+    def _chunked(data: bytes, chunk_size: int = 65_536) -> Iterator[bytes]:
+        for offset in range(0, len(data), chunk_size):
+            yield data[offset : offset + chunk_size]
+
+    article_prefix = (
+        b'{"title":"ChunkedArticle","body":[{"type":"text","content":"'
+        b'CHUNKED_BODY_SECRET_MARKER"}],"preview_text":"preview","tags":["chunked"]}'
+    )
+    valid_json_over = article_prefix + (
+        b" " * (MAX_CONTENT_LENGTH_BYTES + 1 - len(article_prefix))
+    )
+    long_str_prefix = b'{"title":"CHUNKED_LONG_SECRET_'
+    long_str_suffix = b'"}'
+    long_str_over = (
+        long_str_prefix
+        + (
+            b"a"
+            * (
+                MAX_CONTENT_LENGTH_BYTES
+                + 1
+                - len(long_str_prefix)
+                - len(long_str_suffix)
+            )
+        )
+        + long_str_suffix
+    )
+    auth_json_headers = {
+        **auth_headers(access_token),
+        "Content-Type": "application/json",
+    }
+
+    # AC-01: chunked JSON > 2 МиБ (валидный JSON + пробелы и длинная JSON-строка)
+    # возвращает 413 about:blank и не создаёт статью в БД.
+    for payload in (valid_json_over, long_str_over):
+        resp_over = requests.post(
+            LOCALHOST + "/articles",
+            headers=auth_json_headers,
+            data=_chunked(payload),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert resp_over.status_code == 413, resp_over.text
+        assert resp_over.headers["Content-Type"] == "application/problem+json"
+        assert resp_over.json()["type"] == "about:blank"
+
+    feed_after_413 = requests.get(
+        LOCALHOST + "/articles/new",
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(feed_after_413, 200)
+    assert feed_after_413.json()["articles"] == []
+
+    # AC-02: GET /health и GET /articles/new (require_no_params / parse_query)
+    # отклоняют chunked > 2 МиБ с 413 (не 422); пустой chunked на /health -> 200.
+    plain_over = b"CHUNKED_HEALTH_SECRET_" + (
+        b"x" * (MAX_CONTENT_LENGTH_BYTES + 1 - len(b"CHUNKED_HEALTH_SECRET_"))
+    )
+    for url, content_type in (
+        (LOCALHOST + "/health", "text/plain"),
+        (LOCALHOST + "/health", "application/json"),
+        (LOCALHOST + "/articles/new", "text/plain"),
+    ):
+        resp_no_body_413 = requests.get(
+            url,
+            headers={"Content-Type": content_type},
+            data=_chunked(plain_over),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+        assert resp_no_body_413.status_code == 413, resp_no_body_413.text
+        assert resp_no_body_413.headers["Content-Type"] == "application/problem+json"
+        assert resp_no_body_413.json()["type"] == "about:blank"
+
+    resp_health_empty = requests.get(
+        LOCALHOST + "/health",
+        data=_chunked(b""),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(resp_health_empty, 200)
+    assert resp_health_empty.json() == {"status": "ok"}
+
+    # AC-02: валидный chunked JSON ровно 2 МиБ принимается штатно (201 Created).
+    valid_json_exact = article_prefix + (
+        b" " * (MAX_CONTENT_LENGTH_BYTES - len(article_prefix))
+    )
+    resp_exact = requests.post(
+        LOCALHOST + "/articles",
+        headers=auth_json_headers,
+        data=_chunked(valid_json_exact),
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    assert_ok(resp_exact, 201)
+    assert isinstance(resp_exact.json()["article_id"], int)
+
+    # AC-03: не-JSON chunked на JSON-маршруте отклоняется 400 без чтения потока.
+    assert_error(
+        requests.post(
+            LOCALHOST + "/articles",
+            headers={**auth_headers(access_token), "Content-Type": "text/plain"},
+            data=_chunked(plain_over),
+            timeout=REQUEST_TIMEOUT_S,
+        ),
+        "bad-request",
+        "Request body must be a JSON object",
+    )
+
+    log_text = read_server_log()
+    for secret in (
+        "CHUNKED_BODY_SECRET_MARKER",
+        "CHUNKED_LONG_SECRET_",
+        "CHUNKED_HEALTH_SECRET_",
+    ):
+        assert secret not in log_text
+    assert "Result: 413 Request Entity Too Large" in log_text

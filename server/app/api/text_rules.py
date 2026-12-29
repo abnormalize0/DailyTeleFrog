@@ -13,6 +13,8 @@ import unicodedata
 from flask import request
 from pydantic_core import SchemaValidator, ValidationError, core_schema
 
+from .errors import read_request_data
+
 # Максимальная глубина вложенности JSON-структур (dict/list) на входе API.
 # 64 уровней с запасом хватает для любых блоков редактора статей, но при этом
 # гарантированно ниже лимитов рекурсии `pydantic_core` (~128–255) и `json.dumps`
@@ -338,7 +340,7 @@ def unknown_query_errors() -> list[dict[str, str]]:
 
 def unexpected_body_errors() -> list[dict[str, str]]:
     """Возвращает ошибки для тела запроса, когда метод не принимает тело."""
-    if not request.get_data():
+    if not read_request_data():
         return []
     try:
         body = request.get_json(silent=True)

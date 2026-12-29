@@ -17,7 +17,7 @@ from pydantic_core import ErrorDetails
 
 from .. import request_status
 from ..db.article import SerializedJson
-from .errors import enforce_max_content_length, problem_response
+from .errors import enforce_max_content_length, problem_response, read_request_data
 from .schemas.base import PATTERN_REASONS, StrictBodyModel, unwrap_annotation
 from .text_rules import (
     MAX_JSON_DEPTH,
@@ -303,7 +303,15 @@ def parse_body(model_cls: type[TModel]) -> tuple[TModel | None, Response | None]
     # Приоритет 413 > 400 > 422 (см. decisions/0011 и decisions/0030):
     # даже при прямом вызове без @log_request превышение MAX_CONTENT_LENGTH
     # по Content-Length отклоняется с 413 до проверки Content-Type и чтения потока.
+    # Для не-JSON Content-Type без превышения Content-Length (включая chunked)
+    # поток не вычитывается и сразу возвращается 400 /errors/bad-request.
     enforce_max_content_length()
+    if not request.is_json:
+        return None, error_response(
+            request_status.ErrorType.BadRequest,
+            "Request body must be a JSON object",
+        )
+    read_request_data()
     try:
         body = request.get_json(silent=True)
     except RecursionError:

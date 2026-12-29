@@ -352,7 +352,24 @@ def test_articles_blocks_preview_urls_tags_and_auth_schemas() -> None:
 
 
 def test_enforce_max_content_length_boundaries() -> None:
-    from app.api.errors import enforce_max_content_length
+    import io
+    from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
+    from app.api.errors import enforce_max_content_length, read_request_data
+
+    class _FailingTailStream:
+        """Отдаёт ровно `limit` байт, а на контрольном `read(1)` имитирует обрыв."""
+
+        def __init__(self, payload: bytes) -> None:
+            self._buf = io.BytesIO(payload)
+            self._done = False
+
+        def read(self, size: int = -1) -> bytes:
+            if self._done:
+                raise OSError("broken chunk terminator")
+            chunk = self._buf.read(size)
+            if self._buf.tell() == len(self._buf.getvalue()):
+                self._done = True
+            return chunk
 
     app_limit = shared.app.config.get("MAX_CONTENT_LENGTH")
     try:
@@ -365,16 +382,61 @@ def test_enforce_max_content_length_boundaries() -> None:
             shared.app.test_request_context(
                 "/", method="POST", environ_overrides={"CONTENT_LENGTH": "11"}
             ),
-            pytest.raises(Exception) as exc_info,
+            pytest.raises(RequestEntityTooLarge),
         ):
             enforce_max_content_length()
-        assert getattr(exc_info.value, "code", None) == 413
+
+        # Потоковое чтение ровно на границе лимита: повторный вызов использует кэш.
+        with shared.app.test_request_context(
+            "/",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": io.BytesIO(b"0123456789"),
+                "wsgi.input_terminated": True,
+            },
+        ):
+            assert read_request_data() == b"0123456789"
+            assert read_request_data() == b"0123456789"
+
+        # Потоковое чтение на 1 байт сверх лимита: и первый, и повторный вызов -> 413.
+        with shared.app.test_request_context(
+            "/",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": io.BytesIO(b"0123456789x"),
+                "wsgi.input_terminated": True,
+            },
+        ):
+            with pytest.raises(RequestEntityTooLarge):
+                read_request_data()
+            with pytest.raises(RequestEntityTooLarge):
+                read_request_data()
+
+        # Ошибка ввода-вывода на контрольном read(1) переводится в ClientDisconnected.
+        with (
+            shared.app.test_request_context(
+                "/",
+                method="POST",
+                environ_overrides={
+                    "wsgi.input": _FailingTailStream(b"0123456789"),
+                    "wsgi.input_terminated": True,
+                },
+            ),
+            pytest.raises(ClientDisconnected),
+        ):
+            read_request_data()
 
         shared.app.config["MAX_CONTENT_LENGTH"] = None
         with shared.app.test_request_context(
-            "/", method="POST", environ_overrides={"CONTENT_LENGTH": "9999999"}
+            "/",
+            method="POST",
+            environ_overrides={
+                "wsgi.input": io.BytesIO(b"0123456789extra"),
+                "wsgi.input_terminated": True,
+            },
         ):
             enforce_max_content_length()
+            assert read_request_data() == b"0123456789extra"
     finally:
         shared.app.config["MAX_CONTENT_LENGTH"] = app_limit
 

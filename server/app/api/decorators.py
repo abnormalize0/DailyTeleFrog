@@ -18,7 +18,7 @@ from flask import Response, g, make_response, request
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from .. import config, request_status
-from .errors import enforce_max_content_length, problem_response
+from .errors import enforce_max_content_length, problem_response, read_request_data
 
 # Защитные пределы длины фрагментов в логе: гарантируют, что даже аномальный
 # запрос (тысячи ключей, длинная query-строка или нестандартные метаданные
@@ -77,17 +77,21 @@ def _summarize_body() -> str:
         marker = "<empty>" if is_empty else "<non-json-or-invalid>"
         return f"{size_part} body={marker}"
 
+    # Читаем и проверяем фактический размер потока до разбора JSON, чтобы
+    # chunked-запрос свыше MAX_CONTENT_LENGTH гарантированно дал 413 вместо
+    # молчаливого усечения в LimitedStream.readall().
     # silent=True: на битом JSON здесь нельзя падать, иначе вместо 400 от
     # parse_body клиент получит 500. На экстремально глубоком JSON `get_json`
     # может поднять RecursionError — не роняем запрос до валидации в parse_body.
     # RequestEntityTooLarge намеренно не глотается, чтобы Flask отдал 413.
+    raw_body = read_request_data()
     try:
         body = request.get_json(silent=True)
     except RecursionError:
         return f"{size_part} body=<too-deeply-nested>"
 
     if body is None:
-        raw_empty = body_bytes == 0 or (body_bytes is None and not request.get_data())
+        raw_empty = body_bytes == 0 or (body_bytes is None and not raw_body)
         marker = "<empty>" if raw_empty else "<non-json-or-invalid>"
         return f"{size_part} body={marker}"
 

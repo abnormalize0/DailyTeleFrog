@@ -69,8 +69,9 @@
 ### REQ-SYS-004. Лимит размера запроса (`2 МиБ`) и приоритет `413 > 400 > 422`
 
 - **GIVEN** на сервере действует глобальный лимит размера входящего HTTP-запроса `2 097 152` байт (`2 МиБ`, [0032](../decisions/0032-content-limits-blocks-and-server-preview.md))
-- **WHEN** поступает запрос на любой маршрут с `Content-Length > 2097152` (при любом `Content-Type`, включая `text/plain` и `application/json`) либо chunked-телом свыше `2 МиБ`
-- **THEN** запрос отклоняется с `413 Request Entity Too Large` (`application/problem+json`, `type: "about:blank"`) до проверки `Content-Type`, без вычитывания потока при наличии `Content-Length`
+- **WHEN** поступает запрос на любой маршрут с `Content-Length > 2097152` (при любом `Content-Type`, включая `text/plain` и `application/json`), либо с `Transfer-Encoding: chunked` и телом свыше `2 МиБ` (`Content-Type: application/json` на любом маршруте, а также любой `Content-Type` на маршрутах без тела)
+- **THEN** запрос отклоняется с `413 Request Entity Too Large` (`application/problem+json`, `type: "about:blank"`) без вычитывания потока при наличии `Content-Length` (и с ограничением чтения до `2 МиБ + 1` байт при `Transfer-Encoding: chunked`)
+- **AND** для `Transfer-Encoding: chunked` с не-JSON `Content-Type` (например, `text/plain` или без заголовка) на маршрутах с JSON-телом поток не вычитывается и сразу возвращается `400 /errors/bad-request` (см. [0030](../decisions/0030-redact-error-response-logs.md))
 - **AND** в `server/openapi.json` код `413` отражён на всех операциях с `requestBody` (см. [0030](../decisions/0030-redact-error-response-logs.md))
 
 **Scenario Outline:** приоритет ошибок при разборе тела в операциях с JSON-телом
@@ -83,9 +84,11 @@
 | case | status | problem_type |
 |---|---|---|
 | `Content-Length = 2097153`, `Content-Type: text/plain` или `application/json` | 413 | `about:blank` |
+| `Transfer-Encoding: chunked`, тело `2097153` байт, `Content-Type: application/json` | 413 | `about:blank` |
+| `Transfer-Encoding: chunked` (без вычитывания потока), `Content-Type: text/plain` (или отсутствует) | 400 | `/errors/bad-request` |
 | `Content-Length <= 2097152`, `Content-Type: text/plain` (или отсутствует) | 400 | `/errors/bad-request` |
-| `Content-Length <= 2097152`, `Content-Type: application/json`, битый JSON / пустое тело / JSON-массив или примитив | 400 | `/errors/bad-request` |
-| `Content-Length <= 2097152`, `Content-Type: application/json`, валидный JSON-объект с нарушением схемы, лишним полем или неизвестным query-параметром | 422 | `/errors/validation` |
+| `Content-Length <= 2097152` (или `chunked <= 2097152`), `Content-Type: application/json`, битый JSON / пустое тело / JSON-массив или примитив | 400 | `/errors/bad-request` |
+| `Content-Length <= 2097152` (или `chunked <= 2097152`), `Content-Type: application/json`, валидный JSON-объект с нарушением схемы, лишним полем или неизвестным query-параметром | 422 | `/errors/validation` |
 
 ### REQ-SYS-005. Общие правила разбора и валидации входа (`body`, `query`, `path`)
 

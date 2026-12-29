@@ -6,13 +6,13 @@ Unit-тесты декораторов `app/api/decorators.py` (`@log_request`, 
 
 import ast
 import inspect
+import io
 import json
 import logging
 from pathlib import Path
 
 from flask import Response, g, jsonify
 import pytest
-from werkzeug.exceptions import RequestEntityTooLarge
 
 from app import config, log
 from app.api import api as api_module, decorators, schemas, shared, validation
@@ -162,7 +162,7 @@ def test_max_content_length_413_and_chunked_stream_not_read(
     assert resp_413.mimetype == "application/problem+json"
     assert "<payload-too-large>" in caplog.text
 
-    # Chunked не-JSON не вычитывается log_request, а parse_body отдаёт 400.
+    # Chunked не-JSON на parse_body не вычитывается (decisions/0030) и отдаёт 400.
     def chunked_handler() -> Response:
         _, err = validation.parse_body(schemas.ArticlesPostRequest)
         assert err is not None
@@ -185,15 +185,79 @@ def test_max_content_length_413_and_chunked_stream_not_read(
     assert resp_400.status_code == 400
     assert "body_bytes=unknown" in caplog.text
 
-    # 413, поднятый внутри хендлера, также логируется декоратором.
-    def raise_413() -> Response:
-        raise RequestEntityTooLarge()
+    # Реальный chunked JSON > 2 МиБ (валидный JSON + пробелы и длинная JSON-строка)
+    # через BytesIO + wsgi.input_terminated=True отклоняется 413 с записью в лог.
+    valid_json_prefix = (
+        b'{"title":"ok","body":[{"type":"text","content":"x"}],'
+        b'"preview_text":"preview","tags":["tag"]}'
+    )
+    valid_json_over = valid_json_prefix + (b" " * (oversized - len(valid_json_prefix)))
+    long_str_prefix = b'{"title":"'
+    long_str_suffix = b'"}'
+    long_str_over = (
+        long_str_prefix
+        + (b"a" * (oversized - len(long_str_prefix) - len(long_str_suffix)))
+        + long_str_suffix
+    )
+    for payload in (valid_json_over, long_str_over):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
+            resp_chunked_json = client.post(
+                "/articles",
+                environ_overrides={
+                    "wsgi.input": io.BytesIO(payload),
+                    "wsgi.input_terminated": True,
+                    "CONTENT_LENGTH": "",
+                },
+                headers={
+                    "Content-Type": "application/json",
+                    "Transfer-Encoding": "chunked",
+                },
+            )
+        assert resp_chunked_json.status_code == 413
+        assert resp_chunked_json.mimetype == "application/problem+json"
+        assert resp_chunked_json.get_json()["type"] == "about:blank"
+        assert "<payload-too-large>" in caplog.text
+        assert "Result: 413 Request Entity Too Large" in caplog.text
 
+    # Реальный chunked > 2 МиБ на маршруте без тела (GET /health с text/plain)
+    # проходит _summarize_body без чтения и падает 413 внутри require_no_params,
+    # а log_request логирует Result: 413 Request Entity Too Large.
     caplog.clear()
-    with (
-        caplog.at_level(logging.INFO, logger=config.log_server_api.path),
-        shared.app.test_request_context(path="/articles", method="GET"),
-        pytest.raises(RequestEntityTooLarge),
-    ):
-        decorators.log_request(raise_413)()
+    with caplog.at_level(logging.INFO, logger=config.log_server_api.path):
+        resp_health_413 = client.get(
+            "/health",
+            environ_overrides={
+                "wsgi.input": io.BytesIO(b"x" * oversized),
+                "wsgi.input_terminated": True,
+                "CONTENT_LENGTH": "",
+            },
+            headers={
+                "Content-Type": "text/plain",
+                "Transfer-Encoding": "chunked",
+            },
+        )
+    assert resp_health_413.status_code == 413
+    assert resp_health_413.mimetype == "application/problem+json"
+    assert resp_health_413.get_json()["type"] == "about:blank"
     assert "Result: 413 Request Entity Too Large" in caplog.text
+
+    # Ровно 2 МиБ chunked JSON проходит лимит и доходит до парсинга схемы.
+    exact_limit = 2 * 1024 * 1024
+    exact_payload = valid_json_prefix + (b" " * (exact_limit - len(valid_json_prefix)))
+    with shared.app.test_request_context(
+        path="/articles",
+        method="POST",
+        environ_overrides={
+            "wsgi.input": io.BytesIO(exact_payload),
+            "wsgi.input_terminated": True,
+        },
+        headers={
+            "Content-Type": "application/json",
+            "Transfer-Encoding": "chunked",
+        },
+    ):
+        parsed, err = validation.parse_body(schemas.ArticlesPostRequest)
+        assert err is None
+        assert parsed is not None
+        assert parsed.title == "ok"
