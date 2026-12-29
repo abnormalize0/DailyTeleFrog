@@ -204,8 +204,7 @@ ignore_names = [
 branch = true
 parallel = true
 patch = ["subprocess"]
-source = ["app"]
-include = ["app/*", "start.py"]
+source = ["app", "start"]
 omit = ["*/tests/*", "app/conftest.py"]
 
 [tool.coverage.report]

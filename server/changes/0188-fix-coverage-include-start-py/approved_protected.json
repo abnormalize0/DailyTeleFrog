@@ -1,9 +1,0 @@
-{
-  "entries": [
-    {
-      "path": "pyproject.toml",
-      "base_sha256": "c52cc9e6c215eaa42897c1587a59578a9aa2f635da25f1cccb84565dffd8fc06",
-      "reason": "Устранить конфликт source и include в [tool.coverage.run] для учёта start.py"
-    }
-  ]
-}

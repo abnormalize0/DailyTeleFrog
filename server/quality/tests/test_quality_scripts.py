@@ -2665,3 +2665,52 @@ def test_guard_approved_protected_new_delete_rename_and_non_ascii(
         tmp_path, "0913-ops", [".agents/правило.md"], reason="Новое правило"
     )
     assert find_guard_violations(tmp_path, "server/", None) == []
+
+
+def test_pyproject_coverage_config_no_conflict_and_includes_start() -> None:
+    """`[tool.coverage.run]` не совмещает `source`/`include` и включает `start.py`."""
+    import tomllib
+
+    pyproject_path = quality_checks.SERVER_ROOT / "pyproject.toml"
+    parsed: object = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    assert isinstance(parsed, dict)
+    tool_cfg = parsed.get("tool")
+    assert isinstance(tool_cfg, dict)
+    cov_cfg = tool_cfg.get("coverage")
+    assert isinstance(cov_cfg, dict)
+    run_cfg = cov_cfg.get("run")
+    assert isinstance(run_cfg, dict)
+
+    # В coverage.py source/source_pkgs молча отбрасывает include (include-ignored).
+    source_val = run_cfg.get("source")
+    source_pkgs_val = run_cfg.get("source_pkgs")
+    include_val = run_cfg.get("include")
+    has_source = bool(source_val) or bool(source_pkgs_val)
+    has_include = bool(include_val)
+    assert not (has_source and has_include), (
+        "В [tool.coverage.run] нельзя совмещать source/source_pkgs и include: "
+        f"source={source_val!r}, source_pkgs={source_pkgs_val!r}, "
+        f"include={include_val!r}"
+    )
+    assert (
+        has_source
+    ), "[tool.coverage.run] должен задавать source для учёта всех prod-модулей"
+
+    sources: list[str] = []
+    for raw in (source_val, source_pkgs_val):
+        if isinstance(raw, list):
+            sources.extend(item for item in raw if isinstance(item, str))
+    assert "app" in sources, f"app отсутствует в source: {sources!r}"
+    assert "start" in sources, f"start не входит в source: {sources!r}"
+
+    # Тестовые файлы и conftest обязаны оставаться в omit, а не попадать в отчёт.
+    omit_val = run_cfg.get("omit")
+    assert isinstance(omit_val, list)
+    assert "*/tests/*" in omit_val
+    assert "app/conftest.py" in omit_val
+
+    # start.py относится к Tier 3, тесты и conftest отклоняются (fail-closed).
+    start_tier = check_coverage._classify_tier("start.py")
+    assert start_tier is not None and start_tier.name == "Tier 3 (infra & entrypoints)"
+    assert check_coverage._classify_tier("app/tests/test_backend.py") is None
+    assert check_coverage._classify_tier("app/conftest.py") is None

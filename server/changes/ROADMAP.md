@@ -38,7 +38,6 @@
 
 | ID | Задача | Приоритет | Спека | Старт | Клиент | Зависимости |
 |---|---|---|---|---|---|---|
-| [0188](0188-fix-coverage-include-start-py/proposal.md) | Устранить конфликт source и include в coverage.py для учёта start.py | P2 | `false` | `auto` | `none` | — |
 | [0189](0189-complete-import-linter-contracts/proposal.md) | Закрыть пробелы контрактов import-linter в pyproject.toml | P2 | `false` | `auto` | `none` | — |
 
 ---
