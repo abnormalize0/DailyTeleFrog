@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "path": "pyproject.toml",
+      "base_sha256": "f1a9fc6d539641fea4189cf1286f03385f19074db6b9548556f1d39b19a9ba6f",
+      "reason": "Закрыть пробелы контрактов import-linter в pyproject.toml (#0189)"
+    }
+  ]
+}
