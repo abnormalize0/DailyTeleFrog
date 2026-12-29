@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "path": ".agents/skills/run-change/SKILL.md",
+      "base_sha256": "a30017662285ca28cb4aba259b45efb4513c6584ffbc42d59354f95d5f14fbfa",
+      "reason": "Явно проговаривать в чате обоснование spec_required: false и Direct Patch на старте /run-change"
+    }
+  ]
+}
