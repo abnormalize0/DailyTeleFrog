@@ -515,27 +515,37 @@ def test_users_post_vs_patch_releasing_old_nickname_race(
             alice_errors.append(exc)
 
     alice_thread = threading.Thread(target=_alice_changes)
-    with db_engine.connect() as gate_conn:
-        assert (
-            gate_conn.execute(text(f"SELECT GET_LOCK('{gate_name}', 10)")).scalar() == 1
-        )
-        try:
-            alice_thread.start()
-            entered = _wait_for_processlist(
-                db_engine,
-                state="User lock",
-                info_pattern=f"%{gate_name}%",
-                timeout_s=10.0,
-                stop_when=lambda: not alice_thread.is_alive(),
+    started = False
+    try:
+        with db_engine.connect() as gate_conn:
+            assert (
+                gate_conn.execute(text(f"SELECT GET_LOCK('{gate_name}', 10)")).scalar()
+                == 1
             )
-            assert entered, "Alice finished before reaching AFTER UPDATE gate"
-            # Пока транзакция alice держит UPDATE users (Alpha -> Beta),
-            # bob пытается перехватить Alpha через POST /users и сразу получает 409.
-            bob_resp = _register_user("bob", "Alpha", "bob@test.test")
-        finally:
-            gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
+            try:
+                alice_thread.start()
+                started = True
+                entered = _wait_for_processlist(
+                    db_engine,
+                    state="User lock",
+                    info_pattern=f"%{gate_name}%",
+                    timeout_s=10.0,
+                    stop_when=lambda: not alice_thread.is_alive(),
+                )
+                assert entered, "Alice finished before reaching AFTER UPDATE gate"
+                # Пока транзакция alice держит UPDATE users (Alpha -> Beta),
+                # bob пытается перехватить Alpha через POST /users и сразу получает 409.
+                bob_resp = _register_user("bob", "Alpha", "bob@test.test")
+            finally:
+                gate_conn.execute(text(f"SELECT RELEASE_LOCK('{gate_name}')"))
+    finally:
+        # Дожидаемся завершения потока alice до DROP TRIGGER, чтобы транзакция
+        # отпустила метаданные таблицы `users`, и гарантированно удаляем триггер.
+        if started:
+            alice_thread.join(timeout=CONCURRENCY_TIMEOUT_S + 5)
+        with db_engine.begin() as conn:
+            conn.execute(text("DROP TRIGGER IF EXISTS gate_after_update_users"))
 
-    alice_thread.join(timeout=CONCURRENCY_TIMEOUT_S + 5)
     assert not alice_errors
     assert len(alice_responses) == 1
     assert alice_responses[0].status_code == 204

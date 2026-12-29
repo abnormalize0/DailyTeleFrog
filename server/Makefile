@@ -3,7 +3,7 @@
 .PHONY: help
 .DEFAULT_GOAL := help
 help:
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
 
 # Параметры окружения запуска: по умолчанию работают с основной средой,
 # но могут переопределяться из командной строки (например, для изолированных проверок).
@@ -169,8 +169,72 @@ mutate: ## Мутационное тестирование ядра на unit-т
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m mutmut run $(if $(TARGET),"$(TARGET)",)
 	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'python3 -m mutmut results | grep -v ": not checked" || true'
 
+# Скрипт запуска Прогона 2 (`mutate-e2e`): без TARGET (или при SKIP_KILLED=1)
+# отбирает из кэша Прогона 1 (`mutants/**/*.meta`) только неубитых мутантов
+# (`survived`, `no tests` и др.), чтобы не перепроверять на e2e уже убитых
+# unit-тестами `app/`.
+define MUTATE_E2E_RUNNER
+import fnmatch
+import json
+import os
+import pathlib
+import subprocess
+import sys
+from mutmut.__main__ import status_by_exit_code
+
+CLOSED_STATUSES = {"killed", "timeout", "segfault", "caught by type check"}
+target = os.environ.get("MUTMUT_TARGET", "").strip()
+skip_flag = os.environ.get("MUTMUT_SKIP_KILLED", "").strip()
+if skip_flag not in ("", "0", "1"):
+    print(f"Error: SKIP_KILLED должен быть 0 или 1, получено: {skip_flag!r}", file=sys.stderr)
+    sys.exit(1)
+
+use_filter = (skip_flag == "1") or (not target and skip_flag != "0")
+meta_files = sorted(pathlib.Path("mutants").rglob("*.meta")) if use_filter else []
+
+if skip_flag == "1" and not meta_files:
+    print("Error: кэш Прогона 1 mutants/ не найден — выполните сначала make mutate", file=sys.stderr)
+    sys.exit(1)
+
+cmd = [sys.executable, "-m", "mutmut", "run", "--max-children", "1"]
+if meta_files:
+    matched_total = 0
+    selected: list[str] = []
+    for meta_file in meta_files:
+        try:
+            data = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"Error: повреждён кэш Прогона 1 ({meta_file}): {exc} — перезапустите make mutate", file=sys.stderr)
+            sys.exit(1)
+        for name, exit_code in data.get("exit_code_by_key", {}).items():
+            if target and not fnmatch.fnmatchcase(name, target):
+                continue
+            matched_total += 1
+            if status_by_exit_code[exit_code] in CLOSED_STATUSES:
+                continue
+            selected.append(name)
+    selected.sort()
+    if target and matched_total == 0:
+        print(f"Error: в кэше Прогона 1 (mutants/) нет мутантов по шаблону {target!r}", file=sys.stderr)
+        sys.exit(1)
+    if not selected:
+        suffix = f" ({target})" if target else ""
+        print(f"mutate-e2e: все {matched_total} мутантов{suffix} уже закрыты в Прогоне 1 (mutants/)")
+        sys.exit(0)
+    print(f"mutate-e2e: отобрано {len(selected)} из {matched_total} неубитых мутантов Прогона 1 (mutants/)")
+    cmd.extend(selected)
+else:
+    if use_filter:
+        print("Warning: кэш Прогона 1 mutants/ не найден — запускается полный mutate-e2e (выполните сначала make mutate для отбора неубитых)", file=sys.stderr)
+    if target:
+        cmd.append(target)
+
+sys.exit(subprocess.run(cmd, check=False).returncode)
+endef
+export MUTATE_E2E_RUNNER
+
 .PHONY: mutate-e2e
-mutate-e2e: ## Мутационное тестирование на тестах tests/{spec,infra,quality} без тестов гонок (make mutate-e2e [TARGET="app.api.routes.articles.*"]).
+mutate-e2e: ## Мутационное тестирование на tests/{spec,infra,quality} без тестов гонок (make mutate-e2e [TARGET="app.api.routes.articles.*"] [SKIP_KILLED=1]).
 	@if [ "$$(docker inspect -f '{{.State.Running}}' $(TEST_SERVER_CONTAINER) 2>/dev/null)" != "true" ]; then \
 		echo "Error: контейнер $(TEST_SERVER_CONTAINER) не запущен — выполните сначала make test-env" >&2; \
 		exit 1; \
@@ -180,7 +244,7 @@ mutate-e2e: ## Мутационное тестирование на тестах
 	# тесты spec/infra/quality без специфических тестов гонок; --max-children 1
 	# исключает гонку за порт 127.0.0.1:5000 и TRUNCATE в общей тестовой БД.
 	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -c 'old = "pytest_add_cli_args_test_selection = [\"app/\"]"; p = open("pyproject.toml", encoding="utf-8").read(); assert old in p, "expected mutmut selection line in pyproject.toml"; p = p.replace(old, "mutants_dir = \"mutants_e2e\"\npytest_add_cli_args_test_selection = [\"tests/spec\", \"tests/infra\", \"tests/quality\", \"-k\", \"not concurrency and not race\"]", 1); open("pyproject.toml", "w", encoding="utf-8").write(p)'
-	docker exec -w /app $(TEST_SERVER_CONTAINER) python3 -m mutmut run --max-children 1 $(if $(TARGET),"$(TARGET)",)
+	docker exec -w /app -e MUTMUT_TARGET="$(TARGET)" -e MUTMUT_SKIP_KILLED="$(SKIP_KILLED)" $(TEST_SERVER_CONTAINER) python3 -c "$$MUTATE_E2E_RUNNER"
 	docker exec -w /app $(TEST_SERVER_CONTAINER) sh -c 'python3 -m mutmut results | grep -v ": not checked" || true'
 
 .PHONY: test

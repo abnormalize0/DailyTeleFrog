@@ -338,11 +338,14 @@ def _ensure_in_process_server() -> None:
 def _in_process_wsgi_session(
     db_engine: Engine, _schema_ready: None
 ) -> Generator[None, None, None]:
-    """Гарантирует остановку in-process WSGI-сервера по окончании модуля тестов,
-    чтобы не оставлять `FileHandler`, `shared._engine` и сокет `:5000`
-    для последующих тестов (`tests/infra/ops/`, `tests/security/e2e/`).
+    """Гарантирует чистый старт БД для модуля и остановку in-process WSGI-сервера
+    по окончании модуля тестов, чтобы не оставлять `FileHandler`, `shared._engine`
+    и сокет `:5000` для последующих тестов (`tests/infra/ops/`, `tests/security/e2e/`).
     """
-    del db_engine, _schema_ready
+    del _schema_ready
+    # Однократная очистка при входе в модуль гарантирует пустую БД даже после
+    # стороннего теста без повторного TRUNCATE между соседними тестами модуля.
+    _truncate_test_tables(db_engine)
     try:
         yield
     finally:
@@ -356,12 +359,12 @@ def in_process_server(
     _in_process_wsgi_session: None,
     request: pytest.FixtureRequest,
 ) -> Generator[None, None, None]:
-    """Готовит чистые таблицы (`TRUNCATE`) и чистый лог-файл перед тестом
-    поверх сессионного in-process WSGI-сервера (`werkzeug`).
+    """Готовит чистый лог-файл перед тестом поверх сессионного in-process
+    WSGI-сервера (`werkzeug`) и гарантированно очищает таблицы и триггеры БД
+    (`TRUNCATE` + `DROP TRIGGER`) в `finally:` по выходу из теста.
     """
     del _schema_ready, _in_process_wsgi_session
     _ensure_in_process_server()
-    _truncate_test_tables(db_engine)
     if _in_process_log_handler is not None:
         _in_process_log_handler.acquire()
         try:
@@ -375,9 +378,15 @@ def in_process_server(
     try:
         yield
     finally:
-        if _in_process_log_handler is not None:
-            _in_process_log_handler.flush()
-        _save_test_log(request.node.nodeid, copy_only=True)
+        try:
+            if _in_process_log_handler is not None:
+                _in_process_log_handler.flush()
+            _save_test_log(request.node.nodeid, copy_only=True)
+        finally:
+            # Очистка в teardown (вместо повторного TRUNCATE в setup) гарантирует
+            # пустую БД для любых последующих DB-only тестов на откатываемой
+            # `session` и `make mutate-e2e` без регрессии времени `make test`.
+            _truncate_test_tables(db_engine)
 
 
 @pytest.fixture(scope="session")
@@ -445,10 +454,11 @@ def commit_rows(
             rival_session.add_all(rows)
             rival_session.commit()
 
-    yield _commit_rows
-
-    session.rollback()
-    reset_test_schema(db_engine)
+    try:
+        yield _commit_rows
+    finally:
+        session.rollback()
+        reset_test_schema(db_engine)
 
 
 @pytest.fixture
@@ -483,53 +493,62 @@ def server(
     # --no-control-socket отключает создание .gunicorn/gunicorn.ctl в рабочей папке.
     server_env = {**os.environ, "CORS_ORIGINS": "http://client.test"}
     pid_path = os.path.join(WORKDIR, "lastpid.txt")
-    with open(log_path, "w", encoding="utf-8") as log_file:
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "gunicorn",
-                "--workers",
-                "1",
-                "--threads",
-                "8",
-                "--bind",
-                "127.0.0.1:5000",
-                "--error-logfile",
-                "-",
-                "--timeout",
-                "30",
-                "--no-control-socket",
-                "app.api.wsgi:create_app(server_mode='test')",
-            ],
-            cwd=str(SERVER_ROOT),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            env=server_env,
-            start_new_session=True,
-        )
+    try:
+        with open(log_path, "w", encoding="utf-8") as log_file:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "gunicorn",
+                    "--workers",
+                    "1",
+                    "--threads",
+                    "8",
+                    "--bind",
+                    "127.0.0.1:5000",
+                    "--error-logfile",
+                    "-",
+                    "--timeout",
+                    "30",
+                    "--no-control-socket",
+                    "app.api.wsgi:create_app(server_mode='test')",
+                ],
+                cwd=str(SERVER_ROOT),
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                env=server_env,
+                start_new_session=True,
+            )
+            try:
+                _wait_for_server(process, log_path)
+
+                with open(pid_path, "w+") as pid_file:
+                    pid_file.write(str(process.pid))
+
+                yield process
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=SERVER_STOP_TIMEOUT_S)
+                    except subprocess.TimeoutExpired:
+                        # Следующий тест не сможет занять порт,
+                        # пока воркеры Gunicorn живы.
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                # Удаляем lastpid.txt после штатной остановки, чтобы следующий прогон
+                # не отправил SIGKILL по устаревшему (или переиспользованному) PID.
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(pid_path)
+    finally:
         try:
-            _wait_for_server(process, log_path)
-
-            with open(pid_path, "w+") as pid_file:
-                pid_file.write(str(process.pid))
-
-            yield process
+            _save_test_log(request.node.nodeid)
         finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=SERVER_STOP_TIMEOUT_S)
-                except subprocess.TimeoutExpired:
-                    # Следующий тест не сможет занять порт, пока воркеры Gunicorn живы.
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
-            # Удаляем lastpid.txt после штатной остановки, чтобы следующий прогон
-            # не отправил SIGKILL по устаревшему (и возможно переиспользованному) PID.
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(pid_path)
-    _save_test_log(request.node.nodeid)
+            # Очищаем таблицы и триггеры строго после остановки Gunicorn,
+            # чтобы воркеры не держали транзакции и метаданные и не оставляли
+            # закоммиченные строки последующим DB-only тестам.
+            _truncate_test_tables(db_engine)
 
 
 @pytest.fixture
@@ -699,32 +718,47 @@ def like_article(e2e_server: object) -> LikeArticleFixture:
 
 
 @pytest.fixture
-def fail_write(db_engine: Engine) -> FailWriteFixture:
+def fail_write(db_engine: Engine) -> Generator[FailWriteFixture, None, None]:
     """Дает функцию, из-за которой заданная запись в таблицу падает на стороне MySQL.
 
     Сбой вызывается триггером, а не моком: сервер работает в отдельном процессе, а
     транзакция откатывается настоящей базой (см. decisions/0009-api-atomicity.md).
-    Триггер исчезает вместе с таблицей, когда fixture `server` пересоздаёт схему.
+    Все созданные триггеры гарантированно удаляются в `finally:` фикстуры через
+    `DROP TRIGGER IF EXISTS`, даже при исключении в тесте или запуске без `server`.
 
     Args:
         db_engine: fixture engine тестовой БД.
 
-    Returns:
+    Yields:
         Функция (operation, table), где operation равен "INSERT", "UPDATE"
         или "DELETE". Запись, не затронувшая ни одной строки, триггер не вызывает.
     """
+    created_triggers: list[str] = []
 
     def _fail_write(operation: str, table: str) -> None:
+        assert_safe_test_engine(db_engine)
+        trigger_name = f"fail_{operation}_{table}"
+        safe_trigger = trigger_name.replace("`", "``")
+        safe_table = table.replace("`", "``")
         with db_engine.begin() as connection:
             connection.execute(
                 text(
-                    f"CREATE TRIGGER fail_{operation}_{table} "
-                    f"BEFORE {operation} ON {table} FOR EACH ROW "
+                    f"CREATE TRIGGER `{safe_trigger}` "
+                    f"BEFORE {operation} ON `{safe_table}` FOR EACH ROW "
                     "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Injected failure'"
                 )
             )
+        created_triggers.append(trigger_name)
 
-    return _fail_write
+    try:
+        yield _fail_write
+    finally:
+        if created_triggers:
+            assert_safe_test_engine(db_engine)
+            with db_engine.begin() as connection:
+                for trigger_name in reversed(created_triggers):
+                    safe_trigger = trigger_name.replace("`", "``")
+                    connection.execute(text(f"DROP TRIGGER IF EXISTS `{safe_trigger}`"))
 
 
 @pytest.fixture

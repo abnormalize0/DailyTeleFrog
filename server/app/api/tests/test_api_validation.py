@@ -66,17 +66,27 @@ def test_text_rules_depth_nul_floats_and_pointer_escaping() -> None:
     assert not text_rules.is_valid_text("a\x00b")
     assert not text_rules.is_valid_text("bad\ud800surrogate")
     assert text_rules.serialize_valid_json({"ok": ["text", 1, True]}) is not None
+    assert text_rules.serialize_valid_json({"k\x00": 1}) is None
+    assert text_rules.serialize_valid_json({"ok": ["a\x00b"]}) is None
     assert text_rules.contains_invalid_text({"bad": ["a\x00b"]})
     assert text_rules.contains_invalid_text({"k\x00": 1})
     assert text_rules.serialize_valid_json({"bad": float("nan")}) is None
     assert text_rules.serialize_valid_json({"bad": "\ud800"}) is None
 
-    deep: object = "leaf"
-    for _ in range(text_rules.MAX_JSON_DEPTH + 1):
-        deep = [deep]
-    assert text_rules.exceeds_max_depth(deep)
+    # Точная граница MAX_JSON_DEPTH (64) допустима для list и dict, а 65 отклоняется.
+    exact_list: object = "leaf"
+    exact_dict: object = "leaf"
+    for _ in range(text_rules.MAX_JSON_DEPTH):
+        exact_list = [exact_list]
+        exact_dict = {"d": exact_dict}
+    assert not text_rules.exceeds_max_depth(exact_list)
+    assert not text_rules.exceeds_max_depth(exact_dict)
+    assert text_rules.exceeds_max_depth([exact_list])
+    assert text_rules.exceeds_max_depth({"d": exact_dict})
+
     assert text_rules.contains_non_finite_float({"a": [math.inf]})
     assert text_rules.contains_non_finite_float({"a": [-math.inf]})
+    assert text_rules.contains_non_finite_float({float("nan"): 1})
     assert not text_rules.contains_non_finite_float({"a": [1.5, 0.0]})
 
     # Пустой сегмент с невалидным Unicode возвращает ошибку уровня корня.
