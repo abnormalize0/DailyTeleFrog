@@ -1201,6 +1201,7 @@ def _init_import_linter_project(root: Path) -> None:
             "from ..db.scheme.base import INT32_MAX\n"
         ),
         "app/api/openapi.py": "from ..db.scheme.base import INT32_MAX\n",
+        "app/api/validation.py": "from ..db import article\n",
         "app/api/schemas/__init__.py": "from . import articles, base\n",
         "app/api/schemas/base.py": "from ...db import scheme\n",
         "app/api/schemas/articles.py": (
@@ -2714,3 +2715,196 @@ def test_pyproject_coverage_config_no_conflict_and_includes_start() -> None:
     assert start_tier is not None and start_tier.name == "Tier 3 (infra & entrypoints)"
     assert check_coverage._classify_tier("app/tests/test_backend.py") is None
     assert check_coverage._classify_tier("app/conftest.py") is None
+
+
+def _load_importlinter_contracts() -> list[tuple[str, object, list[str]]]:
+    """Загружает все forbidden-контракты `[tool.importlinter]` из `pyproject.toml`.
+
+    Возвращает список кортежей `(name, ForbiddenContract, source_modules)` для
+    синтетической проверки графа `grimp` без дублирования конфигурации в тесте.
+    """
+    import tomllib
+
+    from importlinter import configuration as importlinter_configuration
+    from importlinter.contracts.forbidden import ForbiddenContract
+
+    importlinter_configuration.configure()
+
+    pyproject_path = quality_checks.SERVER_ROOT / "pyproject.toml"
+    parsed: object = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    assert isinstance(parsed, dict)
+    tool_cfg = parsed.get("tool")
+    assert isinstance(tool_cfg, dict)
+    il_cfg = tool_cfg.get("importlinter")
+    assert isinstance(il_cfg, dict)
+
+    root_pkg = il_cfg.get("root_package")
+    assert isinstance(root_pkg, str)
+    include_ext = bool(il_cfg.get("include_external_packages", False))
+    session_options: dict[str, object] = {
+        "root_packages": [root_pkg],
+        "include_external_packages": "True" if include_ext else "False",
+    }
+
+    raw_contracts = il_cfg.get("contracts")
+    assert isinstance(raw_contracts, list) and raw_contracts
+
+    contracts: list[tuple[str, object, list[str]]] = []
+    for raw in raw_contracts:
+        assert isinstance(raw, dict)
+        assert raw.get("type") == "forbidden", raw
+        name = raw.get("name")
+        src_mods = raw.get("source_modules")
+        fb_mods = raw.get("forbidden_modules")
+        assert isinstance(name, str)
+        assert isinstance(src_mods, list) and all(isinstance(x, str) for x in src_mods)
+        assert isinstance(fb_mods, list) and all(isinstance(x, str) for x in fb_mods)
+        allow_indirect = bool(raw.get("allow_indirect_imports", False))
+        contract = ForbiddenContract(
+            name=name,
+            session_options=session_options,
+            contract_options={
+                "source_modules": list(src_mods),
+                "forbidden_modules": list(fb_mods),
+                "allow_indirect_imports": "true" if allow_indirect else "false",
+            },
+        )
+        contracts.append((name, contract, list(src_mods)))
+    return contracts
+
+
+@pytest.fixture(scope="module")
+def _app_importlinter_fixture() -> tuple[object, list[tuple[str, object, list[str]]]]:
+    """Строит чистый граф `grimp` для `app` и контракты из `pyproject.toml` один раз."""
+    import grimp
+
+    graph = grimp.build_graph("app", include_external_packages=True, cache_dir=None)
+    contracts = _load_importlinter_contracts()
+    return graph, contracts
+
+
+def test_import_linter_contracts_cover_prod_modules_and_pass_clean_graph(
+    _app_importlinter_fixture: tuple[object, list[tuple[str, object, list[str]]]],
+) -> None:
+    """Чистый граф `app/` проходит все контракты, и все не-entrypoint модули покрыты."""
+    import grimp
+    from importlinter.contracts.forbidden import ForbiddenContract
+
+    raw_graph, contracts = _app_importlinter_fixture
+    assert isinstance(raw_graph, grimp.ImportGraph)
+
+    for name, raw_contract, _ in contracts:
+        assert isinstance(raw_contract, ForbiddenContract)
+        result = raw_contract.check(raw_graph, verbose=False)
+        assert (
+            result.kept
+        ), f"Контракт {name!r} нарушен на чистом графе: {result.metadata}"
+
+    # Единственные модули вне source_modules — корневые пакеты-пространства имён и
+    # верхнеуровневые точки сборки WSGI/регистрации маршрутов.
+    entrypoint_exclusions = frozenset({"app", "app.api", "app.api.api", "app.api.wsgi"})
+    prod_modules = sorted(
+        m
+        for m in raw_graph.modules
+        if m.startswith("app") and ".tests" not in m and m != "app.conftest"
+    )
+    covered: set[str] = set()
+    for _, _, source_modules in contracts:
+        for src in source_modules:
+            for mod in prod_modules:
+                if mod == src or mod.startswith(f"{src}."):
+                    covered.add(mod)
+
+    uncovered = [
+        mod
+        for mod in prod_modules
+        if mod not in covered and mod not in entrypoint_exclusions
+    ]
+    assert uncovered == [], (
+        "Обнаружены prod-модули вне source_modules контрактов import-linter: "
+        f"{uncovered!r}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("importer", "imported"),
+    [
+        # 1. app.api.schemas.* -> HTTP-фреймворк, SQLAlchemy, backend, routes, shared
+        ("app.api.schemas.users", "flask"),
+        ("app.api.schemas.users", "werkzeug"),
+        ("app.api.schemas.users", "flask_cors"),
+        ("app.api.schemas.users", "sqlalchemy"),
+        ("app.api.schemas.users", "app.backend"),
+        ("app.api.schemas.users", "app.api.routes.users"),
+        ("app.api.schemas.users", "app.api.shared"),
+        # 2. app.api.validation -> ORM, SQLAlchemy, backend, routes, shared, flask_cors
+        ("app.api.validation", "app.db.scheme.user"),
+        ("app.api.validation", "sqlalchemy"),
+        ("app.api.validation", "app.backend"),
+        ("app.api.validation", "app.api.routes.users"),
+        ("app.api.validation", "app.api.shared"),
+        ("app.api.validation", "flask_cors"),
+        # 3. app.api.openapi и app.api.shared
+        ("app.api.openapi", "flask"),
+        ("app.api.openapi", "werkzeug"),
+        ("app.api.openapi", "flask_cors"),
+        ("app.api.openapi", "sqlalchemy"),
+        ("app.api.openapi", "app.backend"),
+        ("app.api.openapi", "app.api.routes.users"),
+        ("app.api.openapi", "app.api.shared"),
+        ("app.api.shared", "app.backend"),
+        ("app.api.shared", "app.api.routes.users"),
+        # 4. app.db.scheme -> config, request_status, werkzeug, flask_cors, pydantic
+        ("app.db.scheme.user", "app.config"),
+        ("app.db.scheme.user", "app.request_status"),
+        ("app.db.scheme.user", "werkzeug"),
+        ("app.db.scheme.user", "flask_cors"),
+        ("app.db.scheme.user", "pydantic"),
+        # 5. core (C1/C2), app.db и app.backend -> werkzeug, flask_cors, pydantic
+        ("app.config", "flask_cors"),
+        ("app.config", "pydantic"),
+        ("app.request_status", "flask_cors"),
+        ("app.request_status", "pydantic"),
+        ("app.log", "flask_cors"),
+        ("app.log", "pydantic"),
+        ("app.db.article", "werkzeug"),
+        ("app.db.article", "flask_cors"),
+        ("app.db.article", "pydantic"),
+        ("app.backend", "werkzeug"),
+        ("app.backend", "flask_cors"),
+        ("app.backend", "pydantic"),
+        # 6. app.api.routes -> внутренние хелперы app.db.init_db и app.db.rows
+        ("app.api.routes.users", "app.db.init_db"),
+        ("app.api.routes.users", "app.db.rows"),
+    ],
+)
+def test_import_linter_contracts_reject_forbidden_edges(
+    _app_importlinter_fixture: tuple[object, list[tuple[str, object, list[str]]]],
+    importer: str,
+    imported: str,
+) -> None:
+    """Синтетический граф `grimp`: каждый из 6 классов запрещённых рёбер отклонён."""
+    import grimp
+    from importlinter.contracts.forbidden import ForbiddenContract
+
+    raw_graph, contracts = _app_importlinter_fixture
+    assert isinstance(raw_graph, grimp.ImportGraph)
+    assert not raw_graph.direct_import_exists(
+        importer=importer, imported=imported
+    ), f"Ребро {importer} -> {imported} уже присутствует в реальном графе"
+
+    raw_graph.add_import(importer=importer, imported=imported)
+    try:
+        rejected_by = [
+            name
+            for name, raw_contract, _ in contracts
+            if isinstance(raw_contract, ForbiddenContract)
+            and not raw_contract.check(raw_graph, verbose=False).kept
+        ]
+    finally:
+        raw_graph.remove_import(importer=importer, imported=imported)
+
+    assert rejected_by, (
+        f"Ни один контракт import-linter в pyproject.toml не отклонил запрещённое "
+        f"ребро {importer} -> {imported} (все вернули kept=True)"
+    )

@@ -91,7 +91,9 @@ forbidden_modules = [
     "app.log",
     "flask",
     "werkzeug",
+    "flask_cors",
     "sqlalchemy",
+    "pydantic",
 ]
 
 [[tool.importlinter.contracts]]
@@ -106,7 +108,9 @@ forbidden_modules = [
     "app.api",
     "flask",
     "werkzeug",
+    "flask_cors",
     "sqlalchemy",
+    "pydantic",
 ]
 
 [[tool.importlinter.contracts]]
@@ -119,10 +123,15 @@ source_modules = [
 ]
 forbidden_modules = [
     "app.db.*",
+    "app.config",
+    "app.request_status",
     "app.backend",
     "app.api",
     "app.log",
     "flask",
+    "werkzeug",
+    "flask_cors",
+    "pydantic",
 ]
 
 [[tool.importlinter.contracts]]
@@ -136,6 +145,9 @@ forbidden_modules = [
     "app.api",
     "app.log",
     "flask",
+    "werkzeug",
+    "flask_cors",
+    "pydantic",
 ]
 
 [[tool.importlinter.contracts]]
@@ -148,20 +160,26 @@ forbidden_modules = [
     "app.api",
     "app.log",
     "flask",
+    "werkzeug",
+    "flask_cors",
+    "pydantic",
 ]
 
 [[tool.importlinter.contracts]]
 name = "API routes do not directly import DB scheme or SQLAlchemy"
 type = "forbidden"
 # Ручки легитимно обращаются к БД через app.backend, app.db.*, app.api.shared и
-# app.api.schemas, поэтому транзитивные импорты разрешены, а прямые ссылки на ORM
-# и SQLAlchemy из app.api.routes запрещены (см. ARCH_INVARIANTS.md).
+# app.api.schemas, поэтому транзитивные импорты разрешены, а прямые ссылки на ORM,
+# внутренние утилиты app.db.{init_db,rows} и SQLAlchemy из app.api.routes запрещены
+# (см. ARCH_INVARIANTS.md).
 allow_indirect_imports = true
 source_modules = [
     "app.api.routes",
 ]
 forbidden_modules = [
     "app.db.scheme",
+    "app.db.init_db",
+    "app.db.rows",
     "sqlalchemy",
 ]
 
@@ -170,7 +188,9 @@ name = "API core helpers stay isolated from DB scheme and SQLAlchemy"
 type = "forbidden"
 # Вспомогательные модули HTTP/контрактного слоя не должны зависеть от ORM и
 # SQLAlchemy ни напрямую, ни транзитивно; исключения сохраняются за
-# app.api.shared, app.api.schemas и app.api.openapi.
+# app.api.shared, app.api.schemas, app.api.openapi и app.api.validation
+# (последний транзитивно импортирует sqlalchemy и app.db.scheme через
+# app.db.article.SerializedJson).
 source_modules = [
     "app.api.decorators",
     "app.api.errors",
@@ -180,6 +200,64 @@ source_modules = [
 forbidden_modules = [
     "app.db.scheme",
     "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
+name = "API schemas, validation, and openapi stay isolated from backend, routes, shared, and flask_cors"
+type = "forbidden"
+source_modules = [
+    "app.api.schemas",
+    "app.api.validation",
+    "app.api.openapi",
+]
+forbidden_modules = [
+    "app.backend",
+    "app.api.routes",
+    "app.api.shared",
+    "flask_cors",
+]
+
+[[tool.importlinter.contracts]]
+name = "API schemas and openapi do not directly import flask, werkzeug, or SQLAlchemy"
+type = "forbidden"
+# Схемы и генератор OpenAPI не зависят от HTTP-фреймворка и SQLAlchemy напрямую;
+# транзитивные цепочки (schemas.base -> text_rules -> flask/werkzeug,
+# openapi -> errors -> flask/werkzeug и schemas/openapi -> app.db.* -> sqlalchemy)
+# легитимны.
+allow_indirect_imports = true
+source_modules = [
+    "app.api.schemas",
+    "app.api.openapi",
+]
+forbidden_modules = [
+    "flask",
+    "werkzeug",
+    "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
+name = "API validation does not directly import DB scheme or SQLAlchemy"
+type = "forbidden"
+# app.api.validation импортирует app.db.article.SerializedJson, что транзитивно
+# тянет app.db.scheme и sqlalchemy; прямые ссылки на ORM-модели и SQLAlchemy запрещены.
+allow_indirect_imports = true
+source_modules = [
+    "app.api.validation",
+]
+forbidden_modules = [
+    "app.db.scheme",
+    "sqlalchemy",
+]
+
+[[tool.importlinter.contracts]]
+name = "API shared helpers stay isolated from backend and routes"
+type = "forbidden"
+source_modules = [
+    "app.api.shared",
+]
+forbidden_modules = [
+    "app.backend",
+    "app.api.routes",
 ]
 
 [tool.vulture]
